@@ -3,6 +3,7 @@ import {
   type AgentFeedbackMode,
   ChatAttachment,
   CheckpointId,
+  ExpertSelectionConflictError,
   MessageId,
   ModelSelection,
   NodeId,
@@ -563,6 +564,7 @@ export const ProviderAdapterV2Error = Schema.Union([
   ProviderAdapterEventStreamError,
   ProviderAdapterProtocolError,
   ProviderAdapterSessionStoppedError,
+  ExpertSelectionConflictError,
 ]);
 export type ProviderAdapterV2Error = typeof ProviderAdapterV2Error.Type;
 
@@ -576,6 +578,8 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
+  /** Expert/team role instructions known when the session is opened; per-turn changes refresh later. */
+  readonly expertInstructions?: string | undefined;
 }
 
 export interface ProviderAdapterV2EnsureThreadInput {
@@ -612,6 +616,8 @@ export interface ProviderAdapterV2TurnInput {
     /** ISO time the note was last set, so a resent note reads as earlier state, not news. */
     readonly updatedAt?: string;
   }>;
+  /** Expert/team role instructions to place in the provider's authoritative system context. */
+  readonly expertInstructions?: string;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<

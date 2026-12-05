@@ -30,24 +30,31 @@ describe("startI18n", () => {
     vi.unstubAllGlobals();
   });
 
-  // A fixed language keeps its catalog, but its formatting locale still follows the browser.
-  it.each([
-    ["system", "fr", undefined],
-    ["en", "en", "en"],
-  ])(
-    "with language %s, browser languagechange selects %s",
-    async (language, locale, formatting) => {
+  // The UI is Chinese only: a saved en/system/removed value all show Chinese, and text is
+  // withheld until the Chinese catalog loads so the first frame is never English.
+  it.each(["system", "en", "de", "zh"])(
+    "language %s resolves to Simplified Chinese",
+    async (language) => {
       settings.language = language;
       const { getI18nSnapshot, startI18n, whenLocaleReady } = await import("./runtime");
+      expect(getI18nSnapshot()).toMatchObject({ locale: "zh", ready: false });
+
       startI18n();
       await whenLocaleReady();
-      expect(getI18nSnapshot()).toMatchObject({ locale: "en", formattingLocale: undefined });
+      expect(getI18nSnapshot()).toMatchObject({
+        locale: "zh",
+        formattingLocale: "zh-CN",
+        ready: true,
+      });
 
       languages = ["fr-CA", "en-US"];
       window.dispatchEvent(new Event("languagechange"));
       await whenLocaleReady();
-
-      expect(getI18nSnapshot()).toMatchObject({ locale, formattingLocale: formatting });
+      expect(getI18nSnapshot()).toMatchObject({
+        locale: "zh",
+        formattingLocale: "zh-CN",
+        ready: true,
+      });
     },
   );
 });

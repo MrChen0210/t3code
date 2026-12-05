@@ -11,7 +11,8 @@ import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
 import { page, utils, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
 
-import { DEFAULT_LOCALE } from "../src/i18n/locales";
+import { SOURCE_LOCALE } from "../src/i18n/locales";
+import { __setI18nForTests } from "../src/i18n/runtime";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -80,10 +81,14 @@ export async function render(
   {
     container = document.createElement("div"),
     router: path = "/",
-    locale = DEFAULT_LOCALE,
+    // Tests render the English source text; pass `locale: "zh"` to check a translation.
+    locale = SOURCE_LOCALE,
   }: RenderOptions = {},
 ): Promise<Screen> {
   if (!container.isConnected) document.body.append(container);
+  // The app withholds text until its Chinese catalog loads; tests render the requested locale
+  // (English source by default) without that async gate.
+  if (locale !== false) __setI18nForTests(locale);
   const root = createRoot(container);
   const router = path === false ? undefined : createTestRouter(path);
   // The router element is created once so a rerender updates the tree instead of remounting it.

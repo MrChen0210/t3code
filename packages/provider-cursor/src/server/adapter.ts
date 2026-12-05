@@ -351,12 +351,16 @@ export function makeCursorAgentOptions(input: {
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly threadId: ThreadId;
   readonly platform: NodeJS.Platform;
+  readonly expertInstructions?: string | undefined;
 }): AgentOptions {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
   return {
     model: cursorSdkModelSelection(input.modelSelection, input.models, input.sdkModels),
     name: `T3 Code ${input.threadId}`,
     mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
+    ...(input.expertInstructions === undefined || input.expertInstructions.trim() === ""
+      ? {}
+      : { systemPrompt: input.expertInstructions.trim() }),
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
@@ -1091,6 +1095,7 @@ const addCursorTurnUsage = (
 interface CursorLiveAgent {
   readonly nativeThreadId: string;
   readonly storeCwd: string;
+  readonly expertKey: string;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
 }
 
@@ -2861,9 +2866,14 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
           readonly agentId?: string;
           readonly storeCwd?: string | undefined;
+          readonly expertInstructions?: string | undefined;
           readonly reportLaunch?: boolean;
         }) {
           const existing = yield* Ref.get(liveAgent);
+          const desiredExpertKey =
+            openInput.expertInstructions === undefined
+              ? (existing?.expertKey ?? "")
+              : openInput.expertInstructions.trim();
           const cwd = openInput.runtimePolicy.cwd ?? process.cwd();
           const storeCwd =
             openInput.storeCwd ??
@@ -2877,6 +2887,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             existing !== null &&
             openInput.operation === "resume" &&
             existing.nativeThreadId === openInput.agentId &&
+            existing.expertKey === desiredExpertKey &&
             existing.session.isAlive?.() !== false
           ) {
             return existing;
@@ -2893,6 +2904,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             runtimePolicy: openInput.runtimePolicy,
             platform,
             threadId: openInput.threadId,
+            ...(openInput.expertInstructions === undefined
+              ? {}
+              : { expertInstructions: openInput.expertInstructions }),
           });
           if (
             platform === "win32" &&
@@ -2924,6 +2938,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const next = {
             nativeThreadId: sdkSession.agentId,
             storeCwd,
+            expertKey: desiredExpertKey,
             session: sdkSession,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);
@@ -3078,6 +3093,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               threadId: turnInput.threadId,
               modelSelection: turnInput.modelSelection,
               runtimePolicy: turnInput.runtimePolicy,
+              expertInstructions: turnInput.expertInstructions ?? "",
               reportLaunch: true,
             });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);

@@ -69,59 +69,73 @@ const connectUnavailableCommand = Command.make("connect", {
   ),
 );
 
-export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
+type MakeCliOptions = { readonly cloudEnabled?: boolean };
+
+export const makeCoreSubcommands = () =>
+  [
+    Command.make("help").pipe(
+      Command.withDescription("Show command help."),
+      Command.withHandler(() =>
+        Effect.fail(new CliError.ShowHelp({ commandPath: ["t3"], errors: [] })),
+      ),
+    ),
+    acpMcpBridgeCommand,
+    acpMcpCallCommand,
+    startCommand,
+    serveCommand,
+    appCommand,
+    pairCommand,
+    authCommand,
+    environmentCommand,
+    browserCommand,
+    projectCommand,
+    threadCommand,
+    feedbackCommand,
+  ] as const;
+
+export const makeExtensionCommands = ({
+  cloudEnabled = hasCloudPublicConfig,
+}: MakeCliOptions = {}) =>
+  [
+    workflowCommand,
+    upCommand,
+    statusCommand,
+    serviceCommand,
+    updateCommand,
+    installCommand,
+    uninstallCommand,
+    // bin.ts runs the bare service invocation; this keeps flags and help working like other commands.
+    Command.make("__service-launcher").pipe(
+      Command.unlisted,
+      // The launcher owns shutdown until its child exits; `runMain` would interrupt that shutdown.
+      Command.withHandler(() => Effect.sync(() => void runServiceLauncherCli())),
+    ),
+    claudeHistoryCommand,
+    speechWorkerCommand,
+    sshHelperCommand,
+
+    servicePreflightCommand,
+    themeCommand,
+    traceCommand,
+    doctorCommand,
+    policyCommand,
+    triageCommand,
+    cloudEnabled ? connectCommand : connectUnavailableCommand,
+  ] as const;
+
+export const makeCli = (options: MakeCliOptions = {}) =>
   Command.make("t3", { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
       "Run T3 Code in this terminal and open it in your browser. To use it from your other devices, run `t3 up`.",
     ),
     Command.withHandler(runDefaultServerCommand),
-    Command.withSubcommands([
-      Command.make("help").pipe(
-        Command.withDescription("Show command help."),
-        Command.withHandler(() =>
-          Effect.fail(new CliError.ShowHelp({ commandPath: ["t3"], errors: [] })),
-        ),
-      ),
-      acpMcpBridgeCommand,
-      acpMcpCallCommand,
-      startCommand,
-      serveCommand,
-      appCommand,
-      pairCommand,
-      authCommand,
-      environmentCommand,
-      browserCommand,
-      projectCommand,
-      threadCommand,
-      feedbackCommand,
-      workflowCommand,
-      upCommand,
-      statusCommand,
-      serviceCommand,
-      updateCommand,
-      installCommand,
-      uninstallCommand,
-      // bin.ts runs the bare service invocation; this keeps flags and help working like other commands.
-      Command.make("__service-launcher").pipe(
-        Command.unlisted,
-        // The launcher owns shutdown until its child exits; `runMain` would interrupt that shutdown.
-        Command.withHandler(() => Effect.sync(() => void runServiceLauncherCli())),
-      ),
-      claudeHistoryCommand,
-      speechWorkerCommand,
-      sshHelperCommand,
-
-      servicePreflightCommand,
-      themeCommand,
-      traceCommand,
-      doctorCommand,
-      policyCommand,
-      triageCommand,
-      cloudEnabled ? connectCommand : connectUnavailableCommand,
-    ]),
+    Command.withSubcommands([...makeCoreSubcommands(), ...makeExtensionCommands(options)]),
   );
 
 export const cli = makeCli();
+
+export const runCliCommand = (command: ReturnType<typeof makeCli>) =>
+  Command.run(command, { version: packageJson.version });
 
 export function runCli() {
   extendConnectionAttemptTimeout();
@@ -137,7 +151,7 @@ export function runCli() {
     Effect.catchDefect(() => Effect.succeed(true)),
     Effect.flatMap((proceed) =>
       proceed
-        ? Command.run(cli, { version: packageJson.version })
+        ? runCliCommand(cli)
         : Effect.sync(() => {
             process.exitCode = 130;
           }),

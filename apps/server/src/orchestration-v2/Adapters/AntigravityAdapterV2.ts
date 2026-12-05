@@ -155,6 +155,14 @@ interface AntigravityFlavorServices {
   readonly host: ProviderHost.ProviderHost["Service"];
 }
 
+export function appendAntigravitySessionSystemPrompt(
+  base: string,
+  expertInstructions?: string | undefined,
+): string {
+  const expert = expertInstructions?.trim() ?? "";
+  return expert.length === 0 ? base : `${base}\n\n${expert}`;
+}
+
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
@@ -173,7 +181,10 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...input,
             clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            sessionSystemPromptAppend: appendAntigravitySessionSystemPrompt(
+              PULL_REQUEST_LINKING_INSTRUCTIONS,
+              input.expertInstructions,
+            ),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));

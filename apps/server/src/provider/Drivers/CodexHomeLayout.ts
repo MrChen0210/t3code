@@ -1,8 +1,11 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's FileSystem.symlink cannot create Windows junctions.
+import * as NodeFSP from "node:fs/promises";
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as PlatformError from "effect/PlatformError";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -247,29 +250,46 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly entryName: string;
+  readonly windows: boolean;
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const target = path.join(input.sharedHomePath, input.entryName);
   const link = path.join(input.effectiveHomePath, input.entryName);
+  const linkError = (cause: unknown) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation: "symlink",
+      path: link,
+      targetPath: target,
+      entryName: input.entryName,
+      cause,
+    });
+  if (input.windows) {
+    // Junctions allow directory sharing without elevation. Keep root files such as
+    // SQLite databases and their sidecars local when setting up a Windows overlay.
+    const targetType = yield* input.fileSystem.stat(target).pipe(
+      Effect.map((info) => info.type),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+      Effect.mapError(linkError),
+    );
+    if (targetType !== "Directory") return;
+  }
+
   const state = yield* readLinkState({
     ...input,
     linkPath: link,
   });
-
-  const createLink = input.fileSystem.symlink(target, link).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: input.sharedHomePath,
-          effectiveHomePath: input.effectiveHomePath,
-          operation: "symlink",
-          path: link,
-          targetPath: target,
-          entryName: input.entryName,
-          cause,
-        }),
-    }),
-  );
+  const pointsToTarget = (existing: string) => {
+    const resolved = path.resolve(path.dirname(link), existing);
+    return input.windows ? resolved.toLowerCase() === target.toLowerCase() : resolved === target;
+  };
+  const createLink = input.windows
+    ? Effect.tryPromise({
+        try: () => NodeFSP.symlink(target, link, "junction"),
+        catch: linkError,
+      })
+    : input.fileSystem.symlink(target, link).pipe(Effect.mapError(linkError));
 
   if (state._tag === "NotSymlink") {
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
@@ -326,8 +346,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     return yield* createLink;
   }
 
-  const resolvedExisting = path.resolve(path.dirname(link), state.target);
-  if (resolvedExisting !== target) {
+  if (!pointsToTarget(state.target)) {
     yield* input.fileSystem.remove(link).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -370,10 +389,13 @@ const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsP
   },
 );
 
-export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
+// Windows creates the junction directory before setting its reparse point.
+const windowsShadowHomeSetup = Semaphore.makeUnsafe(1);
+
+const setupShadowHome = Effect.fn("CodexHomeLayout.setupShadowHome")(function* (
   layout: CodexHomeLayout,
+  windows: boolean,
 ) {
-  if (layout.mode !== "authOverlay") return;
   const effectiveHomePath = layout.effectiveHomePath;
   if (!effectiveHomePath) return;
   if (layout.sharedHomePath === effectiveHomePath) {
@@ -461,6 +483,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         sharedHomePath: layout.sharedHomePath,
         effectiveHomePath,
         entryName,
+        windows,
       });
     },
     { discard: true },
@@ -471,6 +494,15 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     sharedHomePath: layout.sharedHomePath,
     effectiveHomePath,
   });
+});
+
+export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
+  layout: CodexHomeLayout,
+) {
+  if (layout.mode !== "authOverlay") return;
+  const windows = (yield* HostProcess.Platform) === "win32";
+  const setup = setupShadowHome(layout, windows);
+  yield* windows ? windowsShadowHomeSetup.withPermit(setup) : setup;
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {

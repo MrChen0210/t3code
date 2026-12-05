@@ -12,7 +12,10 @@ import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+const windows = HostProcess.Platform.defaultValue() === "win32";
+const supportsSharedFileLinks = !windows && symlinksSupported;
 const decodeCodexSettingsValue = Schema.decodeSync(CodexSettings);
 
 const decodeCodexSettings = (input: {
@@ -65,7 +68,51 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
   });
 
   describe("materializeCodexShadowHome", () => {
-    it.effect.skipIf(!symlinksSupported)(
+    it.effect.runIf(windows)(
+      "shares session directories through junctions while keeping root files local",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowHome = yield* makeTempDir("t3code-codex-shadow-");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* writeTextFile(path.join(sharedHome, "auth.json"), "shared auth fixture");
+          yield* writeTextFile(path.join(sharedHome, "state_5.sqlite"), "shared database fixture");
+          yield* writeTextFile(path.join(sharedHome, "state_5.sqlite-wal"), "shared WAL fixture");
+
+          yield* Effect.all(
+            [materializeCodexShadowHome(layout), materializeCodexShadowHome(layout)],
+            {
+              concurrency: "unbounded",
+            },
+          );
+          expect(yield* fs.exists(path.join(shadowHome, "auth.json"))).toBe(false);
+          expect(yield* fs.exists(path.join(shadowHome, "state_5.sqlite"))).toBe(false);
+          expect(yield* fs.exists(path.join(shadowHome, "state_5.sqlite-wal"))).toBe(false);
+
+          yield* writeTextFile(path.join(shadowHome, "auth.json"), "private auth fixture");
+          yield* writeTextFile(path.join(shadowHome, "state_5.sqlite"), "private database fixture");
+          yield* writeTextFile(
+            path.join(shadowHome, "sessions", "session.jsonl"),
+            "session fixture",
+          );
+          yield* materializeCodexShadowHome(layout);
+          expect(yield* fs.readFileString(path.join(sharedHome, "sessions", "session.jsonl"))).toBe(
+            "session fixture",
+          );
+          expect(yield* fs.readFileString(path.join(shadowHome, "auth.json"))).toBe(
+            "private auth fixture",
+          );
+          expect(yield* fs.readFileString(path.join(shadowHome, "state_5.sqlite"))).toBe(
+            "private database fixture",
+          );
+        }),
+    );
+
+    it.effect.skipIf(!windows && !symlinksSupported)(
       "keeps Finder metadata local across repeated shadow home setup",
       () =>
         Effect.gen(function* () {
@@ -104,7 +151,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
-    it.effect.skipIf(!symlinksSupported)(
+    it.effect.skipIf(!supportsSharedFileLinks)(
       "materializes a shadow home with shared state links and private auth",
       () =>
         Effect.gen(function* () {
@@ -165,7 +212,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
-    it.effect.skipIf(!symlinksSupported)(
+    it.effect.skipIf(!supportsSharedFileLinks)(
       "keeps originator-partitioned models cache files private to each home",
       () =>
         Effect.gen(function* () {
@@ -220,7 +267,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
-    it.effect.skipIf(!symlinksSupported)(
+    it.effect.skipIf(!supportsSharedFileLinks)(
       "replaces a Codex-created local sqlite maintenance lock with the shared lock",
       () =>
         Effect.gen(function* () {
@@ -248,7 +295,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
-    it.effect.skipIf(!symlinksSupported)(
+    it.effect.skipIf(!windows && !symlinksSupported)(
       "replaces Codex-created local MCP OAuth locks with the shared lock directory",
       () =>
         Effect.gen(function* () {
@@ -282,7 +329,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
-    it.effect.skipIf(!symlinksSupported)(
+    it.effect.skipIf(!windows && !symlinksSupported)(
       "shares local thread writer locks once no writer still holds one",
       () =>
         Effect.gen(function* () {
@@ -316,7 +363,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
-    it.effect.skipIf(!symlinksSupported)(
+    it.effect.skipIf(!supportsSharedFileLinks)(
       "accepts Codex-created shadow-local runtime directories",
       () =>
         Effect.gen(function* () {
@@ -385,7 +432,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
       }),
     );
 
-    it.effect.skipIf(!symlinksSupported)(
+    it.effect.skipIf(!supportsSharedFileLinks)(
       "rejects shared entries that already exist in the shadow home as real files",
       () =>
         Effect.gen(function* () {

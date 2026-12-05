@@ -52,6 +52,7 @@ import {
   clampManagedRuntimeMode,
   ProviderDriverKind,
   ProviderInstanceId,
+  composeExpertContext,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -60,6 +61,12 @@ import {
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { threadEnvironment } from "../../state/threads";
+import { useThreadProjection } from "../../state/entities";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
@@ -99,6 +106,7 @@ import {
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatView.logic";
+import { selectedModelWarning } from "../../providerInstances";
 import { threadHasStarted } from "../../lib/chatThreadActions";
 import {
   dataTransferHasComposerMention,
@@ -329,6 +337,16 @@ import {
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import { ComposerExpertChip } from "./ComposerExpertChip";
+import { ComposerConnectorsPage } from "./ComposerConnectorsPage";
+import { ComposerExpertsPage } from "./ComposerExpertsPage";
+import { ComposerExpertsPanel } from "./ComposerExpertsPanel";
+import { ComposerSkillsPanel } from "./ComposerSkillsPanel";
+import { ComposerSkillsPage } from "./ComposerSkillsPage";
+import { subscribeManagementPage } from "../../managementPageBus";
+import { skillLibraryImport, skillLibraryQuery } from "../../state/skillLibrary";
+import { skillDeploymentRecordsQuery } from "../../state/skillDeployment";
+import { useExpertSelection } from "./useExpertSelection";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -569,6 +587,20 @@ const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
   const m = useMessages();
+  const [expertPageOpen, setExpertPageOpen] = useState(false);
+  const [skillManagerOpen, setSkillManagerOpen] = useState(false);
+  const [connectorPageOpen, setConnectorPageOpen] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the sidebar management menu bus.
+  useEffect(
+    () =>
+      subscribeManagementPage((kind) => {
+        if (kind === "experts") setExpertPageOpen(true);
+        if (kind === "skills") setSkillManagerOpen(true);
+        if (kind === "connectors") setConnectorPageOpen(true);
+      }),
+    [],
+  );
   const {
     composerDraftTarget,
     environmentId,
@@ -1106,6 +1138,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
+  const activeThreadDetail = useThreadProjection(
+    activeThreadId ? scopeThreadRef(environmentId, activeThreadId) : null,
+  );
+  const expertState = useExpertSelection({
+    environmentId,
+    taskId: activeThreadId,
+  });
+  const expertCatalog = expertState.catalog;
+  const expertSelection = expertState.selection;
+  const expertConflicts =
+    expertCatalog !== null && expertSelection !== null
+      ? composeExpertContext({
+          selection: expertSelection,
+          experts: expertCatalog.experts,
+          teams: expertCatalog.teams,
+        }).conflicts
+      : [];
+  const expertConflictMessage =
+    expertConflicts.length > 0 ? gt`所选专家存在冲突，请调整专家选择后再发送。` : null;
+  const expertUnsupportedProvider =
+    selectedProvider === "kiro" || selectedProvider === "muse" ? selectedProvider : null;
+  const skillLibraryAtom = skillLibraryQuery({ environmentId, input: {} });
+  const skillLibraryResult = useAtomValue(skillLibraryAtom);
+  const skillLibraryRecords = AsyncResult.getOrElse(skillLibraryResult, () => null)?.records ?? [];
+  const refreshSkillLibrary = useAtomRefresh(skillLibraryAtom);
+  const skillDeploymentRecordsAtom = skillDeploymentRecordsQuery({ environmentId, input: {} });
+  const skillDeploymentRecords =
+    AsyncResult.getOrElse(useAtomValue(skillDeploymentRecordsAtom), () => null)?.records ?? [];
+  const importSkillLibrary = useAtomCommand(skillLibraryImport, { reportFailure: false });
+  const setThreadToolOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
+    reportFailure: false,
+  });
+  const setSkillTaskOverridesStable = useStableCallback(
+    async (next: import("@t3tools/contracts").ThreadToolOverrides) => {
+      if (!activeThreadId) return false;
+      const result = await setThreadToolOverrides({
+        environmentId,
+        input: { threadId: activeThreadId, toolOverrides: next },
+      });
+      return result._tag === "Success";
+    },
+  );
   const { refresh: refreshWorkspaceSnapshotOnTyping, scanning: workspaceSkillsScanning } =
     useProviderWorkspaceSnapshotRefresh({
       environmentId,
@@ -1139,6 +1213,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? selectedModelForPicker
       : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
   })();
+
+  const modelWarningInstanceId =
+    selectedProviderEntry?.instanceId ?? unavailableProviderInstanceId ?? undefined;
+  const modelWarning = selectedModelWarning({
+    instanceId: modelWarningInstanceId,
+    model: selectedProviderEntry ? selectedModelForPickerWithCustomFallback : null,
+    entry:
+      selectedProviderEntry ??
+      providerInstanceEntries.find((entry) => entry.instanceId === modelWarningInstanceId),
+    catalogKnown: providerCatalogKnown,
+    removedInstances: settings.removedProviderInstances,
+  });
 
   const [composerCursor, setComposerCursor] = useState(() => {
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
@@ -3223,6 +3309,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     addFolderPaths([{ name: path, path }], target, draftKey);
   };
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
+  const addSkillFolderStable = useStableCallback(async () => {
+    if (!pickFolder) return { ok: false as const, error: gt`当前环境不支持选择本地技能文件夹` };
+    const path = await pickFolder().catch(() => null);
+    if (path === null) return null;
+    const result = await importSkillLibrary({
+      environmentId,
+      input: { sourcePath: path },
+    });
+    if (result._tag === "Failure") return { ok: false as const, error: gt`技能导入失败，请重试` };
+    refreshSkillLibrary();
+    return result.value;
+  });
 
   const onComposerPaste = (
     event: React.ClipboardEvent<HTMLElement>,
@@ -3884,8 +3982,46 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <ComposerAttachButton
       onOpenPicker={() => composerAttachInputRef.current?.click()}
       onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+      onManageConnectors={() => setConnectorPageOpen(true)}
+      skills={selectedProviderSkills.map((skill) => ({
+        name: skill.displayName ?? skill.name,
+        description: skill.description ?? null,
+      }))}
+      skillsPanel={
+        <ComposerSkillsPanel
+          environmentId={environmentId}
+          projectId={activeProjectId}
+          skills={selectedProviderSkills}
+          libraryRecords={skillLibraryRecords}
+          deploymentRecords={skillDeploymentRecords}
+          onAddSkillFolder={canPickLocalFolder ? addSkillFolderStable : undefined}
+          threadId={activeThreadId}
+          threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
+          onSetThreadToolOverrides={setSkillTaskOverridesStable}
+        />
+      }
+      expertPanel={
+        <ComposerExpertsPanel
+          environmentId={environmentId}
+          taskId={activeThreadId}
+          expertState={expertState}
+          unsupportedProvider={expertUnsupportedProvider}
+          conflictMessage={expertConflictMessage}
+          onClose={() => undefined}
+          onOpenPage={() => setExpertPageOpen(true)}
+        />
+      }
     />
   ) : null;
+  const composerExpertChip =
+    expertCatalog !== null && expertSelection !== null ? (
+      <ComposerExpertChip
+        selection={expertSelection}
+        experts={expertCatalog.experts}
+        teams={expertCatalog.teams}
+        onRemove={() => void expertState.clear()}
+      />
+    ) : null;
   return (
     <form
       ref={composerFormRef}
@@ -3951,6 +4087,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {modelWarning ? (
+        <div
+          role="status"
+          data-testid="selected-model-warning"
+          className="mb-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning"
+        >
+          {modelWarning === "removed"
+            ? gt`The selected model's provider was removed. Choose another provider to continue.`
+            : modelWarning === "signIn"
+              ? gt`The selected model's provider is not authenticated. Connect it or sign in to continue.`
+              : modelWarning === "noAccess"
+                ? gt`Your account does not have access to the selected model. Check your subscription or choose another model.`
+                : gt`Could not confirm that the selected model is available. Refresh its provider status or choose another model.`}
+        </div>
+      ) : null}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
@@ -4163,6 +4314,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               {composerAttachmentMediaRow}
 
               {composerAttachmentFileList}
+
+              {composerExpertChip}
 
               <div
                 className={cn(
@@ -4448,6 +4601,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </ComposerSurface.Main>
       </div>
+      <ComposerExpertsPage
+        key={expertPageOpen ? "expert-page-open" : "expert-page-closed"}
+        open={expertPageOpen}
+        onOpenChange={setExpertPageOpen}
+        environmentId={environmentId}
+        taskId={activeThreadId}
+        expertState={expertState}
+      />
+      <ComposerConnectorsPage open={connectorPageOpen} onOpenChange={setConnectorPageOpen} />
+      <ComposerSkillsPage
+        open={skillManagerOpen}
+        onOpenChange={setSkillManagerOpen}
+        environmentId={environmentId}
+        projectId={activeProjectId}
+        threadId={activeThreadId}
+        threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
+        onSetThreadToolOverrides={setSkillTaskOverridesStable}
+        skills={selectedProviderSkills}
+      />
     </form>
   );
 });

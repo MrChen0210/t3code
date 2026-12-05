@@ -1088,9 +1088,7 @@ export const make = Effect.gen(function* () {
       },
     );
     loadApplication();
-    if (environment.isDevelopment) {
-      window.webContents.openDevTools({ mode: "detach" });
-    }
+    // DevTools are not opened automatically; the View menu and Ctrl+Shift+I still toggle them.
 
     window.on("closed", () => {
       if (!backendHasStarted) mainClosedDuringStartup = true;

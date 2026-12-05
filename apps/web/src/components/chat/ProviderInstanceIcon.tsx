@@ -5,6 +5,7 @@ import {
   providerAccentForegroundColor,
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { resolveIconBrand } from "@t3tools/client-runtime/provider-brand";
 
 import { ProviderDriverKind } from "@t3tools/contracts";
 import {
@@ -20,6 +21,7 @@ import {
 import { cn } from "~/lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
+import { brandGlyphFor } from "./BrandGlyph";
 import {
   AcpRegistryAgentIcon,
   officialAcpRegistryIconUrlForAgentId,
@@ -89,6 +91,14 @@ export function resolveProviderInstanceAcpRegistryIconUrl(input: {
 export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   displayName: string;
+  /** Stable instance id, so a Magpie upstream keeps its own logo (never the Codex carrier). */
+  instanceId?: string | undefined;
+  /** The stored Magpie supplier key, when the caller has it; more precise than the instance id. */
+  magpieKey?: string | undefined;
+  /** When rendering a model row, the model id/name/owner pick the model-family logo. */
+  modelSlug?: string | undefined;
+  modelName?: string | undefined;
+  ownedBy?: string | undefined;
   accentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
@@ -101,6 +111,15 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   indicatorBackground?: string;
 }) {
   const Icon = PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
+  const brand = resolveIconBrand({
+    driver: props.driverKind,
+    instanceId: props.instanceId,
+    magpieKey: props.magpieKey,
+    modelSlug: props.modelSlug,
+    modelName: props.modelName,
+    ownedBy: props.ownedBy,
+  });
+  const BrandGlyph = brandGlyphFor(brand);
   const packageIcon = providerClients.get(props.driverKind)?.icon;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);
@@ -158,6 +177,10 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           >
             <OpenAI className="size-2" />
           </span>
+        </span>
+      ) : BrandGlyph ? (
+        <span data-icon-brand={brand} className="contents">
+          <BrandGlyph className={cn("size-5 shrink-0", iconClassName)} />
         </span>
       ) : packageIcon ? (
         <ProviderPackageIcon

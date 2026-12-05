@@ -130,6 +130,8 @@ import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import * as DouyinIntegration from "./douyin/DouyinIntegration.ts";
+import * as MuseController from "./muse/MuseController.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
@@ -311,6 +313,7 @@ const layerNativeTelemetry = NativeTelemetryClient.layer.pipe(
 );
 const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
   Layer.provideMerge(layerServerSettings),
+  Layer.provideMerge(DouyinIntegration.layer),
 );
 
 const layerResourceTelemetry = ResourceTelemetry.layer.pipe(
@@ -938,6 +941,8 @@ const layerMakeRoutes = Layer.mergeAll(
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
+    // Private Tailscale-only Muse controller: default off, enabled from Settings.
+    MuseController.layer,
     speechStreamRouteLayer,
   ),
   McpHttpServer.layer.pipe(

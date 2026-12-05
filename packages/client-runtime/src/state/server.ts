@@ -1865,6 +1865,62 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
       },
     }),
+    magpiePreview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:magpie-preview",
+      tag: WS_METHODS.magpiePreview,
+    }),
+    magpieImport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:magpie-import",
+      tag: WS_METHODS.magpieImport,
+    }),
+    douyinStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:douyin:status",
+      tag: WS_METHODS.douyinStatus,
+    }),
+    douyinInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:douyin:install",
+      tag: WS_METHODS.douyinInstall,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    douyinLoginBegin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:douyin:login-begin",
+      tag: WS_METHODS.douyinLoginBegin,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    douyinLoginComplete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:douyin:login-complete",
+      tag: WS_METHODS.douyinLoginComplete,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    douyinLogout: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:douyin:logout",
+      tag: WS_METHODS.douyinLogout,
+    }),
+    douyinUpload: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:douyin:upload",
+      tag: WS_METHODS.douyinUpload,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.idempotencyKey]),
+      },
+    }),
+    douyinPublish: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:douyin:publish",
+      tag: WS_METHODS.douyinPublish,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.draftId]),
+      },
+    }),
+    museStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:muse:status",
+      tag: WS_METHODS.museStatus,
+    }),
+    museConfigure: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:muse:configure",
+      tag: WS_METHODS.museConfigure,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     refreshProviders: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-providers",
       tag: WS_METHODS.serverRefreshProviders,

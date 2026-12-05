@@ -60,6 +60,7 @@ import {
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
+import { makeMagpieCodexProvider } from "./CodexMagpieProvider.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
@@ -170,6 +171,11 @@ export const CodexDriver: ProviderDriver<
     enabled,
     config,
   }) {
+    if (config.magpie)
+      return yield* makeMagpieCodexProvider(
+        { instanceId, displayName, accentColor, environment, enabled, config },
+        config.magpie,
+      );
     if (config.setupMode === "managed")
       return yield* makeManagedCodexProvider({
         instanceId,

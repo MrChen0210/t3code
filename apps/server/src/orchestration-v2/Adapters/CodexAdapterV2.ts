@@ -113,6 +113,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
+import { loadExpertDeveloperContext } from "../../experts/ExpertContext.ts";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -943,6 +944,8 @@ function codexReasoningEffort(
   );
 }
 
+export const loadCodexExpertContext = loadExpertDeveloperContext;
+
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
@@ -1024,12 +1027,19 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
-    const additionalContext =
+    const baseAdditionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
         : { ...t3Context, ...workspaceContext, ...appContext };
+    const expertContext = yield* loadCodexExpertContext(input.nativeThreadId);
+    const additionalContext =
+      expertContext === undefined
+        ? baseAdditionalContext
+        : baseAdditionalContext === undefined
+          ? expertContext
+          : { ...baseAdditionalContext, ...expertContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,

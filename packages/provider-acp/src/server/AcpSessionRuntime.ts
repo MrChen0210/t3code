@@ -149,6 +149,8 @@ export interface AcpSessionRuntimeOptions {
   readonly sessionMeta?: (
     initializeResult: EffectAcpSchema.InitializeResponse,
   ) => EffectAcpSchema.NewSessionRequest["_meta"] | undefined;
+  /** System prompt append content; sent only when the agent advertises `session.systemPrompt`. */
+  readonly systemPrompt?: EffectAcpSchema.SystemPrompt;
   readonly transformStdout?: EffectAcpClient.AcpClientOptions["transformStdout"];
   readonly transformSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
@@ -2399,6 +2401,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
     const meta = options.sessionMeta?.(initializeResult);
+    const supportsSystemPrompt =
+      initializeResult.agentCapabilities?.sessionCapabilities?.systemPrompt != null;
+    const systemPrompt =
+      supportsSystemPrompt && options.systemPrompt !== undefined ? options.systemPrompt : undefined;
     const additionalDirectories = [
       ...(options.additionalDirectories ?? []),
       ...(initializeResult.agentCapabilities?.sessionCapabilities?.additionalDirectories == null
@@ -2406,6 +2412,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         : (options.extraRoots ?? [])),
     ];
     return {
+      ...(systemPrompt === undefined ? {} : { systemPrompt }),
       ...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
       ...(meta == null ? {} : { _meta: meta }),
     };

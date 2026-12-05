@@ -59,6 +59,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
       <ProviderInstanceIcon
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
+        instanceId={String(props.instanceId)}
+        modelSlug={props.slug}
+        modelName={props.name}
         accentColor={props.providerAccentColor}
         acpRegistryAgentId={props.acpRegistryAgentId}
         acpRegistryIconUrl={props.acpRegistryIconUrl}

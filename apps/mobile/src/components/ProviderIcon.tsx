@@ -16,11 +16,18 @@ import {
   openRouterIcon,
   xaiIcon,
 } from "@t3tools/client-runtime/provider-clients";
+import { resolveIconBrand } from "@t3tools/client-runtime/provider-brand";
+import { mobileBrandGlyph } from "./BrandGlyph";
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
   readonly iconUrl?: string | null | undefined;
   readonly size?: number;
+  /** Stable provider instance id, so Magpie upstreams keep their own logo, not the carrier. */
+  readonly instanceId?: string | null | undefined;
+  /** When a model row is rendered, the model id/name picks the model-family logo. */
+  readonly modelSlug?: string | null | undefined;
+  readonly modelName?: string | null | undefined;
 };
 
 function AcpRegistryFallbackIcon(props: { readonly color: string; readonly size: number }) {
@@ -90,6 +97,20 @@ export function ProviderIcon(props: ProviderIconProps) {
   }
   if (props.provider === "acpRegistry") {
     return <AcpRegistryProviderIcon color={mono} iconUrl={props.iconUrl} size={size} />;
+  }
+
+  // Upstream supplier / model family wins over the execution carrier (e.g. Magpie via codex).
+  const brandGlyph = mobileBrandGlyph(
+    resolveIconBrand({
+      driver: props.provider ?? "",
+      instanceId: props.instanceId,
+      modelSlug: props.modelSlug,
+      modelName: props.modelName,
+    }),
+    size,
+  );
+  if (brandGlyph) {
+    return brandGlyph;
   }
 
   if (props.provider === "claudeAgent") {
@@ -184,12 +205,22 @@ export function ProviderInstanceIcon(props: {
   readonly showBadge?: boolean;
   readonly surfaceColor?: string;
   readonly surfaceClassName?: string;
+  readonly instanceId?: string | null | undefined;
+  readonly modelSlug?: string | null | undefined;
+  readonly modelName?: string | null | undefined;
 }) {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   return (
     <View style={{ position: "relative" }}>
       <View style={{ opacity: 0.6 }}>
-        <ProviderIcon iconUrl={props.iconUrl} provider={props.provider} size={props.size} />
+        <ProviderIcon
+          iconUrl={props.iconUrl}
+          provider={props.provider}
+          size={props.size}
+          instanceId={props.instanceId}
+          modelSlug={props.modelSlug}
+          modelName={props.modelName}
+        />
       </View>
       {props.showBadge ? (
         // An absolute badge alone is capped at icon width and clips initials.

@@ -40,6 +40,15 @@ function settingsWith(overrides: Partial<ServerSettings>): ServerSettings {
 }
 
 describe("deriveProviderInstanceConfigMap", () => {
+  it("does not synthesize a built-in default the user removed", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const merged = deriveProviderInstanceConfigMap(
+      settingsWith({ removedProviderInstances: { [codex]: true } }),
+    );
+
+    expect(merged[codex]).toBeUndefined();
+  });
+
   it("turns a machine-disabled instance on when a project enables it", () => {
     const settings = settingsWith({
       providerInstances: {

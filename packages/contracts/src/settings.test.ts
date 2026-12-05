@@ -129,6 +129,17 @@ describe("storage cleanup settings", () => {
   });
 });
 
+describe("ClientSettings language", () => {
+  it("defaults to Simplified Chinese when no language is saved", () => {
+    expect(decodeClientSettings({}).language).toBe("zh");
+  });
+
+  it.each(["en", "ja", "system"])("preserves the saved language %s", (language) => {
+    const settings = decodeClientSettings({ language });
+    expect(decodeClientSettings(encodeClientSettings(settings)).language).toBe(language);
+  });
+});
+
 describe("ClientSettings terminal close confirmation", () => {
   it("keeps confirmation enabled for settings without a saved preference", () => {
     expect(decodeClientSettings({}).confirmTerminalClose).toBe(true);

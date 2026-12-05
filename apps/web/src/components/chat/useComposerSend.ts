@@ -1889,10 +1889,11 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       if (!isAtomCommandInterrupted(failure)) {
         const error = squashAtomCommandFailure(failure);
-        setThreadError(
-          threadIdForSend,
-          thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
-        );
+        const failureMessage = thrownErrorMessage(error, m) ?? m(msg("Failed to send message."));
+        const expertConflictMessage = /专家.*冲突|ExpertSelectionConflict/.test(failureMessage)
+          ? m(msg("所选专家存在冲突，请调整专家选择后再发送。"))
+          : null;
+        setThreadError(threadIdForSend, expertConflictMessage ?? failureMessage);
         if (
           draftId &&
           (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey)
@@ -1904,7 +1905,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 submissionIntent === "background"
                   ? m(msg("Background task failed"))
                   : m(msg("Could not start thread")),
-              description: thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
+              description: expertConflictMessage ?? failureMessage,
               actionProps: {
                 children: m(msg("Open draft")),
                 onClick: () => {

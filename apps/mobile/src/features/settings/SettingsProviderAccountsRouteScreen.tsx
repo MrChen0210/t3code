@@ -9,6 +9,7 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  ProviderDriverKind,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -37,6 +38,9 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { MagpieProviderImport } from "./MagpieProviderImport";
+import { DouyinPublishingSettings } from "./DouyinPublishingSettings";
+import { MuseControllerSettings } from "./MuseControllerSettings";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
@@ -96,10 +100,13 @@ function EnvironmentProviders({
   const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
-  const canAddClaude = isManagedDriverAllowed(
-    environment.serverConfig.managedPolicy,
-    CLAUDE_DRIVER,
-  );
+  const policy = environment.serverConfig.managedPolicy;
+  const canAddClaude = isManagedDriverAllowed(policy, CLAUDE_DRIVER);
+  const codexDriver = ProviderDriverKind.make("codex");
+  // A policy that locks a Codex setup field would overwrite the Magpie runtime on every sync.
+  const canImportMagpie =
+    isManagedDriverAllowed(policy, codexDriver) &&
+    !policy?.limits?.providers?.lockedInstanceFields?.[codexDriver]?.includes("setupMode");
   return (
     <>
       {accounts.map((provider, index) => (
@@ -119,6 +126,9 @@ function EnvironmentProviders({
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
+      {canImportMagpie ? <MagpieProviderImport environmentId={environment.environmentId} /> : null}
+      <DouyinPublishingSettings environmentId={environment.environmentId} />
+      <MuseControllerSettings environmentId={environment.environmentId} />
     </>
   );
 }

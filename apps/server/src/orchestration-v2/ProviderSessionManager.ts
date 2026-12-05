@@ -54,6 +54,7 @@ import {
   withMetrics,
 } from "../observability/Metrics.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import { loadExpertDeveloperContext } from "../experts/ExpertContext.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -3523,6 +3524,9 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              const initialExpert = yield* Effect.option(
+                loadExpertDeveloperContext(input.threadId),
+              );
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
@@ -3532,6 +3536,9 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
+                    ...(Option.isSome(initialExpert) && initialExpert.value !== undefined
+                      ? { expertInstructions: initialExpert.value.expert_instructions.value }
+                      : {}),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),

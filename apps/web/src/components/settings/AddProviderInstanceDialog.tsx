@@ -63,6 +63,7 @@ import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthentication
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
+import { MagpieProviderImport } from "./MagpieProviderImport";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 
@@ -509,6 +510,20 @@ export function AddProviderInstanceDialog({
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                {wizardStep === 0 &&
+                canManageProviders &&
+                isManagedDriverAllowed(managedPolicy, DEFAULT_DRIVER_KIND) &&
+                !managedInstanceLocks(managedPolicy, DEFAULT_DRIVER_KIND, m)?.configKeys.has(
+                  "setupMode",
+                ) ? (
+                  <div className="mt-2">
+                    <MagpieProviderImport
+                      environmentId={environmentId}
+                      environmentLabel={environmentLabel}
+                      disabled={isPreparingRegistryAgent}
+                    />
+                  </div>
+                ) : null}
               </div>
 
               {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (

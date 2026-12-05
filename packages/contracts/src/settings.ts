@@ -617,7 +617,7 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   speechCorrectionWord: SpeechCorrectionCue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   // A locale code or "system". Open string so new locales and downgrades need no migration.
-  language: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("en"))),
+  language: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("zh"))),
   snapShotEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snapShotIncludeAccessibility: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
@@ -743,8 +743,31 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
   );
 }
 
+export const MagpieModel = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  reasoningLevels: Schema.Array(Schema.String),
+  contextWindow: Schema.optionalKey(Schema.Int),
+  maxOutputTokens: Schema.optionalKey(Schema.Int),
+  image: Schema.Boolean,
+  tools: Schema.Boolean,
+});
+export type MagpieModel = typeof MagpieModel.Type;
+
+export const MagpieCodexSettings = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  autoSync: Schema.Boolean,
+  port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+  state: Schema.Literals(["ready", "offline", "empty", "superseded"]),
+  models: Schema.Array(MagpieModel),
+});
+export type MagpieCodexSettings = typeof MagpieCodexSettings.Type;
+
 export const CodexSettings = makeProviderSettingsSchema(
   {
+    magpie: Schema.optionalKey(MagpieCodexSettings).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing"])).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
@@ -1646,6 +1669,10 @@ export const ServerSettings = Schema.Struct({
 
   // Schema.Unknown preserves unknown-driver configs across versions; see providerInstance.ts.
   providerInstances: Schema.Record(ProviderInstanceId, ProviderInstanceConfig).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  /** Built-in provider instances the user removed; a true entry stops synthesizing its default. */
+  removedProviderInstances: Schema.Record(ProviderInstanceId, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),

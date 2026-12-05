@@ -498,6 +498,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     ) {
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
+      const expertInstructionsFile = path.join(
+        host.paths.providerStatusCacheDir,
+        `pi-expert-${input.providerSessionId}.txt`,
+      );
+      const writeExpertInstructions = (value: string | undefined) =>
+        fileSystem.writeFileString(expertInstructionsFile, value?.trim() ?? "").pipe(Effect.ignore);
+      yield* writeExpertInstructions(input.expertInstructions);
+      yield* Effect.addFinalizer(() =>
+        fileSystem.remove(expertInstructionsFile).pipe(Effect.ignore),
+      );
       const mcpSession = yield* mcpSessions.read(input.threadId);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
@@ -549,6 +559,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
             mcpSession,
             extensionPath,
+            expertInstructionsFile,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
           });

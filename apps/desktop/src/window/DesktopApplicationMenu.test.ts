@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import type { DesktopUpdateCheckResult, DesktopUpdateState } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
@@ -21,6 +22,7 @@ import * as DesktopApplicationMenu from "./DesktopApplicationMenu.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
@@ -61,6 +63,7 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 } satisfies ElectronApp.ElectronApp["Service"]);
 
 interface MenuServices {
+  readonly savedLanguage?: string | null;
   readonly checkResult?: DesktopUpdateCheckResult;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
 }
@@ -151,6 +154,16 @@ const configureMenu = (
         Layer.provideMerge(layerElectronDialog(services)),
         Layer.provideMerge(layerElectronApp),
         Layer.provideMerge(
+          DesktopClientSettings.layerTest(
+            services.savedLanguage === null
+              ? Option.none()
+              : Option.some({
+                  ...DEFAULT_CLIENT_SETTINGS,
+                  language: services.savedLanguage ?? "en",
+                }),
+          ),
+        ),
+        Layer.provideMerge(
           DesktopEnvironment.layer({ ...environmentInput, ...environment }).pipe(
             Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({}))),
           ),
@@ -189,7 +202,7 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
     if (!Array.isArray(appMenu?.submenu)) {
       throw new Error("Expected the macOS app menu submenu to be an array.");
     }
-    const checkForUpdates = appMenu.submenu.find((item) => item.label === "Check for Updates...");
+    const checkForUpdates = appMenu.submenu.find((item) => item.label === "检查更新…");
     if (typeof checkForUpdates?.click !== "function") {
       throw new Error("Expected Check for Updates... menu item to have a click handler.");
     }
@@ -210,11 +223,11 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
 const pressPasteAsText = (
   template: readonly Electron.MenuItemConstructorOptions[],
 ): ((focused: object) => void) => {
-  const editMenu = template.find((item) => item.label === "Edit");
+  const editMenu = template.find((item) => item.label === "编辑");
   if (!Array.isArray(editMenu?.submenu)) {
     throw new Error("Expected Edit menu submenu to be an array.");
   }
-  const pasteAsTextItem = editMenu.submenu.find((item) => item.label === "Paste as Text");
+  const pasteAsTextItem = editMenu.submenu.find((item) => item.label === "粘贴为纯文本");
   assert.equal(pasteAsTextItem?.accelerator, "CmdOrCtrl+Shift+V");
   const click = pasteAsTextItem?.click;
   if (typeof click !== "function") {
@@ -231,6 +244,21 @@ const pressPasteAsText = (
 };
 
 describe("DesktopApplicationMenu", () => {
+  it.effect("builds the first menu in Simplified Chinese without saved settings", () =>
+    Effect.gen(function* () {
+      const template = yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+      yield* configureMenu(
+        yield* Deferred.make<string>(),
+        template,
+        { platform: "win32" },
+        {
+          savedLanguage: null,
+        },
+      );
+      assert.isTrue((yield* Deferred.await(template)).some((item) => item.label === "编辑"));
+    }),
+  );
+
   it.effect.each(["linux", "win32"] as const)(
     "leaves the %s accelerator to Chromium instead of injecting a paste",
     (platform) =>
@@ -283,7 +311,7 @@ describe("DesktopApplicationMenu", () => {
       yield* configureMenu(selectedAction, applicationMenuTemplate, { platform: "darwin" });
 
       const template = yield* Deferred.await(applicationMenuTemplate);
-      const viewMenu = template.find((item) => item.label === "View");
+      const viewMenu = template.find((item) => item.label === "查看");
       assert.isDefined(viewMenu);
       if (!Array.isArray(viewMenu.submenu)) {
         throw new Error("Expected View menu submenu to be an array.");
@@ -343,7 +371,7 @@ describe("DesktopApplicationMenu", () => {
           platform,
         );
         const closeTools = items.find((item) => item.accelerator === "CmdOrCtrl+W");
-        assert.equal(closeTools?.label, "Close Developer Tools", platform);
+        assert.equal(closeTools?.label, "关闭开发者工具", platform);
         assert.isFunction(closeTools?.click);
         const appContents = {
           isDestroyed: () => false,
@@ -381,11 +409,11 @@ describe("DesktopApplicationMenu", () => {
       yield* configureMenu(selectedAction, applicationMenuTemplate);
 
       const template = yield* Deferred.await(applicationMenuTemplate);
-      const viewMenu = template.find((item) => item.label === "View");
+      const viewMenu = template.find((item) => item.label === "查看");
       if (!Array.isArray(viewMenu?.submenu)) {
         throw new Error("Expected View menu submenu to be an array.");
       }
-      const reload = viewMenu.submenu.find((item) => item.label === "Reload");
+      const reload = viewMenu.submenu.find((item) => item.label === "重新加载");
       assert.equal(reload?.accelerator, "CmdOrCtrl+R");
       if (typeof reload?.click !== "function") {
         throw new Error("Expected Reload menu item to have a click handler.");

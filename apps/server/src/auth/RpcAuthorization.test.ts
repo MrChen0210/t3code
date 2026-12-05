@@ -67,6 +67,17 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("guards expert catalog/selection methods behind provider-manage scope", () => {
+    for (const method of [
+      WS_METHODS.expertsList,
+      WS_METHODS.expertsGetTaskSelection,
+      WS_METHODS.expertsSetTaskSelection,
+      WS_METHODS.expertsClearTaskSelection,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
+    }
+  });
+
   it("separates passive terminal observation from operations that can change a shell", () => {
     for (const method of [WS_METHODS.terminalObserve, WS_METHODS.subscribeTerminalMetadata]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalReadScope);

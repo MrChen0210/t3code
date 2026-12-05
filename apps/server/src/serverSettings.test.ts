@@ -1,4 +1,5 @@
 import { deriveProviderInstanceConfigMap } from "./provider/ProviderInstanceRegistryHydration.ts";
+import { reconcileMagpieSettings } from "./provider/MagpieImport.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -232,6 +233,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("writes Magpie provider imports to the settings file this server uses", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const imported = yield* service.reconcileMagpieInstances((current) =>
+        reconcileMagpieSettings(
+          current,
+          {
+            port: 3425,
+            skipped: [],
+            groups: [
+              {
+                key: "codearts",
+                name: "CodeArts",
+                models: [
+                  {
+                    id: "codearts/glm",
+                    name: "GLM",
+                    reasoningLevels: [],
+                    image: false,
+                    tools: true,
+                  },
+                ],
+              },
+            ],
+          },
+          { keys: ["codearts"], autoSync: true },
+        ),
+      );
+      assert.ok(imported.providerInstances[ProviderInstanceId.make("magpie-codearts")]);
+      const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+      assert.deepEqual(
+        (saved.providerInstances as Record<string, { displayName?: string }>)["magpie-codearts"]
+          ?.displayName,
+        "CodeArts（Magpie）",
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -327,6 +367,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       assert.deepEqual(reset.projectSettingsOverrides[project]?.providerInstances, {
         [builtIn]: { enabled: false },
+      });
+    }),
+  );
+
+  it.effect("remembers a removed built-in provider and restores it when added back", () =>
+    Effect.sync(() => {
+      const codex = ProviderInstanceId.make("codex");
+      const removed = ServerSettingsModule.applyProviderInstanceMutation(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          textGenerationModelSelection: { instanceId: codex, model: "gpt-5" },
+        },
+        { operation: "remove", instanceId: codex },
+      );
+      assert.strictEqual(removed.removedProviderInstances[codex], true);
+      assert.deepEqual(
+        removed.textGenerationModelSelection,
+        DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+      );
+      assert.isFalse(Object.hasOwn(removed.providerInstances, codex));
+
+      const addedBack = ServerSettingsModule.applyProviderInstanceMutation(removed, {
+        operation: "create",
+        instanceId: codex,
+        instance: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      });
+      assert.isFalse(Object.hasOwn(addedBack.removedProviderInstances, codex));
+      assert.deepEqual(addedBack.providerInstances[codex], {
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
       });
     }),
   );

@@ -394,6 +394,8 @@ export function makeManagedProviders(
     for (const driver of pins.keys()) {
       const instanceId = defaultInstanceIdForDriver(driver);
       if (KNOWN_DRIVERS.get(driver)?.hasDefaultInstance === false) continue;
+      // A default the user removed must not be re-pinned by policy.
+      if (settings.removedProviderInstances[instanceId] === true) continue;
       if (providerInstances[instanceId] === undefined) providerInstances[instanceId] = { driver };
     }
     for (const [instanceId, instance] of Object.entries(providerInstances)) {

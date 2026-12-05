@@ -4099,12 +4099,24 @@ export const CreateElicitationResponse = Schema.Union([
   }),
 ]).annotate({ identifier: "CreateElicitationResponse" });
 
+export type SessionSystemPromptCapabilities = {
+  readonly mode?: { readonly override?: Schema.Json } | null;
+  readonly _meta?: { readonly [x: string]: Schema.Json } | null;
+};
+export const SessionSystemPromptCapabilities = Schema.Struct({
+  mode: Schema.optionalKey(
+    Schema.Union([Schema.Struct({ override: Schema.optionalKey(Schema.Json) }), Schema.Null]),
+  ),
+  _meta: Schema.optionalKey(Schema.Union([Schema.Record(Schema.String, Schema.Json), Schema.Null])),
+});
+
 export type SessionCapabilities = {
   readonly prompt?: PromptCapabilities | null;
   readonly mcp?: McpCapabilities | null;
   readonly delete?: SessionDeleteCapabilities | null;
   readonly additionalDirectories?: SessionAdditionalDirectoriesCapabilities | null;
   readonly fork?: SessionForkCapabilities | null;
+  readonly systemPrompt?: SessionSystemPromptCapabilities | null;
   readonly _meta?: { readonly [x: string]: Schema.Json } | null;
 };
 export const SessionCapabilities = Schema.Struct({
@@ -4138,6 +4150,7 @@ export const SessionCapabilities = Schema.Struct({
         "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nWhether the agent supports `session/fork`.\n\nOptional. Omitted or `null` both mean the agent does not advertise support.\nSupplying `{}` means the agent supports forking sessions.",
     }),
   ),
+  systemPrompt: Schema.optionalKey(Schema.Union([SessionSystemPromptCapabilities, Schema.Null])),
   _meta: Schema.optionalKey(
     Schema.Union([
       Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })).annotate({
@@ -5073,10 +5086,29 @@ export const ClientCapabilities = Schema.Struct({
   identifier: "ClientCapabilities",
 });
 
+export type SystemPrompt = {
+  readonly mode: "append";
+  readonly content: ReadonlyArray<{ readonly type: "text"; readonly text: string }>;
+};
+export const SystemPrompt = Schema.Struct({
+  mode: Schema.Literal("append"),
+  content: Schema.Array(
+    Schema.Struct({
+      type: Schema.Literal("text"),
+      text: Schema.String,
+    }),
+  ),
+}).annotate({
+  description:
+    "System prompt content appended to the agent's own instructions for a session. Only append mode is supported here.",
+  identifier: "SystemPrompt",
+});
+
 export type NewSessionRequest = {
   readonly cwd: AbsolutePath;
   readonly additionalDirectories?: ReadonlyArray<AbsolutePath>;
   readonly mcpServers?: ReadonlyArray<McpServer>;
+  readonly systemPrompt?: SystemPrompt;
   readonly _meta?: { readonly [x: string]: Schema.Json } | null;
 };
 export const NewSessionRequest = Schema.Struct({
@@ -5094,6 +5126,7 @@ export const NewSessionRequest = Schema.Struct({
       description: "List of MCP (Model Context Protocol) servers the agent should connect to.",
     }),
   ),
+  systemPrompt: Schema.optionalKey(SystemPrompt),
   _meta: Schema.optionalKey(
     Schema.Union([
       Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })).annotate({
@@ -5114,6 +5147,7 @@ export type ForkSessionRequest = {
   readonly cwd: AbsolutePath;
   readonly additionalDirectories?: ReadonlyArray<AbsolutePath>;
   readonly mcpServers?: ReadonlyArray<McpServer>;
+  readonly systemPrompt?: SystemPrompt;
   readonly _meta?: { readonly [x: string]: Schema.Json } | null;
 };
 export const ForkSessionRequest = Schema.Struct({
@@ -5134,6 +5168,7 @@ export const ForkSessionRequest = Schema.Struct({
       description: "List of MCP servers to connect to for this session.",
     }),
   ),
+  systemPrompt: Schema.optionalKey(SystemPrompt),
   _meta: Schema.optionalKey(
     Schema.Union([
       Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })).annotate({
@@ -5154,6 +5189,7 @@ export type ResumeSessionRequest = {
   readonly cwd: AbsolutePath;
   readonly additionalDirectories?: ReadonlyArray<AbsolutePath>;
   readonly mcpServers?: ReadonlyArray<McpServer>;
+  readonly systemPrompt?: SystemPrompt;
   readonly replayFrom?: ReplayFrom | null;
   readonly _meta?: { readonly [x: string]: Schema.Json } | null;
 };
@@ -5175,6 +5211,7 @@ export const ResumeSessionRequest = Schema.Struct({
       description: "List of MCP servers to connect to for this session.",
     }),
   ),
+  systemPrompt: Schema.optionalKey(SystemPrompt),
   replayFrom: Schema.optionalKey(
     Schema.Union([ReplayFrom, Schema.Null]).annotate({
       description:

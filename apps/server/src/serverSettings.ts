@@ -219,20 +219,64 @@ function withoutUnknownSecretProviderConfigs(
   ) as ServerSettings["secretProviders"];
 }
 
+/** Drops selections pinned to a removed instance so nothing keeps routing new work to it. */
+const clearRemovedInstanceSelections = (
+  settings: ServerSettings,
+  instanceId: ProviderInstanceId,
+): ServerSettings => {
+  const pointsAtRemoved = (
+    selection: { readonly instanceId: ProviderInstanceId } | null | undefined,
+  ) => selection !== null && selection !== undefined && selection.instanceId === instanceId;
+  return {
+    ...settings,
+    // The field is required, so fall back to the shipped default rather than dropping the key.
+    ...(pointsAtRemoved(settings.textGenerationModelSelection)
+      ? { textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection }
+      : {}),
+    ...(pointsAtRemoved(settings.sourceControlWriterModelSelection)
+      ? { sourceControlWriterModelSelection: null }
+      : {}),
+    ...(pointsAtRemoved(settings.reviewGuideModelSelection)
+      ? { reviewGuideModelSelection: null }
+      : {}),
+    ...(pointsAtRemoved(settings.speechPostProcessingModelSelection)
+      ? { speechPostProcessingModelSelection: null }
+      : {}),
+  };
+};
+
 export function applyProviderInstanceMutation(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,
 ): ServerSettings {
   const providerInstances = { ...settings.providerInstances };
+  const removedProviderInstances = { ...settings.removedProviderInstances };
   if (mutation.operation === "upsert" || mutation.operation === "create") {
     providerInstances[mutation.instanceId] = mutation.instance;
-    return { ...settings, providerInstances };
+    // Adding the provider back clears the removal so its default row returns.
+    delete removedProviderInstances[mutation.instanceId];
+    return { ...settings, providerInstances, removedProviderInstances };
   }
-  const driver = providerInstances[mutation.instanceId]?.driver;
+  const stored = providerInstances[mutation.instanceId];
+  const driver = stored?.driver;
   delete providerInstances[mutation.instanceId];
+  // A built-in default lives without a settings entry until it is edited, so removal must be
+  // recorded; a custom id is simply gone. Adding it back clears the record.
+  if (
+    stored === undefined ||
+    (driver !== undefined && mutation.instanceId === defaultInstanceIdForDriver(driver))
+  ) {
+    removedProviderInstances[mutation.instanceId] = true;
+  } else {
+    delete removedProviderInstances[mutation.instanceId];
+  }
+  const base = clearRemovedInstanceSelections(
+    { ...settings, providerInstances, removedProviderInstances },
+    mutation.instanceId,
+  );
   // Resetting a built-in default keeps its per-project switches; a custom id may be reused.
   if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
-    return { ...settings, providerInstances };
+    return base;
   }
   // A new instance given the same id must not inherit the removed one's per-project switch.
   const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
@@ -241,7 +285,7 @@ export function applyProviderInstanceMutation(
     const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
     projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
   }
-  return { ...settings, providerInstances, projectSettingsOverrides };
+  return { ...base, projectSettingsOverrides };
 }
 
 /** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
@@ -340,6 +384,10 @@ export class ServerSettingsService extends Context.Service<
       patch?: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    readonly reconcileMagpieInstances: (
+      update: (current: ServerSettings) => ServerSettings,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
     readonly updateProjectMcpServer: (
       projectId: ProjectId,
@@ -412,6 +460,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
+    reconcileMagpieInstances: (update) =>
+      updateTestSettings((current) => Effect.succeed(update(current))),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
@@ -1448,6 +1498,7 @@ const make = Effect.gen(function* () {
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    skipUnchanged = false,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1461,9 +1512,13 @@ const make = Effect.gen(function* () {
         }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
+        const proposed = yield* update(current);
+        // Returning the stored snapshot avoids re-entering this semaphore; callers that skip writes
+        // only read provider configuration, not secret values.
+        if (skipUnchanged && proposed === current) return current;
         const updated = withoutRedirectedSecrets(
           current,
-          withEchoedSecretReferences(current, yield* update(current)),
+          withEchoedSecretReferences(current, proposed),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
@@ -1698,6 +1753,8 @@ const make = Effect.gen(function* () {
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
+    reconcileMagpieInstances: (update) =>
+      updateAndPersistSettings({}, (current) => Effect.succeed(update(current)), true),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),

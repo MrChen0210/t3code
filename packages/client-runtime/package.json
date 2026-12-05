@@ -59,6 +59,14 @@
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"
     },
+    "./provider-brand": {
+      "types": "./src/provider-brand.ts",
+      "default": "./src/provider-brand.ts"
+    },
+    "./expert-context": {
+      "types": "./src/expert-context.ts",
+      "default": "./src/expert-context.ts"
+    },
     "./model-search": {
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"

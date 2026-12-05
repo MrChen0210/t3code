@@ -100,6 +100,7 @@ export type AgentCapabilities = {
     readonly close?: Meta;
     readonly delete?: Meta;
     readonly additionalDirectories?: Meta;
+    readonly systemPrompt?: Meta;
   };
   readonly auth?: { readonly logout?: Meta };
   readonly providers?: Meta;
@@ -151,6 +152,7 @@ export type McpServer =
 export type NewSessionRequest = Omit<V2.NewSessionRequest, "mcpServers"> & {
   readonly mcpServers: ReadonlyArray<McpServer>;
 };
+export type SystemPrompt = V2.SystemPrompt;
 export type ResumeSessionRequest = Omit<V2.ResumeSessionRequest, "mcpServers"> & {
   readonly mcpServers?: ReadonlyArray<McpServer>;
 };

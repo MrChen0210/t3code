@@ -128,6 +128,12 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
+import { createExpertService } from "./experts/ExpertService.ts";
+import { createSkillLibraryService } from "./skills/SkillLibraryService.ts";
+import { createSkillDeploymentService } from "./skills/SkillDeploymentService.ts";
+import { buildSkillDeploymentTargets } from "./skills/SkillDeploymentTargetRegistry.ts";
+import { resolveClaudeSkillRoots } from "./provider/Drivers/ClaudeSkills.ts";
+import { resolveAntigravitySkillRoots } from "./provider/Drivers/AntigravitySkills.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -194,6 +200,9 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import { synchronizeMagpie } from "./provider/MagpieImport.ts";
+import * as DouyinIntegration from "./douyin/DouyinIntegration.ts";
+import * as MuseController from "./muse/MuseController.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -1511,6 +1520,14 @@ export const layerWsRpc = (
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
+      const douyin = Option.getOrElse(
+        yield* Effect.serviceOption(DouyinIntegration.DouyinIntegration),
+        () => DouyinIntegration.unavailableService,
+      );
+      const muse = Option.getOrElse(
+        yield* Effect.serviceOption(MuseController.MuseController),
+        () => MuseController.unavailableService,
+      );
 
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -2649,6 +2666,180 @@ export const layerWsRpc = (
               }),
             ),
           ),
+        [WS_METHODS.douyinStatus]: () => douyin.status(),
+        [WS_METHODS.douyinInstall]: () => douyin.install(),
+        [WS_METHODS.douyinLoginBegin]: () => douyin.loginBegin(),
+        [WS_METHODS.douyinLoginComplete]: () => douyin.loginComplete(),
+        [WS_METHODS.douyinLogout]: () => douyin.logout(),
+        [WS_METHODS.douyinUpload]: (input) => douyin.upload(input),
+        [WS_METHODS.douyinPublish]: (input) => douyin.publish(input),
+        [WS_METHODS.museStatus]: () => muse.status(),
+        [WS_METHODS.museConfigure]: (input) => muse.configure(input),
+        [WS_METHODS.magpiePreview]: () =>
+          synchronizeMagpie("preview").pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+          ),
+        [WS_METHODS.magpieImport]: (input) =>
+          synchronizeMagpie("preview", input).pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+          ),
+        [WS_METHODS.expertsList]: () =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createExpertService(cfg.baseDir).catalog()),
+          ),
+        [WS_METHODS.expertsGetTaskSelection]: (input) =>
+          Effect.map(
+            Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+              Effect.promise(() => createExpertService(cfg.baseDir).getTaskSelection(input.taskId)),
+            ),
+            (selection) => ({ selection }),
+          ),
+        [WS_METHODS.expertsSetTaskSelection]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() =>
+              createExpertService(cfg.baseDir).setTaskSelection(input.taskId, input.selection),
+            ),
+          ),
+        [WS_METHODS.expertsClearTaskSelection]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createExpertService(cfg.baseDir).clearTaskSelection(input.taskId)),
+          ),
+        [WS_METHODS.expertsCreateExpert]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createExpertService(cfg.baseDir).upsertExpert(input.expert)),
+          ),
+        [WS_METHODS.expertsUpdateExpert]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createExpertService(cfg.baseDir).upsertExpert(input.expert)),
+          ),
+        [WS_METHODS.expertsDeleteExpert]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createExpertService(cfg.baseDir).deleteExpert(input.id)),
+          ),
+        [WS_METHODS.expertsCreateTeam]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createExpertService(cfg.baseDir).upsertTeam(input.team)),
+          ),
+        [WS_METHODS.expertsUpdateTeam]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createExpertService(cfg.baseDir).upsertTeam(input.team)),
+          ),
+        [WS_METHODS.expertsDeleteTeam]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createExpertService(cfg.baseDir).deleteTeam(input.id)),
+          ),
+        [WS_METHODS.skillsLibraryList]: () =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createSkillLibraryService(cfg.baseDir).list()),
+          ),
+        [WS_METHODS.skillsLibraryImport]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() =>
+              createSkillLibraryService(cfg.baseDir).importFolder(input.sourcePath),
+            ),
+          ),
+        [WS_METHODS.skillsLibraryDetail]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createSkillLibraryService(cfg.baseDir).detail(input.id)),
+          ),
+        [WS_METHODS.skillsLibraryDelete]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createSkillLibraryService(cfg.baseDir).delete(input.id)),
+          ),
+        [WS_METHODS.skillsUndeploy]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.gen(function* () {
+              const home = yield* HostProcess.HomeDirectory;
+              const environment = yield* HostProcess.Environment;
+              const path = yield* Path.Path;
+              const claudeRoots = yield* resolveClaudeSkillRoots(
+                { homePath: "" },
+                undefined,
+                environment,
+              );
+              const antigravityRoots = yield* resolveAntigravitySkillRoots({
+                cwd: undefined,
+                userHome: home,
+                profileDirectory: path.join(home, ".gemini"),
+              });
+              const targets = buildSkillDeploymentTargets([
+                { provider: "claude", roots: claudeRoots, supportsProjectScope: true },
+                {
+                  provider: "antigravity",
+                  roots: antigravityRoots,
+                  supportsProjectScope: true,
+                },
+              ]);
+              return yield* Effect.promise(() =>
+                createSkillDeploymentService(cfg.baseDir, targets).undeploy(input.deploymentId),
+              );
+            }),
+          ),
+        [WS_METHODS.skillsDeploymentTargets]: () =>
+          Effect.flatMap(ServerConfig.ServerConfig, () =>
+            Effect.gen(function* () {
+              const home = yield* HostProcess.HomeDirectory;
+              const environment = yield* HostProcess.Environment;
+              const path = yield* Path.Path;
+              const claudeRoots = yield* resolveClaudeSkillRoots(
+                { homePath: "" },
+                undefined,
+                environment,
+              );
+              const antigravityRoots = yield* resolveAntigravitySkillRoots({
+                cwd: undefined,
+                userHome: home,
+                profileDirectory: path.join(home, ".gemini"),
+              });
+              const targets = buildSkillDeploymentTargets([
+                { provider: "claude", roots: claudeRoots, supportsProjectScope: true },
+                {
+                  provider: "antigravity",
+                  roots: antigravityRoots,
+                  supportsProjectScope: true,
+                },
+              ]);
+              return { targets: targets.map((target) => ({ ...target, rootPath: "" })) };
+            }),
+          ),
+        [WS_METHODS.skillsDeploymentRecords]: () =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(async () => ({
+              records: await createSkillDeploymentService(cfg.baseDir, []).list(),
+            })),
+          ),
+        [WS_METHODS.skillsDeploy]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.gen(function* () {
+              const home = yield* HostProcess.HomeDirectory;
+              const environment = yield* HostProcess.Environment;
+              const path = yield* Path.Path;
+              const claudeRoots = yield* resolveClaudeSkillRoots(
+                { homePath: "" },
+                undefined,
+                environment,
+              );
+              const antigravityRoots = yield* resolveAntigravitySkillRoots({
+                cwd: undefined,
+                userHome: home,
+                profileDirectory: path.join(home, ".gemini"),
+              });
+              const targets = buildSkillDeploymentTargets([
+                { provider: "claude", roots: claudeRoots, supportsProjectScope: true },
+                {
+                  provider: "antigravity",
+                  roots: antigravityRoots,
+                  supportsProjectScope: true,
+                },
+              ]);
+              return yield* Effect.promise(() =>
+                createSkillDeploymentService(cfg.baseDir, targets).deploy(
+                  input.libraryRecordId,
+                  input.targetId,
+                ),
+              );
+            }),
+          ),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
@@ -2666,6 +2857,12 @@ export const layerWsRpc = (
               );
               return { providers: [] };
             }
+            yield* synchronizeMagpie("automatic").pipe(
+              Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+              Effect.catch(() =>
+                Effect.logWarning("Could not save Magpie provider synchronization."),
+              ),
+            );
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({
                 instanceId: input.instanceId,
@@ -3991,7 +4188,7 @@ export const WS_RPC_SERVER_OPTIONS = {
   disableFatalDefects: true,
 } as const;
 
-export const layer = Layer.unwrap(
+const rpcServerLayer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
@@ -4171,3 +4368,6 @@ export const layer = Layer.unwrap(
     );
   }),
 ).pipe(Layer.provide(NpmRelease.layer));
+
+export const layer = rpcServerLayer;
+export type RpcServerLayer = typeof rpcServerLayer;

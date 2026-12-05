@@ -19,26 +19,26 @@ function useTimeZone(timeZone: string): Disposable {
   };
 }
 
-it("writes full timestamps in the system locale", async () => {
+it("writes full timestamps in Simplified Chinese", async () => {
   using _zone = useTimeZone("UTC");
   vi.stubGlobal("window", { desktopBridge: { getSystemLocale: () => "de-DE" } });
   vi.resetModules();
   try {
     const { formatFullTimestamp } = await import("./timestampFormat");
-    expect(formatFullTimestamp("2026-11-19T18:05:00.000Z", "24-hour")).toBe("19.11.2026, 18:05:00");
+    expect(formatFullTimestamp("2026-11-19T18:05:00.000Z", "24-hour")).toBe("2026/11/19 18:05:00");
   } finally {
     vi.unstubAllGlobals();
   }
 });
 
-it("localizes the day period while honoring the system clock and explicit 24-hour mode", async () => {
+it("uses zh-CN time formatting regardless of the host clock", async () => {
   using _zone = useTimeZone("UTC");
   vi.stubGlobal("window", { desktopBridge: { getSystemLocale: () => "en-US" } });
   vi.resetModules();
   try {
     const { formatShortTimestamp } = await import("./timestampFormat");
     const date = "2026-11-19T18:05:00.000Z";
-    expect(formatShortTimestamp(date, "locale", "zh")).toBe("下午6:05");
+    expect(formatShortTimestamp(date, "locale", "zh")).toBe("18:05");
     expect(formatShortTimestamp(date, "24-hour", "zh")).toBe("18:05");
   } finally {
     vi.unstubAllGlobals();

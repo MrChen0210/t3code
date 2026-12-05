@@ -290,6 +290,13 @@ function openCodeContextUsage(
   };
 }
 
+export function appendExpertSystemInstructions(
+  system: string,
+  expertInstructions?: string,
+): string {
+  return [system, expertInstructions].filter((part): part is string => Boolean(part)).join("\n\n");
+}
+
 interface ActiveOpenCodeTurn {
   readonly usage: OpenCodeTurnTokenUsageAccumulator;
   readonly isRoot: boolean;
@@ -299,6 +306,7 @@ interface ActiveOpenCodeTurn {
   readonly appThread: OrchestrationV2AppThread;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly expertInstructions?: string | undefined;
   readonly agentFeedback: AgentFeedbackMode;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly providerThreadId: OrchestrationV2ProviderTurn["providerThreadId"];
@@ -2591,6 +2599,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             appThread: state.appThread,
             modelSelection: state.appThread.modelSelection,
             runtimePolicy: state.parentSubagent.parentTurn.runtimePolicy,
+            expertInstructions: state.parentSubagent.parentTurn.expertInstructions,
             agentFeedback: state.parentSubagent.parentTurn.agentFeedback,
             providerTurnId,
             providerThreadId: providerTurn.providerThreadId,
@@ -3590,17 +3599,20 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           return {
             ...(agent === undefined ? {} : { agent }),
             ...(variant === undefined ? {} : { variant }),
-            system: [
-              orchestrationSystemPrompt,
-              buildRuntimeInstructions({
-                harness: "OpenCode",
-                model: turn.modelSelection.model,
-                agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
-                runtimePolicy: turn.runtimePolicy,
-              }),
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
+            system: appendExpertSystemInstructions(
+              [
+                orchestrationSystemPrompt,
+                buildRuntimeInstructions({
+                  harness: "OpenCode",
+                  model: turn.modelSelection.model,
+                  agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
+                  runtimePolicy: turn.runtimePolicy,
+                }),
+              ]
+                .filter(Boolean)
+                .join("\n\n"),
+              turn.expertInstructions,
+            ),
           };
         };
 
@@ -3897,6 +3909,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 appThread: turnInput.appThread,
                 modelSelection: turnInput.modelSelection,
                 runtimePolicy: turnInput.runtimePolicy,
+                expertInstructions: turnInput.expertInstructions,
                 agentFeedback: turnInput.agentFeedback ?? "off",
                 providerTurnId,
                 providerThreadId: turnInput.providerThread.id,

@@ -96,6 +96,8 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+import { DouyinPublishingCard } from "./DouyinPublishingCard";
+import { MuseControllerCard } from "./MuseControllerCard";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
@@ -771,6 +773,7 @@ export function EnvironmentProviderSettings({
     const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
     if (
       hasDefaultSlot &&
+      settings.removedProviderInstances?.[defaultInstanceId] !== true &&
       (driver === "codex" ||
         driver === "claudeAgent" ||
         isDirty ||
@@ -874,6 +877,7 @@ export function EnvironmentProviderSettings({
     async (instanceId: ProviderInstanceId, instance: ProviderInstanceConfig) => {
       const confirmed = await confirmProviderInstanceRemoval(
         gt`Remove the ${{ provider: providerInstanceName(instance) }} provider instance?`,
+        ` ${gt`The CLI and your account sign-in stay untouched.`}`,
       );
       if (!confirmed) return;
       const updateResult = await persistProviderInstance({
@@ -892,6 +896,7 @@ export function EnvironmentProviderSettings({
         });
         return;
       }
+      setSelectedInstanceId((current) => (current === instanceId ? null : current));
 
       if (instance.driver !== ProviderDriverKind.make("acpRegistry")) return;
       if (providerConfigString(instance.config, "source") === "local") return;
@@ -1226,6 +1231,12 @@ export function EnvironmentProviderSettings({
         <CompactIdleThreadsRow />
       </SettingsSection>
 
+      {!readOnly ? (
+        <DouyinPublishingCard environmentId={environmentId} environmentLabel={environmentLabel} />
+      ) : null}
+
+      {!readOnly ? <MuseControllerCard environmentId={environmentId} /> : null}
+
       {isAddInstanceDialogOpen && !readOnly ? (
         <AddProviderInstanceDialog
           open
@@ -1444,7 +1455,7 @@ function ProviderInstanceRow({
       }
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
       onDelete={
-        mode === "editor" && !isDefault
+        !readOnly && canWriteSettings
           ? () => actions.deleteInstance(instanceId, instance)
           : undefined
       }

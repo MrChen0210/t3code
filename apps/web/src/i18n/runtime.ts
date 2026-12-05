@@ -8,26 +8,38 @@ import { setActiveLocale } from "./messages";
 export interface I18nSnapshot {
   readonly locale: string;
   readonly formattingLocale: string | undefined;
+  /** False until the Chinese catalog is cached; the app shows its splash instead of English. */
+  readonly ready: boolean;
 }
 
 const listeners = new Set<() => void>();
-let snapshot: I18nSnapshot = { locale: DEFAULT_LOCALE, formattingLocale: undefined };
+// The UI is Chinese only; until the catalog loads the provider renders no text, never English.
+let snapshot: I18nSnapshot = { locale: DEFAULT_LOCALE, formattingLocale: "zh-CN", ready: false };
 let requestedLocale: ReturnType<typeof resolveWebLocaleSelection> = {
   catalogLocale: DEFAULT_LOCALE,
-  formattingLocale: undefined,
+  formattingLocale: "zh-CN",
 };
+
+function notify(): void {
+  for (const listener of listeners) listener();
+}
 
 function activateLocale(locale: string): void {
   if (requestedLocale.catalogLocale !== locale) return;
   const { formattingLocale } = requestedLocale;
-  if (snapshot.locale === locale && snapshot.formattingLocale === formattingLocale) return;
-  snapshot = { locale, formattingLocale };
+  if (
+    snapshot.locale === locale &&
+    snapshot.formattingLocale === formattingLocale &&
+    snapshot.ready
+  )
+    return;
+  snapshot = { locale, formattingLocale, ready: true };
   setActiveLocale(locale);
-  for (const listener of listeners) listener();
+  notify();
 }
 
 function applyLanguageSetting(): void {
-  // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
+  // Every saved legacy value (en, system, corrupt, missing) resolves to Simplified Chinese.
   requestedLocale = resolveWebLocaleSelection(
     getClientSettings().language,
     navigator.languages,
@@ -44,15 +56,20 @@ export function startI18n(): void {
 }
 
 /**
- * Resolves once the requested locale's catalog is in GT's cache; immediate for English. GT's
- * provider then renders that locale without a fallback first, so the splash screen is replaced
- * by the app and the language, dates and call-time formatting switch together. A catalog that
- * fails to load still activates: GT renders English and warns.
+ * Resolves once the requested locale's catalog is in GT's cache. The provider withholds text
+ * until then, so the first rendered frame is Chinese and never the English source.
  */
 export function whenLocaleReady(): Promise<void> {
   const locale = requestedLocale.catalogLocale;
   const activate = () => activateLocale(locale);
   return getTranslationsSnapshot(locale).then(activate, activate);
+}
+
+/** Test-only: render a locale without the app's async load (the web harness renders English). */
+export function __setI18nForTests(locale: string, formattingLocale: string = locale): void {
+  snapshot = { locale, formattingLocale, ready: true };
+  setActiveLocale(locale);
+  notify();
 }
 
 export function subscribeI18n(listener: () => void): () => void {

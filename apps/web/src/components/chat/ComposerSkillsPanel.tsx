@@ -1,0 +1,357 @@
+import type {
+  EnvironmentId,
+  ProjectId,
+  ServerProviderSkill,
+  ServerSettings,
+  SkillLibraryImportResult,
+  SkillLibraryRecord,
+  SkillDeploymentRecord,
+  ThreadId,
+  ThreadToolOverrides,
+} from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+
+import { FolderPlusIcon, Settings2Icon } from "lucide-react";
+import { useState } from "react";
+import { T, useGT } from "gt-react";
+import { dedupeProviderSkillsByName } from "@t3tools/client-runtime/providerSkills";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  applyThreadToolOverrides,
+  isSkillDisabled,
+  withThreadToolOverride,
+} from "@t3tools/shared/agentTools";
+import { useAtomCommand } from "../../state/use-atom-command";
+
+import {
+  MenuCheckboxItem,
+  MenuItem,
+  MenuSearchInput,
+  MenuSeparator,
+  MenuSubPopup,
+} from "../ui/menu";
+import { serverEnvironment } from "../../state/server";
+
+const RECENT_SKILLS_KEY = "t3.skills.recent";
+
+function readRecentSkills(): string[] {
+  try {
+    const value = globalThis.localStorage?.getItem(RECENT_SKILLS_KEY);
+    const parsed: unknown = value ? JSON.parse(value) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordRecentSkill(name: string) {
+  try {
+    const next = [name, ...readRecentSkills().filter((candidate) => candidate !== name)].slice(
+      0,
+      20,
+    );
+    globalThis.localStorage?.setItem(RECENT_SKILLS_KEY, JSON.stringify(next));
+  } catch {
+    // Recent-use persistence is best effort; the toggle itself remains authoritative.
+  }
+}
+
+export function ComposerSkillsPanel({
+  environmentId,
+  projectId,
+  skills,
+  libraryRecords,
+  deploymentRecords,
+  onAddSkillFolder,
+  onManageSkills,
+  threadId,
+  threadOverrides,
+  onSetThreadToolOverrides,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
+  readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly libraryRecords?: ReadonlyArray<SkillLibraryRecord> | undefined;
+  readonly deploymentRecords?: ReadonlyArray<SkillDeploymentRecord> | undefined;
+  readonly onAddSkillFolder?: (() => Promise<SkillLibraryImportResult | null>) | undefined;
+  readonly onManageSkills?: (() => void) | undefined;
+  readonly threadId?: ThreadId | null;
+  readonly threadOverrides?: ThreadToolOverrides | undefined;
+  readonly onSetThreadToolOverrides?: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const [recent, setRecent] = useState<string[]>(readRecentSkills);
+  const [error, setError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId)) as
+    | ServerSettings
+    | undefined;
+  const saveSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
+  const resolved = settings ?? DEFAULT_SERVER_SETTINGS;
+  const projectOverrides = projectId
+    ? (resolved.projectSettingsOverrides?.[projectId]?.disabledSkills ?? {})
+    : {};
+  const projectSettings = resolveProjectSettings(resolved, projectId).settings;
+  const effectiveDisabled = applyThreadToolOverrides(
+    projectSettings,
+    threadOverrides,
+  ).disabledSkills;
+  const threadSkillOverrides = threadOverrides?.skills ?? {};
+  const normalized = query.trim().toLowerCase();
+  const uniqueSkills = dedupeProviderSkillsByName(skills);
+  const visible = (() => {
+    const matches = uniqueSkills.filter((skill) =>
+      normalized.length === 0
+        ? true
+        : `${skill.name} ${skill.displayName ?? ""} ${skill.description ?? ""} ${skill.shortDescription ?? ""} ${skill.path} ${skill.scope ?? ""}`
+            .toLowerCase()
+            .includes(normalized),
+    );
+    const rank = new Map(recent.map((name, index) => [name, index]));
+    return [...matches].sort((a, b) => {
+      const aRank = rank.get(a.name);
+      const bRank = rank.get(b.name);
+      if (aRank !== undefined || bRank !== undefined) {
+        return (aRank ?? Number.MAX_SAFE_INTEGER) - (bRank ?? Number.MAX_SAFE_INTEGER);
+      }
+      return a.name.localeCompare(b.name);
+    });
+  })();
+
+  const isDisabledGlobally = (name: string) => isSkillDisabled(resolved.disabledSkills, name);
+  const projectOverride = (name: string): boolean | undefined => {
+    const key = Object.keys(projectOverrides).find(
+      (candidate) => candidate.toLowerCase() === name.toLowerCase(),
+    );
+    return key === undefined ? undefined : projectOverrides[key];
+  };
+  const threadOverride = (name: string): boolean | undefined => {
+    const key = Object.keys(threadSkillOverrides).find(
+      (candidate) => candidate.toLowerCase() === name.toLowerCase(),
+    );
+    return key === undefined ? undefined : threadSkillOverrides[key];
+  };
+  const effective = (skill: ServerProviderSkill) => !isSkillDisabled(effectiveDisabled, skill.name);
+  const sourceLabel = (skill: ServerProviderSkill) => {
+    if (threadOverride(skill.name) !== undefined) return "任务覆盖";
+    if (projectOverride(skill.name) !== undefined) return "项目覆盖";
+    if (isDisabledGlobally(skill.name)) return "全局停用";
+    return "继承启用";
+  };
+
+  const toggle = async (skill: ServerProviderSkill) => {
+    setError(null);
+    const enabled = effective(skill);
+    const nextEnabled = !enabled;
+    if (threadId && onSetThreadToolOverrides) {
+      const settingsEnabled = !isSkillDisabled(projectSettings.disabledSkills, skill.name);
+      const next = withThreadToolOverride(
+        threadOverrides,
+        "skills",
+        skill.name,
+        nextEnabled,
+        settingsEnabled,
+      );
+      const saved = await onSetThreadToolOverrides(next);
+      if (!saved) {
+        setError(gt`任务技能开关保存失败，请重试`);
+        return;
+      }
+    } else if (projectId) {
+      const entry = resolved.projectSettingsOverrides?.[projectId];
+      const nextOverrides = {
+        ...entry?.disabledSkills,
+        [skill.name]: !nextEnabled,
+      };
+      const result = await saveSettings({
+        environmentId,
+        input: {
+          patch: {
+            projectSettingsOverrides: {
+              ...resolved.projectSettingsOverrides,
+              [projectId]: { ...entry, disabledSkills: nextOverrides },
+            },
+          },
+        },
+      });
+      if (result._tag === "Failure") {
+        setError(gt`技能开关保存失败，请重试`);
+        return;
+      }
+    } else {
+      const next = nextEnabled
+        ? resolved.disabledSkills.filter((name) => name !== skill.name)
+        : [...new Set([...resolved.disabledSkills, skill.name])];
+      const result = await saveSettings({
+        environmentId,
+        input: { patch: { disabledSkills: next } },
+      });
+      if (result._tag === "Failure") {
+        setError(gt`技能开关保存失败，请重试`);
+        return;
+      }
+    }
+    if (nextEnabled) {
+      recordRecentSkill(skill.name);
+      setRecent(readRecentSkills());
+    }
+  };
+
+  const clearThreadOverride = async (skill: ServerProviderSkill) => {
+    if (!threadId || !onSetThreadToolOverrides) return;
+    setError(null);
+    const settingsEnabled = !isSkillDisabled(projectSettings.disabledSkills, skill.name);
+    const next = withThreadToolOverride(
+      threadOverrides,
+      "skills",
+      skill.name,
+      settingsEnabled,
+      settingsEnabled,
+    );
+    if (!(await onSetThreadToolOverrides(next))) {
+      setError(gt`清除任务覆盖失败，请重试`);
+    }
+  };
+
+  const clearProjectOverride = async (skill: ServerProviderSkill) => {
+    if (!projectId) return;
+    setError(null);
+    const entry = resolved.projectSettingsOverrides?.[projectId];
+    const nextOverrides = { ...entry?.disabledSkills };
+    delete nextOverrides[skill.name];
+    const result = await saveSettings({
+      environmentId,
+      input: {
+        patch: {
+          projectSettingsOverrides: {
+            ...resolved.projectSettingsOverrides,
+            [projectId]: {
+              ...entry,
+              ...(Object.keys(nextOverrides).length > 0
+                ? { disabledSkills: nextOverrides }
+                : { disabledSkills: undefined }),
+            },
+          },
+        },
+      },
+    });
+    if (result._tag === "Failure") setError(gt`清除项目覆盖失败，请重试`);
+  };
+
+  return (
+    <MenuSubPopup className="w-80 max-w-[calc(100vw-2rem)]">
+      <MenuSearchInput
+        placeholder={gt`搜索技能`}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {error !== null ? (
+        <div className="mx-2 mb-1 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
+          {error}
+        </div>
+      ) : null}
+      {skills.length === 0 ? (
+        <div className="px-2 py-3 text-xs text-muted-foreground">
+          <T>暂无已安装技能</T>
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="px-2 py-3 text-xs text-muted-foreground">
+          <T>没有匹配的技能</T>
+        </div>
+      ) : (
+        <div className="max-h-80 overflow-y-auto">
+          {visible.map((skill) => {
+            const enabled = effective(skill);
+            const override = projectOverride(skill.name);
+            const taskOverride = threadOverride(skill.name);
+            return (
+              <MenuCheckboxItem
+                key={skill.name}
+                checked={enabled}
+                onClick={() => void toggle(skill)}
+                className="items-start"
+              >
+                <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-3xs font-semibold">
+                  {skill.name.slice(0, 2).toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">
+                    {skill.displayName ?? skill.name}
+                  </span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {skill.shortDescription ?? skill.description ?? skill.path}
+                  </span>
+                  <span className="mt-0.5 block text-2xs text-muted-foreground/80">
+                    {skill.scope ?? skill.path} · {sourceLabel(skill)}
+                    {libraryRecords?.some(
+                      (record) =>
+                        record.contentHash !== "" &&
+                        record.name.toLowerCase() === skill.name.toLowerCase(),
+                    ) ? (
+                      deploymentRecords?.some(
+                        (record) => record.skillName.toLowerCase() === skill.name.toLowerCase(),
+                      ) ? (
+                        <T> · 已部署</T>
+                      ) : (
+                        <T> · 已导入中央库（未部署）</T>
+                      )
+                    ) : null}
+                  </span>
+                  {taskOverride !== undefined ? (
+                    <button
+                      type="button"
+                      className="mt-1 text-2xs underline"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void clearThreadOverride(skill);
+                      }}
+                    >
+                      <T>清除任务覆盖，恢复继承</T>
+                    </button>
+                  ) : null}
+                  {override !== undefined ? (
+                    <button
+                      type="button"
+                      className="mt-1 text-2xs underline"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void clearProjectOverride(skill);
+                      }}
+                    >
+                      <T>清除项目覆盖，恢复继承</T>
+                    </button>
+                  ) : null}
+                </span>
+              </MenuCheckboxItem>
+            );
+          })}
+        </div>
+      )}
+      <MenuSeparator />
+      <MenuItem
+        disabled={onAddSkillFolder === undefined || importing}
+        onClick={() => {
+          if (!onAddSkillFolder) return;
+          setImporting(true);
+          void onAddSkillFolder().then((result) => {
+            setImporting(false);
+            if (result && !result.ok) setError(result.error ?? gt`技能导入失败`);
+          });
+        }}
+      >
+        <FolderPlusIcon />
+        {onAddSkillFolder === undefined ? <T>从本地添加技能（需桌面端）</T> : <T>从本地添加技能</T>}
+      </MenuItem>
+      <MenuItem disabled={onManageSkills === undefined} onClick={() => onManageSkills?.()}>
+        <Settings2Icon />
+        <T>管理技能</T>
+      </MenuItem>
+    </MenuSubPopup>
+  );
+}

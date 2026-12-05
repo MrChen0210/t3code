@@ -48,6 +48,7 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { synchronizeMagpie } from "./provider/MagpieImport.ts";
 import { forkParked, forkParkedFiber } from "./serverActivation.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { getServerOwners } from "./telemetry/Identify.ts";
@@ -514,6 +515,14 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           }),
         ),
       ),
+    );
+
+    yield* synchronizeMagpie("automatic").pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+      Effect.catch(() =>
+        Effect.logWarning("Could not synchronize imported Magpie providers at startup."),
+      ),
+      Effect.forkScoped,
     );
 
     const welcomeBase = yield* resolveWelcomeBase;

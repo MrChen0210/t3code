@@ -30,7 +30,11 @@ import {
   resolveThreadErrorBanner,
 } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
-import { deriveProviderInstanceEntries } from "../providerInstances";
+import {
+  deriveProviderInstanceEntries,
+  NO_PROVIDER_MODEL_SELECTION,
+  selectedModelWarning,
+} from "../providerInstances";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
 import {
   responseContextRecord,
@@ -642,6 +646,71 @@ describe("resolveComposerProviderSelection", () => {
       },
     ])[0]!;
   }
+
+  it("checks the effective model and ignores deleted defaults and other providers", () => {
+    const removedId = ProviderInstanceId.make("deleted-codex");
+    const removedInstances = { [removedId]: true } as const;
+    const codex = entry("codex", "codex-personal", {
+      auth: { status: "authenticated", subscriptionSharing: true },
+      models: [{ slug: "gpt-6.2-sol", name: "GPT-6.2-Sol", isCustom: false, capabilities: null }],
+    });
+    const antigravity = entry("antigravity", "antigravity", { models: catalogModels });
+    const entries = [codex, antigravity];
+    const check = (instanceId: ProviderInstanceId, model: string | null, catalogKnown = true) => {
+      const selected = resolveComposerProviderSelection({
+        entries,
+        candidateInstanceIds: [instanceId],
+        lockedProvider: null,
+        lockedInstanceId: null,
+      }).selectedProviderEntry;
+      return selectedModelWarning({
+        instanceId: selected?.instanceId ?? instanceId,
+        model: selected?.instanceId === instanceId ? model : (selected?.models[0]?.slug ?? null),
+        entry: selected,
+        removedInstances,
+        catalogKnown,
+      });
+    };
+    expect(check(NO_PROVIDER_MODEL_SELECTION.instanceId, null)).toBeNull();
+    expect(check(removedId, "gpt-5.4")).toBeNull();
+    expect(check(codex.instanceId, "gpt-6.2-sol")).toBeNull();
+    expect(check(codex.instanceId, "gpt-5.4")).toBe("noAccess");
+    expect(check(antigravity.instanceId, "gemini-pro")).toBeNull();
+    expect(check(antigravity.instanceId, "missing-model")).toBe("checkFailed");
+
+    const missingSelection = {
+      instanceId: removedId,
+      model: null,
+      entry: undefined,
+      catalogKnown: true,
+    };
+    expect(selectedModelWarning({ ...missingSelection, removedInstances })).toBe("removed");
+    expect(selectedModelWarning({ ...missingSelection, removedInstances: {} })).toBe("checkFailed");
+    expect(
+      selectedModelWarning({ ...missingSelection, removedInstances, catalogKnown: false }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["unauthenticated", "warning", "signIn"],
+    ["unknown", "warning", "checkFailed"],
+    ["authenticated", "error", "checkFailed"],
+  ] as const)("reports %s / %s as %s", (auth, status, warning) => {
+    const provider = entry("codex", "codex", {
+      auth: { status: auth },
+      status,
+      models: catalogModels,
+    });
+    expect(
+      selectedModelWarning({
+        instanceId: provider.instanceId,
+        model: "gemini-pro",
+        entry: provider,
+        catalogKnown: true,
+        removedInstances: {},
+      }),
+    ).toBe(warning);
+  });
 
   function importedThread(instanceId: ProviderInstanceId) {
     return makeThread({

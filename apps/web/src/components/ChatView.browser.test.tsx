@@ -517,35 +517,55 @@ it("leaving for a new draft while a stashed file is checked keeps the stash entr
   ).toBe("");
 });
 
-it("a new draft does not load its reserved thread before the server lists it", async () => {
-  using _environment = installFakeEnvironment([]);
-  using fetchSpy = vi.spyOn(globalThis, "fetch");
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const draftId = DraftId.make("draft-27443");
-  const threadId = ThreadId.make("thread-27443");
-  useComposerDraftStore
-    .getState()
-    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
+it.each([false, true])(
+  "a new draft has no model warning or reserved-thread fetch (removed default: %s)",
+  async (removed) => {
+    const oldInstanceId = ProviderInstanceId.make("removed-codex");
+    using _environment = installFakeEnvironment(
+      [],
+      removed
+        ? {
+            settings: {
+              defaultModelSelection: { instanceId: oldInstanceId, model: "gpt-5.4" },
+              removedProviderInstances: { [oldInstanceId]: true },
+            },
+          }
+        : undefined,
+    );
+    using fetchSpy = vi.spyOn(globalThis, "fetch");
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const draftId = DraftId.make(`draft-27443-${removed}`);
+    const threadId = ThreadId.make(`thread-27443-${removed}`);
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
 
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  // The shell snapshot has arrived once the sidebar lists the project, so the connection is up.
-  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+    // The shell snapshot has arrived once the sidebar lists the project, so the connection is up.
+    await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
-  const threadRequests = fetchSpy.mock.calls
-    .map(([input]) => String(input instanceof Request ? input.url : input))
-    .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
-  // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
-  expect(threadRequests).toEqual([]);
-});
+    await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
+    await expect.element(page.getByTestId("selected-model-warning")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByText(/This thread's provider was removed/))
+      .not.toBeInTheDocument();
+
+    const threadRequests = fetchSpy.mock.calls
+      .map(([input]) => String(input instanceof Request ? input.url : input))
+      .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
+    // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
+    expect(threadRequests).toEqual([]);
+  },
+);
 
 it.each(["image only", "text with an image"] as const)(
   "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
@@ -800,7 +820,7 @@ it("a file picked after the phone composer collapses still attaches", async () =
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await userEvent.click(editor);
-  await expect.element(page.getByRole("button", { name: "Attach files" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add" })).toBeVisible();
   const input = document.querySelector<HTMLInputElement>(
     'form[data-chat-composer-form] input[type="file"]',
   );
@@ -808,7 +828,7 @@ it("a file picked after the phone composer collapses still attaches", async () =
 
   // Opening the native picker blurs the editor, which collapses the phone composer.
   (editor.element() as HTMLElement).blur();
-  await expect.element(page.getByRole("button", { name: "Attach files" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Add" })).not.toBeInTheDocument();
   const files = new DataTransfer();
   files.items.add(new File([PNG], "picked.png", { type: "image/png" }));
   input!.files = files.files;

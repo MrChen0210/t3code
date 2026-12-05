@@ -153,7 +153,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: vi.fn(),
 }));
 
-import deTranslations from "../i18n/translations/de.json";
+import zhTranslations from "../i18n/translations/zh.json";
 import { appAtomRegistry } from "../state/atom-registry";
 import {
   clearComposerDraftContent,
@@ -320,14 +320,14 @@ it("does not flush past a paste whose event has not reached JS", async () => {
 
 it("translates the unavailable suffix on a missing context chip in the active language", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  initializeGT({ defaultLocale: "en", locale: "de", translations: { de: deTranslations } });
+  initializeGT({ defaultLocale: "en", locale: "zh", translations: { zh: zhTranslations } });
   using _gt = { [Symbol.dispose]: () => initializeGT() };
-  const draftKey = "missing-context-chip:de";
+  const draftKey = "missing-context-chip:zh";
   const root = createRoot(document.createElement("div"));
   await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
   await act(async () =>
     root.render(
-      <GTProvider locale="de">
+      <GTProvider locale="zh">
         <RegistryContext.Provider value={appAtomRegistry}>
           <ThreadComposer draftKey={draftKey} />
         </RegistryContext.Provider>
@@ -340,5 +340,5 @@ it("translates the unavailable suffix on a missing context chip in the active la
     tokensJson: string;
   };
   const tokens = JSON.parse(documentPayload.tokensJson) as Array<{ label: string }>;
-  expect(tokens).toEqual([expect.objectContaining({ label: "Notes · nicht verfügbar" })]);
+  expect(tokens).toEqual([expect.objectContaining({ label: "Notes · 不可用" })]);
 });

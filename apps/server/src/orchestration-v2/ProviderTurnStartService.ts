@@ -1,5 +1,6 @@
 import { WORKSPACE_MISSING_ERROR_CODE } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
+import { loadExpertDeveloperContext } from "../experts/ExpertContext.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -551,7 +552,13 @@ export const layer: Layer.Layer<
         );
       return {
         ...session,
-        startTurn: (input: Parameters<typeof session.startTurn>[0]) => start(input),
+        startTurn: (input: Parameters<typeof session.startTurn>[0]) =>
+          Effect.flatMap(loadExpertDeveloperContext(input.threadId), (expert) =>
+            start({
+              ...input,
+              ...(expert ? { expertInstructions: expert.expert_instructions.value } : {}),
+            }),
+          ),
         // Pending context can prompt a resume, so even a session without native resume takes one.
         resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
           session.resumeTurn === undefined && deliver === undefined

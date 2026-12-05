@@ -3968,6 +3968,8 @@ export interface ClaudeRuntimeQueryPolicy {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly allowDangerouslySkipPermissions?: true;
   readonly installPermissionCallback: boolean;
+  /** Expert/team role instructions; part of the query policy key so a change reopens safely. */
+  readonly expertInstructions?: string | undefined;
 }
 
 interface ClaudeBypassAvailability {
@@ -4254,10 +4256,19 @@ function claudeRuntimeQueryPolicyKey(policy: ClaudeRuntimeQueryPolicy): string {
     allowedTools: policy.allowedTools,
     allowDangerouslySkipPermissions: policy.allowDangerouslySkipPermissions,
     installPermissionCallback: policy.installPermissionCallback,
+    expertInstructions: policy.expertInstructions,
   });
 }
 
 // Live-query reuse must include MCP pre-approvals, which can differ for the same policy key.
+export function appendExpertToClaudeSystemPrompt(
+  base: string | undefined,
+  expertInstructions: string,
+): string {
+  const trimmedBase = base?.replace(/\r?\n$/, "") ?? "";
+  return [trimmedBase, expertInstructions].filter((text) => text.length > 0).join("\n\n");
+}
+
 export function claudeEffectiveQueryPolicyKey(
   queryPolicy: ClaudeRuntimeQueryPolicy,
   mcpOverrides: {
@@ -6685,25 +6696,33 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const queryPolicyForTurn = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
+          const withExpert = (policy: ClaudeRuntimeQueryPolicy): ClaudeRuntimeQueryPolicy =>
+            turnInput.expertInstructions === undefined
+              ? policy
+              : { ...policy, expertInstructions: turnInput.expertInstructions };
           if (
             permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) !== "bypassPermissions"
           ) {
-            return claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy);
+            return withExpert(claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy));
           }
           const cwd = turnInput.runtimePolicy.cwd;
           if (bypassCache === null || bypassCache.cwd !== cwd) {
             const resolved = yield* resolveBypassAvailability(cwd).pipe(Effect.option);
             if (Option.isNone(resolved)) {
-              return claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy, {
-                bypassDisabled: true,
-                autoDisabled: false,
-              });
+              return withExpert(
+                claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy, {
+                  bypassDisabled: true,
+                  autoDisabled: false,
+                }),
+              );
             }
             bypassCache = { cwd, availability: resolved.value };
           }
-          return claudeRuntimeQueryPolicyForRuntimePolicy(
-            turnInput.runtimePolicy,
-            bypassCache.availability,
+          return withExpert(
+            claudeRuntimeQueryPolicyForRuntimePolicy(
+              turnInput.runtimePolicy,
+              bypassCache.availability,
+            ),
           );
         });
         // Claude says at init whether it runs in auto mode; settings are only one of its reasons.
@@ -14530,6 +14549,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             { concurrency: "unbounded" },
           );
           const closedExistingNativeThreadId = existing !== null ? existing.nativeThreadId : null;
+          const expertAppendSystemPrompt =
+            turnInput.expertInstructions === undefined
+              ? appendSystemPromptFileText
+              : appendExpertToClaudeSystemPrompt(
+                  appendSystemPromptFileText,
+                  turnInput.expertInstructions,
+                );
           clearedNativeSessions.delete(nativeThreadId);
           if (existing !== null) {
             existing.stopping = true;
@@ -14599,7 +14625,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onElicitation,
             onStop,
             supportedDialogKinds: ["resume_return"],
-            ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
+            ...(expertAppendSystemPrompt === undefined
+              ? {}
+              : { appendSystemPromptFileText: expertAppendSystemPrompt }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
           });
           const resolvedTurnCwd = yield* fileSystem

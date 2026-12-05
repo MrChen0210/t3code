@@ -856,6 +856,57 @@ export function claudeLaunchArgPluginDirectories(launchArgs?: string): ReadonlyA
   return directories;
 }
 
+export interface ClaudeResolvedSkillRoot {
+  readonly directory: string;
+  readonly scope: "user" | "project";
+  readonly source: "managed" | "user" | "project" | "launch-arg" | "plugin";
+  readonly prefix?: string;
+}
+
+/** Pure path resolution for the roots Claude scans; discover adds plugin roots separately. */
+export const resolveClaudeSkillRoots = Effect.fn("resolveClaudeSkillRoots")(function* (
+  config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
+  cwd: string | undefined,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<ReadonlyArray<ClaudeResolvedSkillRoot>, never, Path.Path> {
+  const path = yield* Path.Path;
+  const env = environment ?? process.env;
+  const configDirPath = yield* resolveClaudeConfigDirPath(config, env, cwd);
+  const managedDirectory = claudeManagedDirectory(path, yield* HostProcess.Platform, env);
+  return [
+    ...(managedDirectory
+      ? [
+          {
+            directory: path.join(managedDirectory, ".claude", "skills"),
+            scope: "user" as const,
+            source: "managed" as const,
+          },
+        ]
+      : []),
+    {
+      directory: path.join(configDirPath, "skills"),
+      scope: "user" as const,
+      source: "user" as const,
+    },
+    ...(cwd
+      ? [
+          {
+            directory: path.join(cwd, ".claude", "skills"),
+            scope: "project" as const,
+            source: "project" as const,
+          },
+        ]
+      : []),
+    ...claudeLaunchArgDirectories(config.launchArgs)
+      .filter((directory) => directory && (cwd || path.isAbsolute(directory)))
+      .map((directory) => ({
+        directory: path.join(path.resolve(cwd ?? ".", directory), ".claude", "skills"),
+        scope: "project" as const,
+        source: "launch-arg" as const,
+      })),
+  ];
+});
+
 /** First name wins: managed skills, then user skills, then project skills. */
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
@@ -868,7 +919,6 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
   const configDirPath = yield* resolveClaudeConfigDirPath(config, env, cwd);
   const { skillOverrides, enabledPlugins, managedPluginNames, syncedPluginsHidden } =
     yield* readSkillSettings(configDirPath, cwd, env);
-  const managedDirectory = claudeManagedDirectory(path, yield* HostProcess.Platform, env);
   // Most installs have no synced folder; skip reading `.claude.json` for them.
   const hasSyncedPlugins =
     !syncedPluginsHidden &&
@@ -891,18 +941,11 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
   );
 
   const roots: ReadonlyArray<ClaudeSkillRoot> = [
-    ...(managedDirectory
-      ? [{ directory: path.join(managedDirectory, ".claude", "skills"), scope: "user" as const }]
-      : []),
-    { directory: path.join(configDirPath, "skills"), scope: "user" },
-    ...(cwd ? [{ directory: path.join(cwd, ".claude", "skills"), scope: "project" as const }] : []),
-    ...claudeLaunchArgDirectories(config.launchArgs)
-      .filter((directory) => directory && (cwd || path.isAbsolute(directory)))
-      .map((directory) => ({
-        directory: path.join(path.resolve(cwd ?? ".", directory), ".claude", "skills"),
-        scope: "project" as const,
-      })),
-    ...inlinePlugins.roots,
+    ...(yield* resolveClaudeSkillRoots(config, cwd, env)).map(({ directory, scope }) => ({
+      directory,
+      scope,
+    })),
+    ...inlinePlugins.roots.map((root) => ({ ...root, source: "plugin" as const })),
     ...(yield* discoverPluginSkillRoots(
       configDirPath,
       cwd,
@@ -910,7 +953,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
       inlinePlugins.names,
       syncedBucket,
       env,
-    )),
+    )).map((root) => ({ ...root, source: "plugin" as const })),
   ];
 
   const skillsByName = new Map<string, ServerProviderSkill>();

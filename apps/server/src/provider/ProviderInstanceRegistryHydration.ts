@@ -61,6 +61,8 @@ export const deriveProviderInstanceConfigMap = (
     if (driver.metadata.hasDefaultInstance === false) continue;
     const instanceId = defaultInstanceIdForDriver(driver.driverKind);
     if (instanceId in merged) continue;
+    // Also skip project-enabled probes: a removed default must stay gone until added back.
+    if (settings.removedProviderInstances[instanceId] === true) continue;
     merged[instanceId] = { driver: driver.driverKind };
   }
 

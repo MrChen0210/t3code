@@ -10,7 +10,7 @@ import {
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides, withThreadToolOverride } from "./agentTools.ts";
+import { applyThreadToolOverrides, isSkillDisabled, withThreadToolOverride } from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -109,6 +109,35 @@ describe("thread tool overrides", () => {
       disabledSkills: ["grill-me"],
       mcpServers: { linear, supabase: { ...supabase, enabled: false } },
     });
+  });
+
+  it("resolves thread > project > global and restores inheritance when cleared", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["task-only", "project-reenabled", "task-reenabled"],
+      projectSettingsOverrides: {
+        [projectId]: {
+          disabledSkills: {
+            "project-reenabled": false,
+            "project-disabled": true,
+          },
+        },
+      },
+    } satisfies ServerSettings;
+    const project = resolveProjectSettings(settings, projectId).settings;
+    expect(project.disabledSkills).toEqual(["project-disabled", "task-only", "task-reenabled"]);
+    const thread = applyThreadToolOverrides(project, {
+      skills: { "task-reenabled": true, "project-disabled": false },
+    });
+    expect(thread.disabledSkills).toEqual(["project-disabled", "task-only"]);
+    const cleared = withThreadToolOverride(
+      { skills: { "task-reenabled": true } },
+      "skills",
+      "task-reenabled",
+      !isSkillDisabled(project.disabledSkills, "task-reenabled"),
+      !isSkillDisabled(project.disabledSkills, "task-reenabled"),
+    );
+    expect(cleared).toEqual({});
   });
 
   it("drops a switch that matches settings, so the thread follows settings again", () => {

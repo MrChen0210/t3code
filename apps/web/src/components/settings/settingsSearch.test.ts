@@ -8,7 +8,7 @@ import { UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t3tools/client-runtime/source-co
 import * as Schema from "effect/Schema";
 import { mFallback, type Msg } from "gt-react";
 
-import ja from "../../i18n/translations/ja.json";
+import zh from "../../i18n/translations/zh.json";
 
 import {
   filterAvailableSettingsSearchItems,
@@ -318,18 +318,17 @@ describe("searchSettings", () => {
     }
   });
 
-  it("finds the shared dictionary by its displayed Japanese heading", () => {
-    const japanese: Record<string, string> = {
-      "Shared dictionary": ja["4cc78a4b83d91915"],
+  it("finds the shared dictionary by its displayed Chinese heading", () => {
+    const chinese: Record<string, string> = {
+      "Shared dictionary": zh["4cc78a4b83d91915"],
       "speech voice transcription vocabulary shared dictionary team environment glossary":
-        ja["85ee6e84044167f7"],
+        zh["85ee6e84044167f7"],
     };
-
     expect(
       searchSettings(
-        "共有辞書",
+        chinese["Shared dictionary"] ?? "",
         SETTINGS_SEARCH_ITEMS,
-        (message) => japanese[mFallback(message)] ?? mFallback(message),
+        (message) => chinese[mFallback(message)] ?? mFallback(message),
       ).map((item) => item.id),
     ).toContain("speech-project-dictionary");
   });

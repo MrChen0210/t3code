@@ -24,25 +24,9 @@ function getTimestampFormatOptions(
   };
 }
 
-function resolveTimestampLocale(systemLocale: string | null | undefined): string | undefined {
-  const tag = systemLocale?.trim();
-  if (!tag) return undefined;
-
-  try {
-    // Reject structurally invalid tags; let ICU fall back for valid tags it lacks data for.
-    Intl.DateTimeFormat.supportedLocalesOf([tag]);
-    return tag;
-  } catch {
-    return undefined;
-  }
-}
-
-function readHostSystemLocale(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.desktopBridge?.getSystemLocale() ?? null;
-}
-
-const timestampLocale = resolveTimestampLocale(readHostSystemLocale());
+// UI language is Chinese only; dates/numbers follow zh-CN. Session time zones still override
+// the display zone, so absolute times stay meaningful across machines.
+const timestampLocale = "zh-CN";
 
 const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;
 type WeekdayIndex = (typeof WEEKDAY_INDEXES)[number];

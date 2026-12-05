@@ -88,6 +88,7 @@ import {
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
+import { expertRuntimeKey, expertRuntimeRefreshNeeded } from "./expertRuntimeKey.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -274,6 +275,8 @@ export interface AcpAdapterV2RuntimeInput {
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  /** Expert/team role instructions for the next refresh key; never read from user data here. */
+  readonly expertInstructions?: string | undefined;
   readonly resumeSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
@@ -3605,7 +3608,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           resumeSessionId?: string,
           onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
+          expertInstructionsOverride?: string | null,
         ): AcpAdapterV2RuntimeInput => {
+          const effectiveExpertInstructions =
+            expertInstructionsOverride === undefined
+              ? input.expertInstructions
+              : (expertInstructionsOverride ?? undefined);
+          const expertSystemPrompt =
+            effectiveExpertInstructions === undefined || effectiveExpertInstructions.trim() === ""
+              ? undefined
+              : {
+                  mode: "append" as const,
+                  content: [{ type: "text" as const, text: effectiveExpertInstructions.trim() }],
+                };
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
             runtimePolicy: input.runtimePolicy,
@@ -3618,6 +3633,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
+            ...(effectiveExpertInstructions === undefined
+              ? {}
+              : { expertInstructions: effectiveExpertInstructions }),
+            ...(expertSystemPrompt === undefined ? {} : { systemPrompt: expertSystemPrompt }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: flavor.interruptPromptOnCancel ?? false,
             clientCapabilities: {
@@ -9293,6 +9312,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           commitSessionState: (
             replacement: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           ) => Effect.Effect<void>,
+          options?: {
+            readonly resumeSessionId?: string;
+            readonly expertInstructions?: string | null;
+          },
         ) {
           const previousScope = runtimeScope;
           const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -9339,8 +9362,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   replacementGeneration,
                   replacementAgentRequests,
                   mcpContext,
-                  undefined,
+                  options?.resumeSessionId,
                   handleCandidateTermination,
+                  options?.expertInstructions,
                 ),
               )
               .pipe(
@@ -11073,6 +11097,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
         };
 
+        let activeExpertRuntimeKey = expertRuntimeKey(input.expertInstructions);
         const startTurnUnlocked = Effect.fn("AcpAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
             yield* awaitRuntimeTeardown();
@@ -11083,6 +11108,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 detail: `ACP provider turn ${existing.providerTurnId} is still active`,
                 reason: "previous_turn_active",
               });
+            }
+            const desiredExpertRuntimeKey = expertRuntimeKey(turnInput.expertInstructions);
+            if (expertRuntimeRefreshNeeded(activeExpertRuntimeKey, turnInput.expertInstructions)) {
+              const currentSessionId = yield* Ref.get(activeSessionId);
+              if (currentSessionId !== null) {
+                yield* startReplacementAcpRuntime(
+                  turnInput.threadId,
+                  (candidate) => commitReplacementSession(turnInput.threadId, candidate),
+                  {
+                    resumeSessionId: currentSessionId,
+                    expertInstructions: turnInput.expertInstructions ?? null,
+                  },
+                );
+              }
+              activeExpertRuntimeKey = desiredExpertRuntimeKey;
             }
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.

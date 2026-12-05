@@ -1,0 +1,413 @@
+// @effect-diagnostics nodeBuiltinImport:off - temp directories hold the controller's state files.
+import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
+import { describe, expect, it, vi } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import { DateTime } from "effect";
+import {
+  type OrchestrationProjectShell,
+  type OrchestrationV2ThreadProjection,
+  type ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
+
+import {
+  assertModelAvailable,
+  clampMusePort,
+  isTailscaleIpv4,
+  makeMuseControllerCore,
+  makeMuseGateway,
+  mapCapabilities,
+  mapThreadProgress,
+  redactAuditLine,
+} from "./MuseController.ts";
+import { MuseGatewayError, type MuseGateway } from "./MuseHttp.ts";
+
+const provider = (partial: {
+  instanceId: string;
+  driver: string;
+  displayName?: string;
+  models: ReadonlyArray<{ slug: string; name: string }>;
+  usageLimits?: unknown;
+}): ServerProvider =>
+  ({
+    instanceId: partial.instanceId,
+    driver: partial.driver,
+    displayName: partial.displayName,
+    models: partial.models,
+    usageLimits: partial.usageLimits,
+  }) as unknown as ServerProvider;
+
+const projection = (input: {
+  status: string;
+  ordinal: number;
+  requests?: ReadonlyArray<{ status: string; kind: string }>;
+  messages?: ReadonlyArray<string>;
+}): OrchestrationV2ThreadProjection =>
+  ({
+    thread: {
+      id: ThreadId.make("thread-1"),
+      projectId: "project-1",
+      modelSelection: { instanceId: "codex", model: "gpt" },
+    },
+    runs: [{ status: input.status, ordinal: input.ordinal }],
+    runtimeRequests: (input.requests ?? []).map((request, index) => ({
+      id: `req-${index}`,
+      status: request.status,
+      kind: request.kind,
+    })),
+    messages: (input.messages ?? []).map((text) => ({
+      text,
+      createdAt: DateTime.nowUnsafe(),
+    })),
+  }) as unknown as OrchestrationV2ThreadProjection;
+
+describe("MuseController pure mapping", () => {
+  it("lists native and Magpie-split providers as separate entries with usage honesty", () => {
+    const capabilities = mapCapabilities({
+      shells: [
+        {
+          id: "project-1",
+          title: "Project",
+          workspaceRoot: "C:/p",
+        } as unknown as OrchestrationProjectShell,
+      ],
+      providers: [
+        provider({ instanceId: "codex", driver: "codex", models: [{ slug: "gpt", name: "GPT" }] }),
+        provider({
+          instanceId: "antigravity",
+          driver: "antigravity",
+          models: [{ slug: "gemini", name: "Gemini" }],
+        }),
+        provider({
+          instanceId: "magpie:codearts",
+          driver: "magpie",
+          displayName: "CodeArts",
+          models: [{ slug: "codearts-1", name: "CodeArts" }],
+          usageLimits: { windows: [] },
+        }),
+      ],
+    });
+    expect(capabilities.projects).toEqual([
+      { projectId: "project-1", title: "Project", workspaceRoot: "C:/p" },
+    ]);
+    expect(capabilities.providers.map((entry) => entry.providerInstanceId)).toEqual([
+      "codex",
+      "antigravity",
+      "magpie:codearts",
+    ]);
+    expect(
+      capabilities.providers.find((entry) => entry.providerInstanceId === "codex")?.usageLimits,
+    ).toBe("unavailable");
+    expect(
+      capabilities.providers.find((entry) => entry.providerInstanceId === "magpie:codearts")
+        ?.usageLimits,
+    ).toBe("available");
+  });
+
+  it("rejects unknown providers and models with the selectable ones as a hint", () => {
+    const providers = [
+      provider({
+        instanceId: "codex",
+        driver: "codex",
+        models: [
+          { slug: "gpt", name: "GPT" },
+          { slug: "gpt-mini", name: "GPT mini" },
+        ],
+      }),
+    ];
+    expect(assertModelAvailable(providers, "codex", "gpt")).toEqual({ ok: true });
+    const missingProvider = assertModelAvailable(providers, "claude", "gpt");
+    expect(missingProvider.ok).toBe(false);
+    if (!missingProvider.ok) {
+      expect(missingProvider.error.code).toBe("providerUnavailable");
+      expect(missingProvider.error.hint).toContain("codex");
+    }
+    const missingModel = assertModelAvailable(providers, "codex", "nope");
+    expect(missingModel.ok).toBe(false);
+    if (!missingModel.ok) {
+      expect(missingModel.error.code).toBe("modelUnavailable");
+      expect(missingModel.error.hint).toContain("gpt-mini");
+    }
+  });
+
+  it("maps runs, waiting states, errors and the latest message", () => {
+    const running = mapThreadProgress(
+      "thread-1",
+      projection({ status: "running", ordinal: 2, messages: ["first", "second"] }),
+    );
+    expect(running).toMatchObject({
+      threadId: "thread-1",
+      projectId: "project-1",
+      run: { status: "running", ordinal: 2 },
+      waitingFor: null,
+      error: null,
+      latestMessage: "second",
+    });
+    expect(
+      mapThreadProgress(
+        "thread-1",
+        projection({
+          status: "waiting",
+          ordinal: 1,
+          requests: [{ status: "pending", kind: "permission" }],
+        }),
+      ).waitingFor,
+    ).toBe("approval");
+    expect(
+      mapThreadProgress(
+        "thread-1",
+        projection({
+          status: "waiting",
+          ordinal: 1,
+          requests: [{ status: "pending", kind: "user_input" }],
+        }),
+      ).waitingFor,
+    ).toBe("input");
+    expect(mapThreadProgress("thread-1", projection({ status: "failed", ordinal: 1 })).error).toBe(
+      "The run failed.",
+    );
+  });
+
+  it("audits only routing and outcome fields, never prompts or credentials", () => {
+    const record = redactAuditLine(
+      {
+        action: "thread.create",
+        threadId: "thread-1",
+        model: "gpt",
+        prompt: "secret prompt",
+        attachments: ["/etc/passwd"],
+        authorization: "Bearer token",
+        apiKey: "sk-123",
+        result: "accepted",
+      },
+      "2026-12-04T00:00:00.000Z",
+    );
+    expect(record).toEqual({
+      ts: "2026-12-04T00:00:00.000Z",
+      action: "thread.create",
+      threadId: "thread-1",
+      model: "gpt",
+      result: "accepted",
+    });
+    expect(JSON.stringify(record)).not.toContain("secret prompt");
+    expect(JSON.stringify(record)).not.toContain("Bearer");
+  });
+
+  it("clamps ports and only recognises Tailscale 100.64/10 addresses", () => {
+    expect(clampMusePort(3426)).toBe(3426);
+    expect(clampMusePort(-1)).toBe(3426);
+    expect(clampMusePort(70000)).toBe(3426);
+    expect(isTailscaleIpv4("100.101.2.3")).toBe(true);
+    expect(isTailscaleIpv4("100.64.0.1")).toBe(true);
+    expect(isTailscaleIpv4("100.128.0.1")).toBe(false);
+    expect(isTailscaleIpv4("0.0.0.0")).toBe(false);
+    expect(isTailscaleIpv4("192.168.1.5")).toBe(false);
+  });
+});
+
+describe("MuseController listener binding", () => {
+  const tempDir = () => NodePath.join(NodeOS.tmpdir(), `muse-${NodeCrypto.randomUUID()}`);
+
+  it("refuses to bind when no Tailscale address exists, and never falls back to 0.0.0.0", async () => {
+    const bind = vi.fn(async () => undefined);
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => undefined,
+      bind,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.configure({ enabled: true }));
+    expect(bind).not.toHaveBeenCalled();
+    expect(status.listening).toBe(false);
+    expect(status.enabled).toBe(true);
+    expect(status.error).toContain("Tailscale");
+  });
+
+  it("rejects a non-Tailscale address even if one is returned", async () => {
+    const bind = vi.fn(async () => undefined);
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => "0.0.0.0",
+      bind,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.configure({ enabled: true }));
+    expect(bind).not.toHaveBeenCalled();
+    expect(status.listening).toBe(false);
+    expect(status.error).toContain("Tailscale");
+  });
+
+  it("binds the Tailscale address on enable and closes it on disable", async () => {
+    const bound: Array<{ address: string; port: number }> = [];
+    const unbind = vi.fn(async () => undefined);
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind: async (address, port) => {
+        bound.push({ address, port });
+      },
+      unbind,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const enabled = await Effect.runPromise(core.configure({ enabled: true }));
+    expect(bound).toEqual([{ address: "100.101.2.3", port: 3426 }]);
+    expect(enabled).toMatchObject({ enabled: true, listening: true, address: "100.101.2.3" });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const disabled = await Effect.runPromise(core.configure({ enabled: false }));
+    expect(unbind).toHaveBeenCalledTimes(1);
+    expect(disabled).toMatchObject({ enabled: false, listening: false });
+    expect(disabled.address).toBeUndefined();
+  });
+});
+
+describe("MuseGateway against fake services", () => {
+  const runEffect = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> =>
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- gateway is a Promise boundary
+    Effect.runPromise(effect);
+
+  const providers = [
+    provider({
+      instanceId: "codex",
+      driver: "codex",
+      models: [{ slug: "gpt", name: "GPT" }],
+    }),
+  ];
+
+  it("creates a full-access thread with the requested provider and model", async () => {
+    const launched: Array<unknown> = [];
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: (input) => {
+        launched.push(input);
+        return Effect.succeed({ threadId: ThreadId.make("thread-1") });
+      },
+      getThreadProjection: () => Effect.succeed(projection({ status: "running", ordinal: 1 })),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+    const result = await gateway.createThread({
+      clientRequestId: "client-request-1",
+      projectId: "project-1",
+      title: "Task",
+      providerInstanceId: "codex",
+      model: "gpt",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      message: "hi",
+      attachments: [],
+    });
+    expect(result.threadId).toBe("thread-1");
+    expect(launched[0]).toMatchObject({
+      title: "Task",
+      runtimeMode: "full-access",
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: "codex", model: "gpt" },
+      createdBy: "user",
+      creationSource: "mcp",
+    });
+  });
+
+  it("refuses an unavailable model without launching", async () => {
+    let launches = 0;
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: () => {
+        launches += 1;
+        return Effect.succeed({ threadId: ThreadId.make("thread-1") });
+      },
+      getThreadProjection: () => Effect.succeed(projection({ status: "running", ordinal: 1 })),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+    await expect(
+      gateway.createThread({
+        clientRequestId: "client-request-1",
+        projectId: "project-1",
+        title: "Task",
+        providerInstanceId: "codex",
+        model: "sonnet",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        message: "hi",
+        attachments: [],
+      }),
+    ).rejects.toBeInstanceOf(MuseGatewayError);
+    expect(launches).toBe(0);
+  });
+
+  it("sends a message.dispatch command and interrupts by project", async () => {
+    const commands: Array<{ type?: string }> = [];
+    const interrupts: Array<{ projectId?: string; threadId?: string }> = [];
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () =>
+        Effect.succeed({
+          thread: { id: ThreadId.make("thread-1"), projectId: "project-1", modelSelection: null },
+          runs: [],
+          runtimeRequests: [],
+          messages: [],
+        } as unknown as OrchestrationV2ThreadProjection),
+      dispatch: (command) => {
+        commands.push(command);
+        return Effect.void;
+      },
+      interrupt: (input) => {
+        interrupts.push(input);
+        return Effect.void;
+      },
+    });
+    await gateway.sendMessage("thread-1", "continue");
+    expect(commands[0]).toMatchObject({ type: "message.dispatch", text: "continue" });
+    await gateway.interrupt("thread-1");
+    expect(interrupts[0]).toMatchObject({ projectId: "project-1", threadId: "thread-1" });
+  });
+
+  it("reads a thread progress projection", async () => {
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () =>
+        Effect.succeed(projection({ status: "running", ordinal: 3, messages: ["done"] })),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+    const progress = await gateway.readThread("thread-1");
+    expect(progress).toMatchObject({
+      threadId: "thread-1",
+      run: { status: "running", ordinal: 3 },
+      latestMessage: "done",
+    });
+  });
+});
+
+function unusedGateway(): MuseGateway {
+  return {
+    capabilities: async () => ({ projects: [], providers: [] }),
+    createThread: async () => ({ threadId: "thread-1" }),
+    readThread: async () => ({
+      threadId: "thread-1",
+      projectId: "project-1",
+      modelSelection: null,
+      run: null,
+      waitingFor: null,
+      error: null,
+      latestMessage: null,
+    }),
+    sendMessage: async () => undefined,
+    interrupt: async () => undefined,
+  };
+}

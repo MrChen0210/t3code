@@ -81,6 +81,54 @@ export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boo
   );
 }
 
+export function selectedModelWarning(input: {
+  readonly instanceId: ProviderInstanceId | undefined;
+  readonly model: string | null;
+  readonly entry: ProviderInstanceEntry | undefined;
+  readonly catalogKnown: boolean;
+  readonly removedInstances: ServerSettings["removedProviderInstances"];
+}): "removed" | "signIn" | "noAccess" | "checkFailed" | null {
+  const { instanceId, model, entry, catalogKnown, removedInstances } = input;
+  if (
+    !catalogKnown ||
+    instanceId === undefined ||
+    instanceId === NO_PROVIDER_MODEL_SELECTION.instanceId
+  ) {
+    return null;
+  }
+  if (removedInstances?.[instanceId] === true) return "removed";
+  if (!entry || !entry.enabled || !entry.isAvailable || !entry.installed) return "checkFailed";
+
+  const { snapshot } = entry;
+  if (snapshot.auth.status === "unauthenticated") return "signIn";
+  if (snapshot.auth.status === "unknown" || !model) return "checkFailed";
+
+  const listedModel = snapshot.models.find(
+    (candidate) => candidate.slug === model || candidate.aliases?.includes(model),
+  );
+  const subProvider = snapshot.subProviders?.find(
+    (candidate) => candidate.name === listedModel?.subProvider,
+  );
+  if (subProvider?.unavailableReason) return "checkFailed";
+  if (snapshot.status !== "ready" && !(snapshot.status === "warning" && subProvider)) {
+    return "checkFailed";
+  }
+  if (listedModel) return null;
+
+  // Managed ChatGPT publishes an account-scoped catalog. Other catalogs may omit
+  // runnable models, so an absent model alone cannot establish a permission failure.
+  if (
+    snapshot.driver === "codex" &&
+    snapshot.auth.subscriptionSharing === true &&
+    !snapshot.modelsIncomplete &&
+    !snapshot.modelsRetained &&
+    !snapshot.updateRequiredModels?.some((candidate) => candidate.slug === model)
+  ) {
+    return "noAccess";
+  }
+  return "checkFailed";
+}
+
 export function isProviderInstancePickerVisible(entry: ProviderInstanceEntry): boolean {
   return entry.enabled;
 }

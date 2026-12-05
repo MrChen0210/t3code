@@ -1,25 +1,17 @@
-import { resolveLocale } from "@t3tools/client-runtime/locales";
-
 import gtConfig from "../../gt.config.json";
 
-export const DEFAULT_LOCALE = gtConfig.defaultLocale;
-export const SUPPORTED_LOCALES: ReadonlyArray<string> = [DEFAULT_LOCALE, ...gtConfig.locales];
+// The UI ships only Simplified Chinese. English remains only as GT's internal source-key
+// language (message hashes); it is never offered or loaded as a UI language.
+export const SOURCE_LOCALE = gtConfig.defaultLocale;
+export const DEFAULT_LOCALE = "zh";
+export const SUPPORTED_LOCALES: ReadonlyArray<string> = ["zh"];
 
 export function resolveWebLocaleSelection(
-  language: string,
-  browserLocales: ReadonlyArray<string>,
-  // Packaged desktop pins `navigator.languages` to en-US; the OS list matches the native menus.
-  systemLocales: ReadonlyArray<string> = [],
+  _language: string,
+  _browserLocales: ReadonlyArray<string>,
+  _systemLocales: ReadonlyArray<string> = [],
 ) {
-  const catalogLocale = resolveLocale(
-    language,
-    systemLocales.length > 0 ? systemLocales : browserLocales,
-    SUPPORTED_LOCALES,
-    DEFAULT_LOCALE,
-  );
-  // Undefined formats with the host locale: "system", and English over a regional English browser.
-  const keepEnglishRegion =
-    language === DEFAULT_LOCALE && /^en(?:-|$)/i.test(browserLocales[0] ?? "");
-  const formattingLocale = language === catalogLocale && !keepEnglishRegion ? language : undefined;
-  return { catalogLocale, formattingLocale };
+  // Every saved/legacy value (en, system, corrupt, missing) resolves to Simplified Chinese;
+  // dates and numbers use zh-CN.
+  return { catalogLocale: DEFAULT_LOCALE, formattingLocale: "zh-CN" };
 }

@@ -1,0 +1,200 @@
+import {
+  AuthProvidersManageScope,
+  type EnvironmentId,
+  type MuseControllerStatus,
+} from "@t3tools/contracts";
+import { useEffect, useState } from "react";
+import { T, useGT } from "gt-react";
+
+import { useAtomCommand } from "~/state/use-atom-command";
+import { serverEnvironment } from "~/state/server";
+import { readEnvironmentScope } from "~/state/session";
+
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+
+/**
+ * The Muse controller is a private HTTP entrypoint the cloud Muse personal assistant drives.
+ * It never appears as a model provider, so it lives beside the publishing channels, not in
+ * the providers list. Full access here can launch, read, continue and interrupt threads; it
+ * cannot run arbitrary shell, files or URLs.
+ */
+export function MuseControllerCard({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const statusCommand = useAtomCommand(serverEnvironment.museStatus, { reportFailure: false });
+  const configureCommand = useAtomCommand(serverEnvironment.museConfigure, {
+    reportFailure: false,
+  });
+  const canManage = readEnvironmentScope(environmentId, AuthProvidersManageScope);
+
+  const [status, setStatus] = useState<MuseControllerStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [keyInput, setKeyInput] = useState("");
+
+  async function refreshStatus() {
+    const result = await statusCommand({ environmentId, input: {} });
+    if (result?._tag === "Success") {
+      setStatus(result.value);
+      setError(result.value.error ?? null);
+    } else {
+      setError(gt`Could not read the Muse controller status.`);
+    }
+  }
+
+  // Initial status only; every later refresh follows a user action.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the host controller state at mount
+  useEffect(() => {
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies react/set-state-in-effect -- reads the controller once at mount
+    void refreshStatus();
+  }, [environmentId]);
+
+  async function configure(input: { readonly enabled: boolean; readonly publicKeyX?: string }) {
+    setBusy(true);
+    setError(null);
+    const result = await configureCommand({ environmentId, input });
+    setBusy(false);
+    if (result?._tag === "Success") {
+      setStatus(result.value);
+      if (result.value.error) setError(result.value.error);
+      if (result.value.enabled) setKeyInput("");
+    } else {
+      setError(gt`Could not update the Muse controller.`);
+    }
+  }
+
+  const enabled = status?.enabled === true;
+
+  return (
+    <section aria-labelledby="muse-controller-heading" className="space-y-3">
+      <div className="space-y-1">
+        <h2 id="muse-controller-heading" className="text-sm font-medium">
+          <T>Muse controller</T>
+        </h2>
+        <p className="text-xs text-muted-foreground">
+          <T>
+            A private Tailscale-only HTTP entrypoint for the cloud Muse personal assistant. It never
+            appears as a model provider.
+          </T>
+        </p>
+      </div>
+      <div
+        data-testid="muse-controller-card"
+        data-muse-enabled={status === null ? "loading" : String(enabled)}
+        data-muse-listening={status === null ? "loading" : String(status.listening)}
+        className="rounded-lg border border-border/70 px-3 py-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium">
+              <T>Muse personal assistant</T>
+            </p>
+            <Badge size="sm" variant={enabled ? "secondary" : "outline"}>
+              {status === null ? (
+                <T>Checking</T>
+              ) : !enabled ? (
+                <T>Disabled</T>
+              ) : status.listening ? (
+                <T>Listening</T>
+              ) : (
+                <T>Not listening</T>
+              )}
+            </Badge>
+            <Badge size="sm" variant="secondary">
+              <T>Full access</T>
+            </Badge>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            <T>Binds only a Tailscale 100.64.0.0/10 address</T>
+          </p>
+        </div>
+        <dl className="mt-2 grid gap-1 text-xs text-muted-foreground sm:grid-cols-2">
+          <div className="flex min-w-0 gap-2">
+            <dt>
+              <T>Address</T>
+            </dt>
+            <dd data-testid="muse-address" className="truncate">
+              {status?.address ?? gt`Not listening`}
+            </dd>
+          </div>
+          <div className="flex gap-2">
+            <dt>
+              <T>Port</T>
+            </dt>
+            <dd data-testid="muse-port">{status?.port ?? 3426}</dd>
+          </div>
+          <div className="flex min-w-0 gap-2 sm:col-span-2">
+            <dt>
+              <T>Public key fingerprint</T>
+            </dt>
+            <dd data-testid="muse-fingerprint" className="min-w-0 break-all font-mono">
+              {status?.publicKeyFingerprint ?? gt`Unknown`}
+            </dd>
+          </div>
+          <div className="flex gap-2">
+            <dt>
+              <T>Last call</T>
+            </dt>
+            <dd>{status?.lastCallAt ?? gt`Never`}</dd>
+          </div>
+        </dl>
+        {error ? (
+          <p role="alert" className="mt-2 text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant={enabled ? "destructive" : "default"}
+            disabled={!canManage || busy}
+            aria-label={enabled ? gt`Disable the Muse controller` : gt`Enable the Muse controller`}
+            onClick={() => void configure({ enabled: !enabled })}
+          >
+            {busy ? <T>Working…</T> : enabled ? <T>Disable</T> : <T>Enable</T>}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            disabled={busy}
+            onClick={() => void refreshStatus()}
+          >
+            <T>Check again</T>
+          </Button>
+        </div>
+        <details className="mt-3 rounded-md border border-border/70 px-3 py-2">
+          <summary className="cursor-pointer text-xs font-medium">
+            <T>Rotate public key</T>
+          </summary>
+          <div className="mt-2 space-y-2 text-xs text-muted-foreground">
+            <p>
+              <T>
+                Rotate only when the Muse private key changes. The private key never reaches T3;
+                paste the matching Ed25519 public key (the base64url "x" coordinate).
+              </T>
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                aria-label={gt`New Ed25519 public key`}
+                className="min-w-0 flex-1"
+                placeholder={gt`Base64url public key (x)`}
+                value={keyInput}
+                disabled={!canManage || busy}
+                onChange={(event) => setKeyInput(event.target.value)}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canManage || busy || keyInput.trim().length === 0}
+                onClick={() => void configure({ enabled, publicKeyX: keyInput.trim() })}
+              >
+                <T>Save key</T>
+              </Button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+  );
+}

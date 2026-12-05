@@ -916,6 +916,15 @@ export function ProviderInstanceCard({
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
+  const configRecord =
+    instance.config !== null && typeof instance.config === "object"
+      ? (instance.config as Record<string, unknown>)
+      : undefined;
+  const magpieRecord =
+    configRecord?.magpie !== null && typeof configRecord?.magpie === "object"
+      ? (configRecord.magpie as Record<string, unknown>)
+      : undefined;
+  const magpieKey = typeof magpieRecord?.key === "string" ? magpieRecord.key : undefined;
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
   const managedDriverReason = isManagedDriverAllowed(managedPolicy, instance.driver)
@@ -1051,6 +1060,8 @@ export function ProviderInstanceCard({
     <ProviderInstanceIcon
       driverKind={driverKind ?? instance.driver}
       displayName={displayName}
+      instanceId={String(instanceId)}
+      magpieKey={magpieKey}
       accentColor={accentColor}
       acpRegistryAgentId={
         readConfigString(instance.config, "source") === "local"

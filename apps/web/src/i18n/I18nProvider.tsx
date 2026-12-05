@@ -8,7 +8,8 @@ export function useFormattingLocale(): string | undefined {
 }
 
 export function I18nProvider({ children }: { readonly children: ReactNode }) {
-  const { locale } = useSyncExternalStore(subscribeI18n, getI18nSnapshot);
-  // GT loads each catalog itself; the runtime has it cached before it names the locale here.
+  const { locale, ready } = useSyncExternalStore(subscribeI18n, getI18nSnapshot);
+  // Withhold text until the Chinese catalog is cached: the first frame is Chinese, never English.
+  if (!ready) return null;
   return <GTProvider locale={locale}>{children}</GTProvider>;
 }

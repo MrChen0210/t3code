@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- local Chinese connector panel copy */
 import type {
   ChatAttachment,
   ChatFileAttachment,
@@ -12,11 +13,22 @@ import {
   FileIcon,
   FolderIcon,
   ImageIcon,
+  Link2Icon,
   PaperclipIcon,
   PlayIcon,
+  PlusIcon,
+  UserRoundIcon,
+  Wand2Icon,
   XIcon,
 } from "lucide-react";
-import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import {
   type ComposerFileAttachment,
@@ -44,7 +56,17 @@ import { AttachmentFilePreview } from "../files/AttachmentFilePreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSearchInput,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { PreparingComposerImage } from "./preparingComposerImages";
@@ -768,72 +790,182 @@ export function ComposerAttachInput({
   );
 }
 
+type ComposerAttachSkill = { readonly name: string; readonly description?: string | null };
+
+function ExpertsPanel({ expertPanel }: { readonly expertPanel?: ReactNode | undefined }) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  if (expertPanel !== undefined) return <>{expertPanel}</>;
+  return (
+    <MenuSubPopup className="w-64">
+      <MenuSearchInput
+        placeholder={gt`Search experts`}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <div className="px-2 py-3 text-xs text-muted-foreground">
+        <T>No experts yet</T>
+      </div>
+      <MenuSeparator />
+      <MenuItem>
+        <UserRoundIcon />
+        <T>Manage experts</T>
+      </MenuItem>
+    </MenuSubPopup>
+  );
+}
+
+function SkillsPanel({
+  skills,
+  skillsPanel,
+}: {
+  readonly skills: ReadonlyArray<ComposerAttachSkill>;
+  readonly skillsPanel?: ReactNode | undefined;
+  readonly onManageConnectors?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const normalized = query.trim().toLowerCase();
+  const matches = normalized
+    ? skills.filter((skill) =>
+        `${skill.name} ${skill.description ?? ""}`.toLowerCase().includes(normalized),
+      )
+    : skills;
+  if (skillsPanel !== undefined) return <>{skillsPanel}</>;
+  return (
+    <MenuSubPopup className="w-64">
+      <MenuSearchInput
+        placeholder={gt`Search skills`}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {matches.length === 0 ? (
+        <div className="px-2 py-3 text-xs text-muted-foreground">
+          <T>No installed skills</T>
+        </div>
+      ) : (
+        matches.map((skill) => (
+          <MenuItem key={skill.name} disabled>
+            <Wand2Icon />
+            <span className="truncate">{skill.name}</span>
+          </MenuItem>
+        ))
+      )}
+      <MenuSeparator />
+      <MenuItem>
+        <Wand2Icon />
+        <T>Manage skills</T>
+      </MenuItem>
+    </MenuSubPopup>
+  );
+}
+
+function ConnectorsPanel({
+  onManageConnectors,
+}: {
+  onManageConnectors?: (() => void) | undefined;
+}) {
+  const [query, setQuery] = useState("");
+  return (
+    <MenuSubPopup className="w-64">
+      <MenuSearchInput
+        placeholder="搜索连接器"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <div className="px-2 py-3 text-xs text-muted-foreground">
+        <p className="font-medium">暂无连接器配置</p>
+        <p className="mt-1 text-2xs">连接与工具发现将在后续接入。</p>
+      </div>
+      <MenuSeparator />
+      <MenuItem onClick={onManageConnectors} disabled={onManageConnectors === undefined}>
+        <Link2Icon />
+        管理连接器
+      </MenuItem>
+    </MenuSubPopup>
+  );
+}
+
 export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
+  skills = [],
+  expertPanel,
+  skillsPanel,
+  onManageConnectors,
 }: {
   readonly onOpenPicker: () => void;
-  /** Present when a folder can be attached; the button then opens a Files / Folder menu. */
+  /** Present when a folder can be attached; otherwise the menu explains it is desktop-only. */
   readonly onPickFolder?: (() => void) | undefined;
+  /** Real installed skills, when available; never invent entries. */
+  readonly skills?: ReadonlyArray<ComposerAttachSkill> | undefined;
+  /** Real expert panel when the composer has an environment and task. */
+  readonly expertPanel?: ReactNode | undefined;
+  readonly skillsPanel?: ReactNode | undefined;
+  readonly onManageConnectors?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
-  const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined) {
-    return (
-      <SharedTooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={onOpenPicker}
-            aria-label={gt`Attach files`}
-          />
-        }
-        label={
-          <>
-            <T>Attach files</T>
-          </>
-        }
-      >
-        {icon}
-      </SharedTooltipTrigger>
-    );
-  }
   return (
     <Menu>
       <SharedTooltipTrigger
         render={
           <MenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={gt`Attach files or a folder`}
-              />
-            }
+            render={<Button type="button" variant="ghost" size="icon-sm" aria-label={gt`Add`} />}
           />
         }
         label={
           <>
-            <T>Attach files or a folder</T>
+            <T>Add</T>
           </>
         }
       >
-        {icon}
+        <PlusIcon />
       </SharedTooltipTrigger>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
-        <MenuItem onClick={onOpenPicker}>
-          <FileIcon />
-          <T context="attach menu item, opens a file picker">Files…</T>
-        </MenuItem>
-        <MenuItem onClick={onPickFolder}>
-          <FolderIcon />
-          <T context="attach menu item, opens a folder picker">Folder…</T>
-        </MenuItem>
+        <MenuSub>
+          <MenuSubTrigger>
+            <PaperclipIcon />
+            <T>Add file</T>
+          </MenuSubTrigger>
+          <MenuSubPopup className="w-52">
+            <MenuItem onClick={onOpenPicker}>
+              <FileIcon />
+              <T>Local file</T>
+            </MenuItem>
+            {onPickFolder ? (
+              <MenuItem onClick={onPickFolder}>
+                <FolderIcon />
+                <T>Local folder</T>
+              </MenuItem>
+            ) : (
+              <MenuItem disabled>
+                <FolderIcon />
+                <T>Local folder (desktop only)</T>
+              </MenuItem>
+            )}
+          </MenuSubPopup>
+        </MenuSub>
+        <MenuSub>
+          <MenuSubTrigger>
+            <UserRoundIcon />
+            <T>Experts</T>
+          </MenuSubTrigger>
+          <ExpertsPanel expertPanel={expertPanel} />
+        </MenuSub>
+        <MenuSub>
+          <MenuSubTrigger>
+            <Wand2Icon />
+            <T>Skills</T>
+          </MenuSubTrigger>
+          <SkillsPanel skills={skills} skillsPanel={skillsPanel} />
+        </MenuSub>
+        <MenuSub>
+          <MenuSubTrigger>
+            <Link2Icon />
+            <T>Connectors</T>
+          </MenuSubTrigger>
+          <ConnectorsPanel onManageConnectors={onManageConnectors} />
+        </MenuSub>
       </MenuPopup>
     </Menu>
   );

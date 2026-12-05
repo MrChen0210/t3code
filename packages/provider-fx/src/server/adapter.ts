@@ -207,6 +207,15 @@ export interface FxAdapterV2Options {
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 
+export function fxExpertSystemPrompt(
+  expertInstructions?: string | undefined,
+): NonNullable<EffectAcpSchema.NewSessionRequest["systemPrompt"]> | undefined {
+  const expert = expertInstructions?.trim() ?? "";
+  return expert.length === 0
+    ? undefined
+    : { mode: "append", content: [{ type: "text", text: expert }] };
+}
+
 function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor {
   const makeRuntime =
     options.makeRuntime ??
@@ -222,11 +231,17 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     driver: FX_DRIVER_KIND,
     runtimeHarness: "fx",
     capabilities: FxProviderCapabilitiesV2,
-    makeRuntime: (input) =>
-      makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
+    makeRuntime: (input) => {
+      const systemPrompt = fxExpertSystemPrompt(input.expertInstructions);
+      return makeRuntime({
+        ...input,
+        ...(systemPrompt === undefined ? {} : { systemPrompt }),
+        sessionMeta: () => FX_SESSION_META,
+      }).pipe(
         Effect.map(withFxSessionMode),
         Effect.tap((runtime) => Effect.sync(() => runtimeCwds.set(runtime, input.cwd))),
-      ),
+      );
+    },
     applyModelSelection: ({ runtime, modelSelection }) => {
       const cwd = runtimeCwds.get(runtime);
       return applyFxModelSelection(

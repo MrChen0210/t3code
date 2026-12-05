@@ -252,6 +252,53 @@ function resolveSkillsConfigPath(path: Path.Path, rawPath: string, baseDir: stri
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
 }
 
+export interface AntigravitySkillRoot {
+  readonly directory: string;
+  readonly scope: "user" | "project";
+  readonly source: "config" | "cli" | "project-gemini" | "project-agents" | "project-agent";
+  readonly agentRoot?: boolean;
+}
+
+/** Pure path resolution for the roots agy scans; no directory is read or created. */
+export const resolveAntigravitySkillRoots = Effect.fn("resolveAntigravitySkillRoots")(
+  function* (input: {
+    readonly cwd: string | undefined;
+    readonly userHome: string;
+    readonly profileDirectory: string;
+  }): Effect.fn.Return<ReadonlyArray<AntigravitySkillRoot>, never, Path.Path> {
+    const path = yield* Path.Path;
+    const [configSkills, cliSkills] = antigravityUserSkillDirectories(
+      path,
+      path.join(input.userHome, ".gemini"),
+    );
+    return [
+      { directory: configSkills, scope: "user", source: "config" },
+      { directory: cliSkills, scope: "user", source: "cli" },
+      ...(input.cwd
+        ? [
+            {
+              directory: path.resolve(input.cwd, ".gemini", "skills"),
+              scope: "project" as const,
+              source: "project-gemini" as const,
+            },
+            {
+              directory: path.resolve(input.cwd, ".agents", "skills"),
+              scope: "project" as const,
+              source: "project-agents" as const,
+              agentRoot: true,
+            },
+            {
+              directory: path.resolve(input.cwd, ".agent", "skills"),
+              scope: "project" as const,
+              source: "project-agent" as const,
+              agentRoot: true,
+            },
+          ]
+        : []),
+    ];
+  },
+);
+
 /** Keep read errors typed so workspace snapshots cannot cache partial results. */
 export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (input: {
   readonly cwd: string;
@@ -265,17 +312,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
 > {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const [configSkills, cliSkills] = antigravityUserSkillDirectories(
-    path,
-    path.join(input.userHome, ".gemini"),
-  );
-  const roots = [
-    { directory: configSkills, scope: "user" },
-    { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project" },
-    { directory: cliSkills, scope: "user" },
-    { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
-    { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
-  ];
+  const roots = yield* resolveAntigravitySkillRoots(input);
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
     remainingEntries: MAX_SCAN_ENTRIES,
