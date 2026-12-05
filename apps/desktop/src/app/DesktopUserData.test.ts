@@ -138,3 +138,19 @@ it.effect("retries on the next launch when a GPU cache cannot be removed", () =>
     assert.deepStrictEqual(writes, []);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("honors the desktop user data directory override", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-userdata-override-" });
+    const isolated = path.join(directory, "t3code-custom-dev");
+    const resolved = yield* resolveUserDataPath({
+      appDataDirectory: directory,
+      isDevelopment: true,
+      platform: "win32",
+      desktopUserDataDirectory: isolated,
+    });
+    assert.equal(resolved, isolated);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
