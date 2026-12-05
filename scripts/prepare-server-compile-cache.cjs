@@ -10,6 +10,12 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
     console.log(`[server-compile-cache] Skipping unsupported target ${electronPlatformName}`);
     return;
   }
+  // Windows installers are capped by the packaged payload file budget. The prepared
+  // bytecode cache is optional: compileCache.ts falls back to a normal compile cache.
+  if (electronPlatformName === "win32") {
+    console.log("[server-compile-cache] Skipping optional Windows payload cache");
+    return;
+  }
   // Generating the cache runs the bundle, and a PR preview's bundle must never run next to signing secrets.
   if (process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE === "true") {
     console.log("[server-compile-cache] Skipping untrusted bundle");

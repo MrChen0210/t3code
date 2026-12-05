@@ -588,6 +588,26 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect("keeps the Windows payload language and source-map exclusions minimal", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.1.13-custom.20261205.42",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.deepStrictEqual(config.electronLanguages, ["en-US"]);
+      assert.isTrue((config.files as string[]).includes("!**/*.map"));
+      assert.isFalse(
+        (config.files as string[]).some((glob) => glob.includes("server-compile-cache")),
+      );
+    }),
+  );
+
   it.effect("names the Electron window class in the Linux desktop entry", () =>
     Effect.gen(function* () {
       const linux = yield* createBuildConfig(
