@@ -190,6 +190,62 @@ describe("Muse auth and controller core", () => {
     expect(read.result).toMatchObject({ status: 200, body: { threadId: "thread-1" } });
   });
 
+  it("passes modelOptions through create and rejects malformed option payloads", async () => {
+    let captured: unknown;
+    const gate = gateway({
+      createThread: async (input) => {
+        captured = input;
+        return { threadId: "thread-1" };
+      },
+    });
+    const body = JSON.stringify({
+      clientRequestId: "client-request-options",
+      projectId: "project-1",
+      title: "Task",
+      providerInstanceId: "codex",
+      model: "gpt",
+      message: "hi",
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+    });
+    const ok = await call({
+      request: signed({ method: "POST", path: "/muse/v1/threads", body }),
+      gate,
+    });
+    expect(ok.result.status).toBe(202);
+    expect(captured).toMatchObject({
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+    });
+
+    let creates = 0;
+    const badGate = gateway({
+      createThread: async () => {
+        creates += 1;
+        return { threadId: "thread-1" };
+      },
+    });
+    const bad = await call({
+      request: signed({
+        method: "POST",
+        path: "/muse/v1/threads",
+        body: JSON.stringify({
+          clientRequestId: "client-request-options-2",
+          projectId: "project-1",
+          title: "Task",
+          providerInstanceId: "codex",
+          model: "gpt",
+          message: "hi",
+          modelOptions: [{ id: "reasoningEffort", value: 1 }],
+        }),
+      }),
+      gate: badGate,
+    });
+    expect(bad.result).toMatchObject({
+      status: 400,
+      body: { error: { code: "invalidModelOptions" } },
+    });
+    expect(creates).toBe(0);
+  });
+
   it("returns 400 for missing create fields and 404 for unknown routes", async () => {
     const missing = await call({
       request: signed({

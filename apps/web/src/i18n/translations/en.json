@@ -1,4 +1,5 @@
 {
+  "6d56dfdad3897e95": "Each Magpie group is an independent channel beside any native T3 Code provider, so both can be used at the same time.",
   "58340a699c9ec941": "Side chat",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
@@ -17284,20 +17285,13 @@
     ["device"],
     ". Each group becomes a Codex provider."
   ],
-  "5545c2a4c2a0e7dd": "Nothing can be imported: every provider Magpie offers is already available natively in T3 Code.",
   "fb0241bf8fc72a31": "No enabled models were found in Magpie. Enable providers in Magpie, then retry.",
   "d6592b4d7123be9c": "Magpie provider groups",
   "800bd7c55aaedfad": ["Select ", ["group"]],
   "dc4834f97c731b73": ["Auto-sync ", ["group"]],
-  "42eed3dc14131469": [
-    "Skipped ",
-    ["groups"],
-    ": T3 Code already has native providers, so there is no need to import them again from Magpie. Use the native T3 Code providers instead."
-  ],
   "afae91e3a77e4925": "Import from Magpie",
   "ca5fea96adbaa54a": "Looking for Magpie providers…",
   "d3e9256dbd969833": "Magpie is not running or cannot be reached. Open Magpie, then retry.",
-  "66b13d2dc368f8e2": "A legacy combined Magpie provider was left unchanged and may show the same models twice. Disable or remove it yourself if you switch to these providers.",
   "4286c7ee9b28dc2d": "Imported",
   "8e1a3866e3a82824": "Auto-sync",
   "b8c013063aaeb34f": "Auto-sync new providers",

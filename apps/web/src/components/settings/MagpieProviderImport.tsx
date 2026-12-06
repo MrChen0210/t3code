@@ -139,19 +139,15 @@ export function MagpieProviderImport({
           ) : null}
           {ready ? (
             <div className="space-y-4">
-              {preview.legacyAggregate ? (
-                <p className="rounded-lg border border-border/70 bg-muted/30 p-3 text-sm text-muted-foreground">
-                  <T>
-                    A legacy combined Magpie provider was left unchanged and may show the same
-                    models twice. Disable or remove it yourself if you switch to these providers.
-                  </T>
-                </p>
-              ) : null}
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Each Magpie group is an independent channel beside any native T3 Code provider, so
+                  both can be used at the same time.
+                </T>
+              </p>
               {preview.groups.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  {preview.skipped.length > 0
-                    ? gt`Nothing can be imported: every provider Magpie offers is already available natively in T3 Code.`
-                    : gt`No enabled models were found in Magpie. Enable providers in Magpie, then retry.`}
+                  {gt`No enabled models were found in Magpie. Enable providers in Magpie, then retry.`}
                 </p>
               ) : (
                 <ul
@@ -206,11 +202,7 @@ export function MagpieProviderImport({
                   ))}
                 </ul>
               )}
-              {preview.skipped.length > 0 ? (
-                <p className="break-words text-xs text-muted-foreground">
-                  {gt`Skipped ${{ groups: preview.skipped.join(", ") }}: T3 Code already has native providers, so there is no need to import them again from Magpie. Use the native T3 Code providers instead.`}
-                </p>
-              ) : null}
+
               {hasNewProviders ? (
                 <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 px-3 py-2.5">
                   <div className="space-y-0.5">

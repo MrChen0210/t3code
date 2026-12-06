@@ -207,12 +207,15 @@ function reasoningLevels(model: Record<string, unknown>): string[] {
   const detailed: unknown[] = Array.isArray(model.supported_reasoning_levels)
     ? model.supported_reasoning_levels
     : [];
-  const levels = new Set<string>();
+  // Keep Magpie's own level text (including case); dedupe case-insensitively only.
+  const levels = new Map<string, string>();
   for (const item of [...simple, ...detailed]) {
     const level = text(record(item)?.effort ?? item);
-    if (level && /^[a-zA-Z0-9_-]{1,24}$/u.test(level)) levels.add(level.toLowerCase());
+    if (!level || !/^[a-zA-Z0-9_-]{1,24}$/u.test(level)) continue;
+    const key = level.toLowerCase();
+    if (!levels.has(key)) levels.set(key, level);
   }
-  return [...levels];
+  return [...levels.values()];
 }
 
 /** Magpie often repeats its supplier inside a model's display name. */

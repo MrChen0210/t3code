@@ -760,6 +760,9 @@ export const MagpieCodexSettings = Schema.Struct({
   port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
   state: Schema.Literals(["ready", "offline", "empty", "superseded"]),
   models: Schema.Array(MagpieModel),
+  // Set while a legacy combined Magpie aggregate is being migrated to a split instance. The next
+  // Magpie sync either fills in a real catalog and clears it, or removes the instance.
+  legacyAggregate: Schema.optionalKey(Schema.Boolean),
 });
 export type MagpieCodexSettings = typeof MagpieCodexSettings.Type;
 

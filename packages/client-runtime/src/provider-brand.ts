@@ -59,6 +59,16 @@ const MAGPIE_SUPPLIER_BRANDS: Readonly<Record<string, ProviderIconBrand>> = {
   geminiweb: "gemini",
   awsquick: "awsquick",
   amazonquick: "awsquick",
+  // Magpie also re-serves these upstreams; each keeps its own logo instead of the Codex carrier.
+  codex: "openai",
+  chatgpt: "openai",
+  openai: "openai",
+  claude: "claude",
+  claudeagent: "claude",
+  anthropic: "claude",
+  antigravity: "antigravity",
+  agy: "antigravity",
+  agycli: "antigravity",
 };
 
 const DRIVER_BRANDS: Readonly<Record<string, ProviderIconBrand>> = {

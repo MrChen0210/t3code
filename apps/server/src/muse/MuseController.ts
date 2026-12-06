@@ -11,6 +11,8 @@ import {
   type MuseControllerStatus,
   MessageId as MessageIdSchema,
   type ModelSelection,
+  type ProviderOptionDescriptor,
+  type ProviderOptionSelection,
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
@@ -116,7 +118,13 @@ export function mapCapabilities(input: {
       providerInstanceId: String(provider.instanceId),
       driver: String(provider.driver),
       displayName: provider.displayName ?? String(provider.instanceId),
-      models: (provider.models ?? []).map((model) => ({ slug: model.slug, name: model.name })),
+      models: (provider.models ?? []).map((model) => ({
+        slug: model.slug,
+        name: model.name,
+        ...(model.capabilities?.optionDescriptors?.length
+          ? { optionDescriptors: model.capabilities.optionDescriptors }
+          : {}),
+      })),
       // An honest availability flag: only providers that actually report limits say available.
       usageLimits: provider.usageLimits ? "available" : "unavailable",
     })),
@@ -189,6 +197,136 @@ export function assertModelAvailable(
   return { ok: true };
 }
 
+function validateModelOptions(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly providerInstanceId: string;
+  readonly model: string;
+  readonly options: ReadonlyArray<ProviderOptionSelection>;
+}): { readonly ok: true } | { readonly ok: false; readonly error: MuseGatewayError } {
+  if (input.options.length === 0) return { ok: true };
+  const instance = input.providers.find(
+    (candidate) => String(candidate.instanceId) === input.providerInstanceId,
+  );
+  const descriptorModel = instance?.models?.find((candidate) => candidate.slug === input.model);
+  const descriptors: ReadonlyArray<ProviderOptionDescriptor> =
+    descriptorModel?.capabilities?.optionDescriptors ?? [];
+  const seen = new Set<string>();
+  for (const selection of input.options) {
+    if (seen.has(selection.id)) {
+      return {
+        ok: false,
+        error: new MuseGatewayError(
+          "invalidModelOptions",
+          `Option '${selection.id}' was specified more than once.`,
+          undefined,
+          400,
+        ),
+      };
+    }
+    seen.add(selection.id);
+    const descriptor = descriptors.find((candidate) => candidate.id === selection.id);
+    if (descriptor === undefined) {
+      return {
+        ok: false,
+        error: new MuseGatewayError(
+          "invalidModelOptions",
+          `Unknown option '${selection.id}' for model '${input.model}'.`,
+          `Supported options: ${descriptors.map((candidate) => candidate.id).join(", ") || "none"}.`,
+          400,
+        ),
+      };
+    }
+    if (descriptor.type === "boolean" && typeof selection.value !== "boolean") {
+      return {
+        ok: false,
+        error: new MuseGatewayError(
+          "invalidModelOptions",
+          `Option '${selection.id}' expects a boolean value.`,
+          undefined,
+          400,
+        ),
+      };
+    }
+    if (
+      descriptor.type === "select" &&
+      (typeof selection.value !== "string" ||
+        !descriptor.options.some((choice) => choice.id === selection.value))
+    ) {
+      return {
+        ok: false,
+        error: new MuseGatewayError(
+          "invalidModelOptions",
+          `Option '${selection.id}' has an invalid value for model '${input.model}'.`,
+          `Allowed values: ${descriptor.options.map((choice) => choice.id).join(", ")}.`,
+          400,
+        ),
+      };
+    }
+  }
+  return { ok: true };
+}
+
+const REASONING_EFFORT_OPTION_ID = "reasoningEffort";
+// Fixed ordering for the standard level names; unknown names keep the provider's own order.
+const REASONING_LEVEL_RANK: Readonly<Record<string, number>> = {
+  none: 0,
+  minimal: 1,
+  low: 2,
+  medium: 3,
+  high: 4,
+  xhigh: 5,
+  max: 6,
+  ultra: 7,
+};
+
+function isReasoningDescriptor(descriptor: ProviderOptionDescriptor): boolean {
+  return (
+    descriptor.type === "select" &&
+    (descriptor.role === "reasoning" || descriptor.id === REASONING_EFFORT_OPTION_ID)
+  );
+}
+
+/** Highest level the model actually offers; Max wins whenever it is present. */
+function highestReasoningOptionId(descriptor: ProviderOptionDescriptor): string | undefined {
+  if (descriptor.type !== "select" || descriptor.options.length === 0) return undefined;
+  const ids = descriptor.options.map((option) => option.id);
+  const max = ids.find((id) => id.trim().toLowerCase() === "max");
+  if (max !== undefined) return max;
+  let best = ids[ids.length - 1]!;
+  let bestRank = -1;
+  for (const id of ids) {
+    const rank = REASONING_LEVEL_RANK[id.trim().toLowerCase()];
+    if (rank !== undefined && rank > bestRank) {
+      best = id;
+      bestRank = rank;
+    }
+  }
+  return best;
+}
+
+/**
+ * A Muse-created thread carries an explicit reasoning level chosen from that model's own
+ * descriptors — never a level borrowed from another channel and never one the model lacks.
+ */
+function withDefaultReasoningOption(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly providerInstanceId: string;
+  readonly model: string;
+  readonly options: ReadonlyArray<ProviderOptionSelection>;
+}): ReadonlyArray<ProviderOptionSelection> {
+  const instance = input.providers.find(
+    (candidate) => String(candidate.instanceId) === input.providerInstanceId,
+  );
+  const descriptorModel = instance?.models?.find((candidate) => candidate.slug === input.model);
+  const descriptor = descriptorModel?.capabilities?.optionDescriptors?.find(isReasoningDescriptor);
+  if (descriptor === undefined || input.options.some((option) => option.id === descriptor.id))
+    return input.options;
+  const highest = highestReasoningOptionId(descriptor);
+  return highest === undefined
+    ? input.options
+    : [...input.options, { id: descriptor.id, value: highest }];
+}
+
 const errorText = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
@@ -227,9 +365,23 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       const providers = await deps.runEffect(deps.listProviders);
       const check = assertModelAvailable(providers, input.providerInstanceId, input.model);
       if (!check.ok) throw check.error;
+      const requestedOptions = withDefaultReasoningOption({
+        providers,
+        providerInstanceId: input.providerInstanceId,
+        model: input.model,
+        options: input.modelOptions ?? [],
+      });
+      const optionsCheck = validateModelOptions({
+        providers,
+        providerInstanceId: input.providerInstanceId,
+        model: input.model,
+        options: requestedOptions,
+      });
+      if (!optionsCheck.ok) throw optionsCheck.error;
       const modelSelection: ModelSelection = {
         instanceId: ProviderInstanceId.make(input.providerInstanceId),
         model: input.model,
+        ...(requestedOptions.length > 0 ? { options: requestedOptions } : {}),
       };
       try {
         const result = await deps.runEffect(

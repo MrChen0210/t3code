@@ -29,6 +29,7 @@ import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
@@ -62,6 +63,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
+import { migrateLegacyMagpieAggregates } from "./provider/magpieAggregates.ts";
 import {
   readSecretFieldValues,
   sourceControlHostSecretName,
@@ -1066,6 +1068,21 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // Copies the current settings.json before a Magpie aggregate migration rewrites it.
+  const backupSettingsBeforeMagpieMigration = Effect.fnUntraced(function* () {
+    const raw = yield* readRawConfig;
+    const stamp = DateTime.formatIso(yield* DateTime.now).replace(/[:.]/gu, "-");
+    const backupPath = `${settingsPath}.magpie-backup-${stamp}.json`;
+    yield* fs.writeFileString(backupPath, raw).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("failed to back up settings before Magpie migration", {
+          backupPath,
+          cause,
+        }),
+      ),
+    );
+    return backupPath;
+  });
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
@@ -1182,17 +1199,34 @@ const make = Effect.gen(function* () {
     const migrated = settingsFileTrusted
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
+    // Legacy combined Magpie providers (magpie / magpie-codex) are migrated or dropped here so
+    // they can never register as carriers. Back up the file first because this rewrites settings.
+    const magpieMigration = settingsFileTrusted
+      ? migrateLegacyMagpieAggregates(migrated)
+      : { settings: migrated, removed: [], migrated: [], changed: false };
+    const cleaned = magpieMigration.settings;
+    const magpieBackup = magpieMigration.changed
+      ? yield* backupSettingsBeforeMagpieMigration()
+      : undefined;
     if (
-      migrated !== loaded ||
+      cleaned !== loaded ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
-      hasLegacySourceControl
+      hasLegacySourceControl ||
+      magpieMigration.changed
     ) {
-      yield* writeSettingsAtomically(migrated);
+      yield* writeSettingsAtomically(cleaned);
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
+      if (magpieMigration.changed) {
+        yield* Effect.logInfo("Migrated legacy Magpie providers", {
+          removed: magpieMigration.removed,
+          migrated: magpieMigration.migrated,
+          backup: magpieBackup,
+        });
+      }
     }
-    return { settings: migrated, parseFailure };
+    return { settings: cleaned, parseFailure };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {

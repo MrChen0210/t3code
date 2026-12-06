@@ -28,7 +28,7 @@ const provider = (partial: {
   instanceId: string;
   driver: string;
   displayName?: string;
-  models: ReadonlyArray<{ slug: string; name: string }>;
+  models: ReadonlyArray<{ slug: string; name: string; capabilities?: unknown }>;
   usageLimits?: unknown;
 }): ServerProvider =>
   ({
@@ -104,6 +104,52 @@ describe("MuseController pure mapping", () => {
       capabilities.providers.find((entry) => entry.providerInstanceId === "magpie:codearts")
         ?.usageLimits,
     ).toBe("available");
+  });
+
+  it("keeps model options in read progress", () => {
+    const withOptions = {
+      ...projection({ status: "running", ordinal: 1 }),
+      thread: {
+        ...projection({ status: "running", ordinal: 1 }).thread,
+        modelSelection: {
+          instanceId: "codex",
+          model: "gpt",
+          options: [{ id: "reasoningEffort", value: "max" }],
+        },
+      },
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(mapThreadProgress("thread-1", withOptions).modelSelection).toMatchObject({
+      options: [{ id: "reasoningEffort", value: "max" }],
+    });
+  });
+
+  it("exposes model option descriptors in capabilities", () => {
+    const descriptor = {
+      id: "reasoningEffort",
+      label: "Reasoning effort",
+      type: "select" as const,
+      options: [
+        { id: "low", label: "Low" },
+        { id: "max", label: "Max", isDefault: true },
+      ],
+    };
+    const capabilities = mapCapabilities({
+      shells: [],
+      providers: [
+        provider({
+          instanceId: "magpie:codearts",
+          driver: "magpie",
+          models: [
+            {
+              slug: "codearts-deepseek",
+              name: "DeepSeek",
+              capabilities: { optionDescriptors: [descriptor] },
+            },
+          ],
+        }),
+      ],
+    });
+    expect(capabilities.providers[0]?.models[0]?.optionDescriptors).toEqual([descriptor]);
   });
 
   it("rejects unknown providers and models with the selectable ones as a hint", () => {
@@ -312,6 +358,160 @@ describe("MuseGateway against fake services", () => {
       createdBy: "user",
       creationSource: "mcp",
     });
+  });
+
+  it("saves requested model options and passes them to launch", async () => {
+    const launched: Array<unknown> = [];
+    const gatewayWithOptions = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed([
+        provider({
+          instanceId: "codex",
+          driver: "codex",
+          models: [
+            {
+              slug: "gpt",
+              name: "GPT",
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "reasoningEffort",
+                    label: "Reasoning effort",
+                    type: "select",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "max", label: "Max", isDefault: true },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      ]),
+      launch: (input) => {
+        launched.push(input);
+        return Effect.succeed({ threadId: ThreadId.make("thread-1") });
+      },
+      getThreadProjection: () => Effect.succeed(projection({ status: "running", ordinal: 1 })),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+    await gatewayWithOptions.createThread({
+      clientRequestId: "client-request-1",
+      projectId: "project-1",
+      title: "Task",
+      providerInstanceId: "codex",
+      model: "gpt",
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      message: "hi",
+      attachments: [],
+    });
+    expect(launched[0]).toMatchObject({
+      modelSelection: {
+        instanceId: "codex",
+        model: "gpt",
+        options: [{ id: "reasoningEffort", value: "max" }],
+      },
+    });
+  });
+
+  it("keeps the existing model selection shape when options are omitted", async () => {
+    const launched: Array<unknown> = [];
+    const gatewayWithoutOptions = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: (input) => {
+        launched.push(input);
+        return Effect.succeed({ threadId: ThreadId.make("thread-1") });
+      },
+      getThreadProjection: () => Effect.succeed(projection({ status: "running", ordinal: 1 })),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+    await gatewayWithoutOptions.createThread({
+      clientRequestId: "client-request-2",
+      projectId: "project-1",
+      title: "Task",
+      providerInstanceId: "codex",
+      model: "gpt",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      message: "hi",
+      attachments: [],
+    });
+    expect(launched[0]).toMatchObject({
+      modelSelection: { instanceId: "codex", model: "gpt" },
+    });
+    expect(launched[0]).not.toHaveProperty("modelSelection.options");
+  });
+
+  it.each([
+    ["unknown option", [{ id: "unknown", value: "max" }]],
+    [
+      "duplicate option",
+      [
+        { id: "reasoningEffort", value: "low" },
+        { id: "reasoningEffort", value: "max" },
+      ],
+    ],
+    ["invalid option value", [{ id: "reasoningEffort", value: "ultra" }]],
+  ] as const)("rejects %s without launching", async (_label, modelOptions) => {
+    let launches = 0;
+    const modelWithOptions = provider({
+      instanceId: "codex",
+      driver: "codex",
+      models: [
+        {
+          slug: "gpt",
+          name: "GPT",
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "reasoningEffort",
+                label: "Reasoning effort",
+                type: "select",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "max", label: "Max" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const gatewayWithInvalidOptions = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed([modelWithOptions]),
+      launch: () => {
+        launches += 1;
+        return Effect.succeed({ threadId: ThreadId.make("thread-1") });
+      },
+      getThreadProjection: () => Effect.succeed(projection({ status: "running", ordinal: 1 })),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+    await expect(
+      gatewayWithInvalidOptions.createThread({
+        clientRequestId: "client-request-3",
+        projectId: "project-1",
+        title: "Task",
+        providerInstanceId: "codex",
+        model: "gpt",
+        modelOptions,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        message: "hi",
+        attachments: [],
+      }),
+    ).rejects.toMatchObject({ code: "invalidModelOptions" });
+    expect(launches).toBe(0);
   });
 
   it("refuses an unavailable model without launching", async () => {

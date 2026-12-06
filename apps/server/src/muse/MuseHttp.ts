@@ -4,6 +4,7 @@ import type {
   ChatAttachment,
   ModelSelection,
   ProviderInteractionMode,
+  ProviderOptionDescriptor,
   RuntimeMode,
 } from "@t3tools/contracts";
 
@@ -19,6 +20,11 @@ const MUSE_PATH_PREFIX = "/muse/v1";
 export const MUSE_MAX_BODY_BYTES = 256 * 1024;
 export const MUSE_MAX_CALLS_PER_MINUTE = 60;
 
+export interface MuseModelOption {
+  readonly id: string;
+  readonly value: string | boolean;
+}
+
 export interface MuseCapabilities {
   readonly projects: ReadonlyArray<{
     readonly projectId: string;
@@ -29,7 +35,11 @@ export interface MuseCapabilities {
     readonly providerInstanceId: string;
     readonly driver: string;
     readonly displayName: string;
-    readonly models: ReadonlyArray<{ readonly slug: string; readonly name: string }>;
+    readonly models: ReadonlyArray<{
+      readonly slug: string;
+      readonly name: string;
+      readonly optionDescriptors?: ReadonlyArray<ProviderOptionDescriptor>;
+    }>;
     readonly usageLimits: "available" | "unavailable";
   }>;
 }
@@ -56,6 +66,7 @@ export interface MuseGateway {
     readonly interactionMode: ProviderInteractionMode;
     readonly message: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
+    readonly modelOptions?: ReadonlyArray<MuseModelOption> | undefined;
   }) => Promise<{ readonly threadId: string }>;
   readonly readThread: (threadId: string) => Promise<MuseThreadProgress>;
   readonly sendMessage: (threadId: string, text: string) => Promise<void>;
@@ -154,6 +165,29 @@ const errorBody = (code: string, message: string, hint?: string) => ({
   error: { code, message, ...(hint ? { hint } : {}) },
 });
 
+function parseModelOptions(
+  raw: unknown,
+): { readonly ok: true; readonly value: ReadonlyArray<MuseModelOption> } | { readonly ok: false } {
+  if (raw === undefined) return { ok: true, value: [] };
+  if (!Array.isArray(raw) || raw.length > 32) return { ok: false };
+  const result: Array<MuseModelOption> = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return { ok: false };
+    const record = entry as Record<string, unknown>;
+    const id = typeof record.id === "string" ? record.id.trim() : "";
+    const value =
+      typeof record.value === "string"
+        ? record.value.trim()
+        : typeof record.value === "boolean"
+          ? record.value
+          : undefined;
+    if (id.length === 0 || id.length > 128 || value === "" || value === undefined)
+      return { ok: false };
+    result.push({ id, value });
+  }
+  return { ok: true, value: result };
+}
+
 export async function handleMuseRequest(input: {
   readonly request: MuseRequestInput;
   readonly config: MuseControllerConfig;
@@ -214,6 +248,16 @@ export async function handleMuseRequest(input: {
         typeof body.providerInstanceId === "string" ? body.providerInstanceId : "";
       const model = typeof body.model === "string" ? body.model : "";
       const message = typeof body.message === "string" ? body.message : "";
+      const modelOptions = parseModelOptions(body.modelOptions);
+      if (!modelOptions.ok) {
+        return {
+          status: 400,
+          body: errorBody(
+            "invalidModelOptions",
+            "modelOptions must be an array of { id, value } entries with string/boolean values.",
+          ),
+        };
+      }
       if (!projectId || !title || !providerInstanceId || !model || !message.trim()) {
         return {
           status: 400,
@@ -233,6 +277,7 @@ export async function handleMuseRequest(input: {
         interactionMode: body.interactionMode === "plan" ? "plan" : "default",
         message,
         attachments: [],
+        modelOptions: modelOptions.value,
       });
       input.idempotency.set(clientRequestId, created.threadId);
       await audit({

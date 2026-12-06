@@ -23,7 +23,7 @@ import { MagpieProviderImport } from "./MagpieProviderImport";
 const preview: MagpiePreview = {
   status: "ready",
   legacyAggregate: false,
-  skipped: ["ChatGPT/Codex", "Antigravity"],
+  skipped: [],
   groups: [
     {
       key: "codearts",
@@ -34,7 +34,6 @@ const preview: MagpiePreview = {
         { id: "codearts/glm-5.3-flash", name: "GLM-5.3-Flash" },
         { id: "codearts/deepseek-v4.1-flash-1017", name: "DeepSeek-V4.1-Flash-1017" },
         { id: "codearts/kimi-k3", name: "Kimi-K3" },
-        { id: "codearts/kimi-k3.1-pro", name: "Kimi-K3.1-Pro" },
       ],
     },
     {
@@ -42,19 +41,29 @@ const preview: MagpiePreview = {
       name: "豆包工作",
       imported: false,
       autoSync: true,
-      models: [
-        "kimi-k3-1-pro-highspeed",
-        "qwen4-max",
-        "glm-5-4",
-        "mimo-v2-6-pro",
-        "mimo-v2-6-flash",
-        "pro",
-      ].map((id) => ({ id: `doubao/${id}`, name: `豆包 ${id}` })),
+      models: ["kimi-k3-1-pro-highspeed", "qwen4-max"].map((id) => ({
+        id: `doubao/${id}`,
+        name: `豆包 ${id}`,
+      })),
+    },
+    {
+      key: "codex",
+      name: "Codex",
+      imported: false,
+      autoSync: true,
+      models: [{ id: "codex/gpt-6.2-sol", name: "gpt-6.2-sol" }],
+    },
+    {
+      key: "antigravity",
+      name: "Antigravity",
+      imported: false,
+      autoSync: true,
+      models: [{ id: "agy-cli/gemini-4-neon", name: "gemini-4-neon" }],
     },
   ],
 };
 
-it("imports CodeArts and 豆包工作 while native suppliers only appear in the skip notice", async () => {
+it("offers every Magpie supplier — including Codex and Antigravity — as an independent, importable channel", async () => {
   mocks.preview.mockResolvedValue({ _tag: "Success", value: preview });
   mocks.importProviders.mockResolvedValue({ _tag: "Success", value: preview });
   await using _app = await render(
@@ -68,21 +77,25 @@ it("imports CodeArts and 豆包工作 while native suppliers only appear in the 
 
   await expect.element(page.getByText("CodeArts", { exact: true })).toBeVisible();
   await expect.element(page.getByText("豆包工作", { exact: true })).toBeVisible();
-  await expect.element(page.getByText(/Skipped ChatGPT\/Codex, Antigravity:/)).toBeVisible();
-  await expect.element(page.getByText(/T3 Code already has native providers/)).toBeVisible();
+  await expect.element(page.getByText("Codex", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Antigravity", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText(/independent channel beside any native T3 Code provider/))
+    .toBeVisible();
 
-  // Native suppliers are not importable rows, even through select-all.
-  expect(document.querySelector('[aria-label="Select ChatGPT/Codex"]')).toBeNull();
-  expect(document.querySelector('[aria-label="Select Antigravity"]')).toBeNull();
-  expect(document.querySelectorAll('[aria-label^="Select "]').length).toBe(2);
+  // The old "already native, skipped" copy is gone.
+  expect(document.body.textContent ?? "").not.toMatch(/already has native providers/);
+  expect(document.body.textContent ?? "").not.toMatch(/Skipped /);
 
-  const importedNames = preview.groups.flatMap((group) => group.models.map((model) => model.name));
-  expect(importedNames.some((name) => /ChatGPT|Antigravity/i.test(name))).toBe(false);
+  // All four suppliers are real, selectable rows.
+  expect(document.querySelectorAll('[aria-label^="Select "]').length).toBe(4);
+  expect(document.querySelector('[aria-label="Select Codex"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="Select Antigravity"]')).not.toBeNull();
 
   await userEvent.click(page.getByRole("button", { name: "Import selected providers" }));
   expect(mocks.importProviders).toHaveBeenCalledWith({
     environmentId: "local",
-    input: { keys: ["codearts", "doubao"], autoSync: true },
+    input: { keys: ["codearts", "doubao", "codex", "antigravity"], autoSync: true },
   });
 });
 
