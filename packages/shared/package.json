@@ -243,9 +243,9 @@
       "types": "./src/dpopCommon.ts",
       "import": "./src/dpopCommon.ts"
     },
-    "./telemetryId": {
-      "types": "./src/telemetryId.ts",
-      "import": "./src/telemetryId.ts"
+    "./hashIdentifier": {
+      "types": "./src/hashIdentifier.ts",
+      "import": "./src/hashIdentifier.ts"
     },
     "./relayAuth": {
       "types": "./src/relayAuth.ts",

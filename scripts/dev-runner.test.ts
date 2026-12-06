@@ -119,13 +119,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           devUrl: undefined,
         } as const;
         const byDefault = yield* createDevRunnerEnv({ ...input, baseEnv: {} });
-        const optedIn = yield* createDevRunnerEnv({
-          ...input,
-          baseEnv: { T3CODE_TELEMETRY_ENABLED: "true" },
-        });
 
-        assert.equal(byDefault.T3CODE_TELEMETRY_ENABLED, "false");
-        assert.equal(optedIn.T3CODE_TELEMETRY_ENABLED, "true");
+        // The removed product-telemetry variable is neither read nor injected.
+        assert.isUndefined(byDefault.T3CODE_TELEMETRY_ENABLED);
       }),
     );
 

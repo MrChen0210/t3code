@@ -14,7 +14,7 @@ import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
-import { providerDimensions } from "../telemetry/ProviderDimensions.ts";
+import { providerDimensions } from "../provider/ProviderDimensions.ts";
 import {
   FEEDBACK_AWAITING_APPROVAL_NOTE,
   FEEDBACK_SUBJECT_MESSAGE,
@@ -51,7 +51,7 @@ export class FeedbackApprovalError extends Schema.TaggedError<FeedbackApprovalEr
   {},
 ) {
   override get message() {
-    return "A report the user asks for is shown to them for approval in their thread, and this call has no active thread turn, so nothing was sent.";
+    return "A report the user asks for is shown to them for approval in their thread, and this call has no active thread turn, so nothing was saved.";
   }
 }
 
@@ -64,8 +64,8 @@ export class FeedbackService extends Context.Service<
   FeedbackService,
   {
     /**
-     * Sends an unprompted report at once. A requested one is shown to the user in a card and
-     * returns at once; it is stored and sent only if they choose Send.
+     * Saves an unprompted report at once. A requested one is shown to the user in a card and
+     * returns at once; it is stored only if they choose Save.
      */
     readonly submit: (
       input: FeedbackInput,
