@@ -2442,6 +2442,7 @@ export function AboutSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={gt`App`}>
+        <SettingsRow title={gt`研伴`} description={gt`基于 T3 Code 的非官方定制版本`} />
         {primaryPolicy ? (
           <SettingsRow
             title={gt`Organization`}

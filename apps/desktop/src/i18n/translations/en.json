@@ -1,5 +1,7 @@
 {
-  "eb8939d7f18bd058": "T3 Code failed to start",
+  "2e7e04ebe6fca818": "研伴启动失败",
+  "73129f57abb5610e": "研伴无法启动",
+  "5d2b01e62790afe5": ["Version ", ["version"], ". 研伴会在后台重试。 Logs: ", ["logDir"]],
   "eb7a98801da6a8d7": "This T3 home is unavailable",
   "0d4569fb5cff90e0": "Checking for a newer version…",
   "be924a534cb8ecc5": ["Version ", ["version"], " is available. It can contain a fix."],
@@ -25,16 +27,9 @@
   "60372d4553a730fd": "Get a different version from the releases page.",
   "c53bda742e62e95f": "Open releases",
   "d9798df2bfdb7606": "Your organization's managed policy stopped T3 Code from starting. Send the details below to your IT administrator.",
-  "c92718b6fe31d19d": "T3 Code could not start",
   "2a1bb6d6e945a5e9": "Copy details",
   "36376190a4b2e0fa": "Quit",
   "8ac85f6f6b935f15": "The server wrote no output.",
-  "c7854618856ecd2f": [
-    "Version ",
-    ["version"],
-    ". T3 Code tries again in the background. Logs: ",
-    ["logDir"]
-  ],
   "4f12f349194f1c68": "WSL backend is still unavailable",
   "1f0546c43b56fda7": "T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",

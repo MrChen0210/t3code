@@ -45,3 +45,13 @@ it.each([
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
+
+it("uses the 研伴 brand name and generated Android icon assets", async () => {
+  const config = await loadConfig("production");
+  expect(config.name).toBe("研伴");
+  expect(config.android?.icon).toBe("./assets/yanban-android-1024.png");
+  expect(config.android?.adaptiveIcon?.backgroundColor).toBe("#0063FD");
+  expect(config.android?.adaptiveIcon?.foregroundImage).toBe(
+    "./assets/android-icon-foreground.png",
+  );
+});
