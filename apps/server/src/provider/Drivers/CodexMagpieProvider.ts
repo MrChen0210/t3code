@@ -27,6 +27,7 @@ import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneratio
 import * as CodexInstallation from "../CodexInstallation.ts";
 import { makePendingCodexProvider } from "../CodexProvider.ts";
 import { ProviderDriverError } from "../Errors.ts";
+import { magpieReasoningLevels, magpieReasoningOptionDescriptor } from "../MagpieThinkingLevels.ts";
 
 const DRIVER = ProviderDriverKind.make("codex");
 
@@ -37,30 +38,17 @@ const BEARER_VARIABLE = "T3CODE_MAGPIE_BEARER";
 const BEARER_MARKER = "magpie-local";
 
 function presentModel(model: MagpieModel, index: number) {
-  const levels = [...new Set(model.reasoningLevels.map((level) => level.trim()).filter(Boolean))];
-  const defaultLevel = levels.includes("medium") ? "medium" : levels[0];
-  const options = levels.map((level) => ({
-    id: level,
-    label: level === "xhigh" ? "Extra High" : level.charAt(0).toUpperCase() + level.slice(1),
-    isDefault: level === defaultLevel,
-  }));
+  const levels = magpieReasoningLevels(model.reasoningLevels);
+  const descriptor = magpieReasoningOptionDescriptor(model.reasoningLevels);
+  const defaultLevel = levels.find((level) => level.toLowerCase() === "medium") ?? levels[0];
+  const options = descriptor?.type === "select" ? descriptor.options : [];
   const snapshot: ServerProviderModel = {
     slug: model.id,
     name: model.name,
     isCustom: false,
     isDefault: index === 0,
     capabilities: {
-      optionDescriptors: defaultLevel
-        ? [
-            {
-              id: "reasoningEffort",
-              label: "Reasoning",
-              type: "select",
-              role: "reasoning",
-              options,
-            },
-          ]
-        : [],
+      optionDescriptors: descriptor ? [descriptor] : [],
     },
   };
   return {

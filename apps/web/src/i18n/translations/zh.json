@@ -1,4 +1,5 @@
 {
+  "6d56dfdad3897e95": "每个 Magpie 分组都是与 T3 Code 原生提供方并行的独立通道，可同时使用。",
   "58340a699c9ec941": "侧聊",
   "ee478f4526b4ca8f": "会话",
   "e059497cb4d3306a": [["machine"], " 上的会话"],
@@ -16295,20 +16296,13 @@
     ["device"],
     ". Each group becomes a Codex provider."
   ],
-  "5545c2a4c2a0e7dd": "无可导入项：Magpie 提供的每个提供方在 T3 Code 中已可原生使用。",
   "fb0241bf8fc72a31": "Magpie 中未找到已启用的模型。请在 Magpie 中启用提供方后重试。",
   "d6592b4d7123be9c": "Magpie 提供方分组",
   "800bd7c55aaedfad": ["Select ", ["group"]],
   "dc4834f97c731b73": ["Auto-sync ", ["group"]],
-  "42eed3dc14131469": [
-    "Skipped ",
-    ["groups"],
-    ": T3 Code already has native providers, so there is no need to import them again from Magpie. Use the native T3 Code providers instead."
-  ],
   "afae91e3a77e4925": "从 Magpie 导入",
   "ca5fea96adbaa54a": "正在查找 Magpie 提供方…",
   "d3e9256dbd969833": "Magpie 未运行或无法连接。请打开 Magpie 后重试。",
-  "66b13d2dc368f8e2": "旧的合并式 Magpie 提供方保持不变，可能重复显示相同的模型。若改用这些提供方，请自行禁用或移除它。",
   "4286c7ee9b28dc2d": "已导入",
   "8e1a3866e3a82824": "自动同步",
   "b8c013063aaeb34f": "自动同步新增提供方",
