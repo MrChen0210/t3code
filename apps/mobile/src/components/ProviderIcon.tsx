@@ -85,8 +85,16 @@ export function ProviderIcon(props: ProviderIconProps) {
   const gradientId = useId();
   const size = props.size ?? 16;
   const mono = isDarkMode ? "#e5e5e5" : "#171717";
+  const brand = resolveIconBrand({
+    driver: props.provider ?? "",
+    instanceId: props.instanceId,
+    modelSlug: props.modelSlug,
+    modelName: props.modelName,
+  });
+  const isModelRow =
+    props.modelSlug !== undefined && props.modelSlug !== null && props.modelSlug.length > 0;
 
-  if (props.provider?.trim().toLowerCase() === "antigravity") {
+  if (props.provider?.trim().toLowerCase() === "antigravity" || brand === "antigravity") {
     return (
       <Image
         source={require("../../assets/antigravity.png")}
@@ -101,19 +109,24 @@ export function ProviderIcon(props: ProviderIconProps) {
 
   // Upstream supplier / model family wins over the execution carrier (e.g. Magpie via codex).
   const brandGlyph = mobileBrandGlyph(
-    resolveIconBrand({
-      driver: props.provider ?? "",
-      instanceId: props.instanceId,
-      modelSlug: props.modelSlug,
-      modelName: props.modelName,
-    }),
+    isModelRow && (brand === "grok" || brand === "llama" || brand === "mistral")
+      ? "unknown"
+      : brand,
     size,
+    mono,
   );
   if (brandGlyph) {
     return brandGlyph;
   }
+  const isMagpieInstance =
+    props.instanceId !== undefined &&
+    props.instanceId !== null &&
+    props.instanceId.startsWith("magpie-");
+  if (isMagpieInstance && brand !== "openai" && brand !== "gpt" && brand !== "claude") {
+    return mobileBrandGlyph("unknown", size, mono);
+  }
 
-  if (props.provider === "claudeAgent") {
+  if (props.provider === "claudeAgent" || brand === "claude") {
     return (
       <Svg width={size} height={size} viewBox="0 0 256 257" fill="none">
         <Path

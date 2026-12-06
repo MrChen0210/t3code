@@ -69,7 +69,10 @@ describe("resolveModelFamily", () => {
     ["qwen-max", "qwen"],
     ["qwq-32b", "qwen"],
     ["mimo-7b", "mimo"],
+    ["minimax-m4", "minimax"],
+    ["step-5", "stepfun"],
     ["doubao-pro", "doubao"],
+    ["豆包 2.1 Pro", "doubao"],
     ["gemini-2.5-pro", "gemini"],
     ["claude-sonnet-4", "claude"],
     ["gpt-5", "gpt"],
@@ -96,17 +99,20 @@ describe("resolveIconBrand", () => {
     ).toBe("kimi");
   });
 
-  it("falls back to the upstream provider (never the carrier) for an unknown model", () => {
+  it("uses a neutral unknown brand for an unrecognised model, never the provider or carrier", () => {
     expect(
       resolveIconBrand({
         driver: "codex",
         instanceId: "magpie-codearts",
         modelSlug: "brand-new-unknown",
       }),
-    ).toBe("codearts");
+    ).toBe("unknown");
     expect(
       resolveIconBrand({ driver: "codex", instanceId: "magpie-doubao", modelSlug: "mystery" }),
-    ).toBe("doubao");
+    ).toBe("unknown");
+    expect(
+      resolveIconBrand({ driver: "codex", instanceId: "codex", modelSlug: "mystery-native" }),
+    ).toBe("unknown");
   });
 
   it("uses the provider brand for a provider header (no model)", () => {

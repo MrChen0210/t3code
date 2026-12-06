@@ -63,6 +63,10 @@
       "types": "./src/provider-brand.ts",
       "default": "./src/provider-brand.ts"
     },
+    "./brand-assets": {
+      "types": "./src/brandAssets.ts",
+      "default": "./src/brandAssets.ts"
+    },
     "./expert-context": {
       "types": "./src/expert-context.ts",
       "default": "./src/expert-context.ts"

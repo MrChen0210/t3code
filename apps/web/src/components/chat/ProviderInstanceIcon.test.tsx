@@ -42,9 +42,35 @@ describe("ProviderInstanceIcon brand identity", () => {
     );
   });
 
-  it("falls back to the upstream provider for an unknown model, never the carrier", () => {
+  it("uses a neutral unknown glyph for an unknown model, never the provider or carrier", () => {
     const html = render({ instanceId: "magpie-codearts", modelSlug: "brand-new-unknown" });
-    expect(html).toContain('data-icon-brand="codearts"');
+    expect(html).toContain('data-icon-brand="unknown"');
     expect(html).not.toContain("data-provider-package-icon");
+    expect(html).not.toContain('data-icon-brand="codearts"');
+  });
+
+  it("renders CodeArts at the provider layer and its model families at the model layer", () => {
+    const provider = render({ instanceId: "magpie-codearts", displayName: "CodeArts（Magpie）" });
+    expect(provider).toContain('data-icon-brand="codearts"');
+    const cases: Array<readonly [string, string]> = [
+      ["codearts/deepseek-v4.1-flash-1017", "deepseek"],
+      ["codearts/glm-5.3-flash", "glm"],
+      ["codearts/kimi-k3", "kimi"],
+      ["codearts/qwen4-max", "qwen"],
+      ["codearts/mimo-v2-6-pro", "mimo"],
+    ];
+    for (const [slug, brand] of cases) {
+      const html = render({ instanceId: "magpie-codearts", modelSlug: slug });
+      expect(html, slug).toContain('data-icon-brand="' + brand + '"');
+      expect(html, slug).not.toContain('data-icon-brand="codearts"');
+    }
+  });
+
+  it("renders native Codex and Codex（Magpie）with the same original mark", () => {
+    const native = render({ instanceId: "codex", displayName: "ChatGPT/Codex" });
+    const magpie = render({ instanceId: "magpie-codex", displayName: "Codex（Magpie）" });
+    expect(native).toContain("<svg");
+    expect(magpie).toBe(native);
+    expect(native).not.toContain("data-icon-brand");
   });
 });
