@@ -169,6 +169,7 @@ function SubagentMetadata(props: {
         <ProviderInstanceIcon
           provider={provider.driver}
           iconUrl={provider.iconUrl}
+          instanceId={provider.instanceId}
           size={12}
           displayName={resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}

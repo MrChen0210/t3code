@@ -30,6 +30,8 @@ export type ModelFamilyBrand =
   | "kimi"
   | "qwen"
   | "mimo"
+  | "minimax"
+  | "stepfun"
   | "doubao"
   | "gemini"
   | "claude"
@@ -146,7 +148,9 @@ const MODEL_FAMILY_RULES: ReadonlyArray<readonly [ModelFamilyBrand, RegExp]> = [
   ["kimi", /kimi|moonshot/iu],
   ["qwen", /qwen|tongyi|qwq/iu],
   ["mimo", /(^|[^a-z])mimo/iu],
-  ["doubao", /doubao|seed[-_]?oss|doubaoseed/iu],
+  ["minimax", /minimax/iu],
+  ["stepfun", /stepfun|(^|[^a-z])step[-_]?\d/iu],
+  ["doubao", /doubao|豆包|seed[-_]?oss|doubaoseed/iu],
   ["gemini", /gemini/iu],
   ["claude", /claude|sonnet|opus|haiku/iu],
   ["grok", /grok/iu],
@@ -161,7 +165,7 @@ export function resolveModelFamily(input: {
   readonly name?: string | null | undefined;
   readonly ownedBy?: string | null | undefined;
 }): ModelFamilyBrand | undefined {
-  const haystack = [input.slug, input.name, input.ownedBy]
+  const haystack = [input.slug, input.name]
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     .join(" ");
   if (!haystack) return undefined;
@@ -184,8 +188,16 @@ export function resolveIconBrand(input: {
   readonly modelName?: string | null | undefined;
   readonly ownedBy?: string | null | undefined;
 }): IconBrand {
-  const family = input.modelSlug
-    ? resolveModelFamily({ slug: input.modelSlug, name: input.modelName, ownedBy: input.ownedBy })
-    : undefined;
-  return family ?? resolveProviderBrand(input);
+  if (input.modelSlug !== undefined && input.modelSlug !== null && input.modelSlug.length > 0) {
+    // A model row is a model first: unknown families stay neutral instead of borrowing the
+    // provider (or the Codex carrier) icon.
+    return (
+      resolveModelFamily({
+        slug: input.modelSlug,
+        name: input.modelName,
+        ownedBy: input.ownedBy,
+      }) ?? "unknown"
+    );
+  }
+  return resolveProviderBrand(input);
 }

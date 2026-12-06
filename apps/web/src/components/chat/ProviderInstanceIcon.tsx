@@ -119,7 +119,18 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     modelName: props.modelName,
     ownedBy: props.ownedBy,
   });
-  const BrandGlyph = brandGlyphFor(brand);
+  // Families with no verified mark stay neutral instead of borrowing the carrier icon.
+  const isModelRow = props.modelSlug !== undefined && props.modelSlug.length > 0;
+  // A Magpie instance whose brand has no glyph must never fall through to the Codex carrier.
+  const isMagpieInstance =
+    props.magpieKey !== undefined || (props.instanceId?.startsWith("magpie-") ?? false);
+  const BrandGlyph =
+    brandGlyphFor(brand) ??
+    (isModelRow && (brand === "grok" || brand === "llama" || brand === "mistral")
+      ? brandGlyphFor("unknown")
+      : isMagpieInstance && brand !== "openai" && brand !== "gpt"
+        ? brandGlyphFor("unknown")
+        : undefined);
   const packageIcon = providerClients.get(props.driverKind)?.icon;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);
