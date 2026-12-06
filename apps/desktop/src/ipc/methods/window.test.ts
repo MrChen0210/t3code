@@ -306,22 +306,29 @@ describe("installRelayTelemetryEnabled", () => {
       return { beforeDiscovery, afterDiscovery: ask() };
     }).pipe(Effect.scoped);
 
-  it.effect("reads the desktop host opt-out before returning the renderer policy", () =>
-    Effect.gen(function* () {
-      assert.deepEqual(yield* relayTelemetryEnabled({ T3CODE_TELEMETRY_ENABLED: "false" }), {
-        beforeDiscovery: false,
-        afterDiscovery: false,
-      });
-      // Undecided until the login shell is read, so the renderer asks again instead of opting out.
-      assert.deepEqual(yield* relayTelemetryEnabled({}), {
-        beforeDiscovery: null,
-        afterDiscovery: true,
-      });
-      assert.deepEqual(
-        yield* relayTelemetryEnabled({}, undefined, { T3CODE_TELEMETRY_ENABLED: "false" }),
-        { beforeDiscovery: null, afterDiscovery: false },
-      );
-    }),
+  it.effect(
+    "ignores the removed telemetry variable and reads DO_NOT_TRACK before returning the renderer policy",
+    () =>
+      Effect.gen(function* () {
+        // The old product-telemetry variable no longer opts out.
+        assert.deepEqual(yield* relayTelemetryEnabled({ T3CODE_TELEMETRY_ENABLED: "false" }), {
+          beforeDiscovery: null,
+          afterDiscovery: true,
+        });
+        assert.deepEqual(yield* relayTelemetryEnabled({ DO_NOT_TRACK: "1" }), {
+          beforeDiscovery: false,
+          afterDiscovery: false,
+        });
+        // Undecided until the login shell is read, so the renderer asks again instead of opting out.
+        assert.deepEqual(yield* relayTelemetryEnabled({}), {
+          beforeDiscovery: null,
+          afterDiscovery: true,
+        });
+        assert.deepEqual(yield* relayTelemetryEnabled({}, undefined, { DO_NOT_TRACK: "1" }), {
+          beforeDiscovery: null,
+          afterDiscovery: false,
+        });
+      }),
   );
 
   it.effect("turns relay tracing off when the managed policy turns telemetry off", () =>

@@ -62,8 +62,8 @@ it("product opt-out disables relay tracing with either built-in or runtime crede
     tracesToken: "embedded-token",
   };
   const env = {
-    T3CODE_TELEMETRY_ENABLED: "false",
     T3CODE_OTEL_SDK_DISABLED: "false",
+    DO_NOT_TRACK: "1",
   };
 
   assert.equal(resolveRelayClientTracingConfig(env, fallback), null);

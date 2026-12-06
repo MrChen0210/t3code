@@ -90,7 +90,7 @@ const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: j
               report.kind,
               report.subject || "-",
               report.userRequested ? "approved" : "unprompted",
-              report.sent ? "sent" : "local",
+              "local",
             ].join("  "),
           );
           yield* Console.log(`  expected: ${report.expected}`);

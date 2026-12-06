@@ -34,7 +34,7 @@ it.effect("a policy with telemetry off stops relay tracing to T3 Connect", () =>
   }),
 );
 
-it.effect("relay tracing waits for the desktop shell's telemetry opt-out", () => {
+it.effect("relay tracing waits for the desktop shell's DO_NOT_TRACK opt-out", () => {
   const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
   const environment: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
   return Effect.void.pipe(
@@ -43,8 +43,8 @@ it.effect("relay tracing waits for the desktop shell's telemetry opt-out", () =>
     Effect.andThen(
       Effect.sync(() => {
         assert.isFalse(allowedFor(environment, undefined));
-        // What desktop shell discovery does once ~/.zshrc turns telemetry off.
-        environment.T3CODE_TELEMETRY_ENABLED = "false";
+        // What desktop shell discovery does once ~/.zshrc sets DO_NOT_TRACK.
+        environment.DO_NOT_TRACK = "1";
         delete environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
       }),
     ),
@@ -67,12 +67,13 @@ it.effect("relay tracing waits for the desktop shell's telemetry opt-out", () =>
 
 it("reports the server's relay tracing policy to clients", () => {
   assert.isTrue(allowedFor({}, undefined));
-  assert.isFalse(allowedFor({ T3CODE_TELEMETRY_ENABLED: "false" }, undefined));
+  assert.isFalse(allowedFor({ DO_NOT_TRACK: "1" }, undefined));
   assert.isFalse(allowedFor({ CI: "true" }, undefined));
-  assert.isTrue(allowedFor({ CI: "true", T3CODE_TELEMETRY_ENABLED: "true" }, undefined));
+  // The removed product-telemetry variable cannot turn relay tracing back on.
+  assert.isFalse(allowedFor({ CI: "true", T3CODE_TELEMETRY_ENABLED: "true" }, undefined));
   assert.isFalse(
     allowedFor(
-      { T3CODE_TELEMETRY_ENABLED: "true" },
+      { DO_NOT_TRACK: "1" },
       { organization: "Example Corp", lockedSettings: [], limits: { telemetry: false } },
     ),
   );
