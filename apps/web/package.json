@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/web",
-  "version": "0.1.13-custom.20261205.49",
+  "version": "0.1.14-custom.20261207.50",
   "private": true,
   "type": "module",
   "scripts": {
