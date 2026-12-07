@@ -16,7 +16,7 @@ import {
 } from "./MuseAuth.ts";
 
 export const MUSE_DEFAULT_PORT = 3426;
-const MUSE_PATH_PREFIX = "/muse/v1";
+export const MUSE_PATH_PREFIX = "/muse/v1";
 export const MUSE_MAX_BODY_BYTES = 256 * 1024;
 export const MUSE_MAX_CALLS_PER_MINUTE = 60;
 
@@ -47,6 +47,11 @@ export interface MuseCapabilities {
 export interface MuseThreadProgress {
   readonly threadId: string;
   readonly projectId: string;
+  readonly title: string;
+  readonly archivedAt: string | null;
+  readonly deletedAt: string | null;
+  /** True only when the thread normally appears in its project's sidebar. */
+  readonly visible: boolean;
   readonly modelSelection: ModelSelection | null;
   readonly run: { readonly status: string; readonly ordinal: number } | null;
   readonly waitingFor: "approval" | "input" | null;
@@ -346,6 +351,10 @@ export async function handleMuseRequest(input: {
     }
     return { status: 404, body: errorBody("notFound", "Unknown Muse controller route.") };
   } catch (cause) {
+    if (cause instanceof SyntaxError) {
+      await audit({ action: "request", result: "failed", error: "invalidJson" });
+      return { status: 400, body: errorBody("invalidJson", "Request body must be valid JSON.") };
+    }
     if (cause instanceof MuseGatewayError) {
       await audit({ action: "request", result: "failed", error: cause.code });
       return { status: cause.status, body: errorBody(cause.code, cause.message, cause.hint) };

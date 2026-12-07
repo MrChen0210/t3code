@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { DateTime } from "effect";
 import {
   type OrchestrationProjectShell,
+  type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
   ThreadId,
@@ -49,6 +50,9 @@ const projection = (input: {
     thread: {
       id: ThreadId.make("thread-1"),
       projectId: "project-1",
+      title: "Thread 1",
+      archivedAt: null,
+      deletedAt: null,
       modelSelection: { instanceId: "codex", model: "gpt" },
     },
     runs: [{ status: input.status, ordinal: input.ordinal }],
@@ -214,6 +218,28 @@ describe("MuseController pure mapping", () => {
     expect(mapThreadProgress("thread-1", projection({ status: "failed", ordinal: 1 })).error).toBe(
       "The run failed.",
     );
+  });
+
+  it("reports title and visibility for deleted and archived threads", () => {
+    const base = projection({ status: "completed", ordinal: 1 });
+    expect(mapThreadProgress("thread-1", base)).toMatchObject({
+      title: "Thread 1",
+      archivedAt: null,
+      deletedAt: null,
+      visible: true,
+    });
+    const deleted = mapThreadProgress("thread-1", {
+      ...base,
+      thread: { ...base.thread, deletedAt: DateTime.nowUnsafe() },
+    });
+    expect(deleted.visible).toBe(false);
+    expect(deleted.deletedAt).not.toBeNull();
+    const archived = mapThreadProgress("thread-1", {
+      ...base,
+      thread: { ...base.thread, archivedAt: DateTime.nowUnsafe() },
+    });
+    expect(archived.visible).toBe(false);
+    expect(archived.archivedAt).not.toBeNull();
   });
 
   it("audits only routing and outcome fields, never prompts or credentials", () => {
@@ -554,7 +580,14 @@ describe("MuseGateway against fake services", () => {
       launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
       getThreadProjection: () =>
         Effect.succeed({
-          thread: { id: ThreadId.make("thread-1"), projectId: "project-1", modelSelection: null },
+          thread: {
+            id: ThreadId.make("thread-1"),
+            projectId: "project-1",
+            title: "Thread 1",
+            archivedAt: null,
+            deletedAt: null,
+            modelSelection: null,
+          },
           runs: [],
           runtimeRequests: [],
           messages: [],
@@ -570,8 +603,76 @@ describe("MuseGateway against fake services", () => {
     });
     await gateway.sendMessage("thread-1", "continue");
     expect(commands[0]).toMatchObject({ type: "message.dispatch", text: "continue" });
+    expect(commands[1]).toMatchObject({ type: "thread.metadata.update" });
     await gateway.interrupt("thread-1");
     expect(interrupts[0]).toMatchObject({ projectId: "project-1", threadId: "thread-1" });
+  });
+
+  it("restores a deleted thread before sending", async () => {
+    const commands: Array<OrchestrationV2Command> = [];
+    const base = projection({ status: "completed", ordinal: 1 });
+    const deleted = {
+      ...base,
+      thread: {
+        ...base.thread,
+        title: "Deleted thread",
+        archivedAt: null,
+        deletedAt: DateTime.nowUnsafe(),
+      },
+    } as unknown as OrchestrationV2ThreadProjection;
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () => Effect.succeed(deleted),
+      dispatch: (command) => {
+        commands.push(command);
+        return Effect.void;
+      },
+      interrupt: () => Effect.void,
+    });
+
+    await gateway.sendMessage("thread-1", "continue");
+
+    expect(commands.map((command) => command.type)).toEqual([
+      "thread.restore",
+      "message.dispatch",
+      "thread.metadata.update",
+    ]);
+    expect(commands[0]).toMatchObject({ title: "Muse 派发（已恢复）" });
+    expect(commands[1]).toMatchObject({ type: "message.dispatch", text: "continue" });
+  });
+
+  it("refuses to send to an archived thread without dispatching", async () => {
+    const commands: Array<{ type?: string }> = [];
+    const base = projection({ status: "completed", ordinal: 1 });
+    const archived = {
+      ...base,
+      thread: {
+        ...base.thread,
+        archivedAt: DateTime.nowUnsafe(),
+        deletedAt: null,
+      },
+    } as unknown as OrchestrationV2ThreadProjection;
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () => Effect.succeed(archived),
+      dispatch: (command) => {
+        commands.push(command);
+        return Effect.void;
+      },
+      interrupt: () => Effect.void,
+    });
+
+    await expect(gateway.sendMessage("thread-1", "continue")).rejects.toMatchObject({
+      code: "threadArchived",
+      status: 409,
+    });
+    expect(commands).toEqual([]);
   });
 
   it("reads a thread progress projection", async () => {
@@ -601,6 +702,10 @@ function unusedGateway(): MuseGateway {
     readThread: async () => ({
       threadId: "thread-1",
       projectId: "project-1",
+      title: "Thread 1",
+      archivedAt: null,
+      deletedAt: null,
+      visible: true,
       modelSelection: null,
       run: null,
       waitingFor: null,

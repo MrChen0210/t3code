@@ -577,6 +577,7 @@ export const make = Effect.gen(function* () {
     switch (event.type) {
       case "thread.created":
       case "thread.unarchived":
+      case "thread.restored":
       case "thread.metadata-updated":
         return enqueueThread(event.threadId, false);
       case "thread.unsettled":

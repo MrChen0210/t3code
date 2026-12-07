@@ -44,6 +44,7 @@ import {
   MUSE_DEFAULT_PORT,
   MUSE_MAX_BODY_BYTES,
   MUSE_MAX_CALLS_PER_MINUTE,
+  MUSE_PATH_PREFIX,
   type MuseControllerConfig,
   type MuseGateway,
   MuseGatewayError,
@@ -66,6 +67,8 @@ const CONFIG_VERSION = 1;
 const AUDIT_KEYS = [
   "action",
   "path",
+  "method",
+  "status",
   "projectId",
   "providerInstanceId",
   "threadId",
@@ -153,6 +156,14 @@ export function mapThreadProgress(
   return {
     threadId,
     projectId: String(projection.thread.projectId),
+    title: projection.thread.title,
+    archivedAt:
+      projection.thread.archivedAt === null
+        ? null
+        : DateTime.formatIso(projection.thread.archivedAt),
+    deletedAt:
+      projection.thread.deletedAt === null ? null : DateTime.formatIso(projection.thread.deletedAt),
+    visible: projection.thread.deletedAt === null && projection.thread.archivedAt === null,
     modelSelection: projection.thread.modelSelection,
     run: latestRun === undefined ? null : { status: latestRun.status, ordinal: latestRun.ordinal },
     waitingFor,
@@ -415,6 +426,43 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       return mapThreadProgress(threadId, projection);
     },
     sendMessage: async (threadId, text) => {
+      const typedThreadId = ThreadIdSchema.make(threadId);
+      const beforeSend = await deps.runEffect(deps.getThreadProjection(typedThreadId));
+      if (beforeSend.thread.archivedAt !== null) {
+        throw new MuseGatewayError(
+          "threadArchived",
+          `Thread '${threadId}' is archived and cannot receive messages.`,
+          "Restore it from Settings → Archived threads, then retry.",
+          409,
+        );
+      }
+      if (beforeSend.thread.deletedAt !== null) {
+        const title =
+          beforeSend.thread.title === "Deleted thread" || beforeSend.thread.title.trim() === ""
+            ? "Muse 派发（已恢复）"
+            : beforeSend.thread.title;
+        try {
+          await deps.runEffect(
+            deps.dispatch({
+              type: "thread.restore",
+              commandId: CommandIdSchema.make(`command:muse:restore:${NodeCrypto.randomUUID()}`),
+              threadId: typedThreadId,
+              ...(title ? { title } : {}),
+            }),
+          );
+        } catch (cause) {
+          // A concurrent restore may have won; only report failure if it is still deleted.
+          const recheck = await deps.runEffect(deps.getThreadProjection(typedThreadId));
+          if (recheck.thread.deletedAt !== null) {
+            throw new MuseGatewayError(
+              "threadRestoreFailed",
+              `Thread '${threadId}' is deleted and could not be restored: ${errorText(cause)}`,
+              "Restore the deleted thread from the app, then retry.",
+              502,
+            );
+          }
+        }
+      }
       const command: OrchestrationV2Command = {
         type: "message.dispatch",
         commandId: CommandIdSchema.make(`command:muse:send:${NodeCrypto.randomUUID()}`),
@@ -428,6 +476,17 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       };
       try {
         await deps.runEffect(deps.dispatch(command));
+        // Message events refresh the transcript; this metadata touch refreshes the thread row's
+        // activity timestamp so the project sidebar reorders and repaints after a control send.
+        await deps.runEffect(
+          deps
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandIdSchema.make(`command:muse:activity:${NodeCrypto.randomUUID()}`),
+              threadId: typedThreadId,
+            })
+            .pipe(Effect.ignore),
+        );
       } catch (cause) {
         if (cause instanceof MuseGatewayError) throw cause;
         throw new MuseGatewayError("sendFailed", errorText(cause), undefined, 502);
@@ -456,6 +515,8 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
 export interface MuseControllerCoreDeps {
   readonly stateDir: string;
   readonly gateway: MuseGateway;
+  /** Test seam: shorten the HTTP body-read deadline. */
+  readonly bodyReadTimeoutMs?: number;
   readonly pickAddress?: () => string | undefined;
   readonly now?: () => number;
   /** Test seams: replace the real Tailscale listener bind/unbind. */
@@ -542,102 +603,86 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     }
   };
 
-  const handleIncoming = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
-    void (async () => {
-      try {
-        const url = new URL(request.url ?? "/", "http://muse.local");
-        const headers: Record<string, string | undefined> = {};
-        for (const [key, value] of Object.entries(request.headers)) {
-          headers[key] = Array.isArray(value) ? value[0] : value;
-        }
-        const nowMs = now();
+  const createTransportServer = () =>
+    createMuseHttpServer({
+      gateway: deps.gateway,
+      getConfig: () => ({
+        enabled: state.enabled,
+        port: state.port,
+        publicKeyX: state.publicKeyX,
+      }),
+      getHealth: () => ({
+        enabled: state.enabled,
+        listening: state.listening,
+        port: state.port,
+        ...(state.address === undefined ? {} : { address: state.address }),
+      }),
+      now,
+      seenNonces,
+      idempotency,
+      audit: appendAudit,
+      bodyReadTimeoutMs: deps.bodyReadTimeoutMs,
+      beginCall: (nowMs) => {
         while (callTimestamps.length > 0 && nowMs - callTimestamps[0]! >= 60_000) {
           callTimestamps.shift();
         }
-        if (callTimestamps.length >= MUSE_MAX_CALLS_PER_MINUTE) {
-          // @effect-diagnostics-next-line globalDate:off - renders the injected clock for lastCallAt.
-          state.lastCallAt = new Date(nowMs).toISOString();
-          respondJson(response, 429, {
-            error: {
-              code: "rateLimited",
-              message: "Too many Muse controller requests; retry after a minute.",
-            },
-          });
-          return;
-        }
-        callTimestamps.push(nowMs);
-        const chunks: Buffer[] = [];
-        let size = 0;
-        let tooLarge = false;
-        await new Promise<void>((resolve) => {
-          request.on("data", (chunk: Buffer) => {
-            size += chunk.length;
-            if (size > MUSE_MAX_BODY_BYTES) {
-              tooLarge = true;
-              return;
-            }
-            chunks.push(chunk);
-          });
-          request.on("end", () => resolve());
-          request.on("error", () => resolve());
-        });
         // @effect-diagnostics-next-line globalDate:off - renders the injected clock for lastCallAt.
         state.lastCallAt = new Date(nowMs).toISOString();
-        if (tooLarge) {
-          respondJson(response, 413, {
-            error: { code: "bodyTooLarge", message: "Request body is too large." },
-          });
-          return;
-        }
-        const config: MuseControllerConfig = {
-          enabled: state.enabled,
-          port: state.port,
-          publicKeyX: state.publicKeyX,
-        };
-        const result = await handleMuseRequest({
-          request: {
-            method: request.method ?? "GET",
-            path: url.pathname,
-            query: url.searchParams,
-            headers,
-            body: Buffer.concat(chunks).toString("utf8"),
-          },
-          config,
-          gateway: deps.gateway,
-          seenNonces,
-          idempotency,
-          nowMs,
-          audit: appendAudit,
-        });
-        respondJson(response, result.status, result.body);
-      } catch {
-        respondJson(response, 500, {
-          error: { code: "requestFailed", message: "The Muse controller request failed." },
-        });
-      }
-    })();
-  };
+        if (callTimestamps.length >= MUSE_MAX_CALLS_PER_MINUTE) return false;
+        callTimestamps.push(nowMs);
+        return true;
+      },
+    });
 
   const defaultBind = async (address: string, port: number): Promise<void> => {
-    if (server === null) server = NodeHttp.createServer(handleIncoming);
-    const activeServer = server;
-    await new Promise<void>((resolve, reject) => {
-      const onError = (cause: Error) => {
-        activeServer.off("listening", onListening);
-        reject(cause);
-      };
-      const onListening = () => {
-        activeServer.off("error", onError);
-        resolve();
-      };
-      activeServer.once("error", onError);
-      activeServer.once("listening", onListening);
-      activeServer.listen(port, address);
-    });
+    if (server !== null) {
+      const previous = server;
+      server = null;
+      try {
+        previous.closeAllConnections?.();
+        await new Promise<void>((resolve) => previous.close(() => resolve()));
+      } catch {
+        // The replacement server below still gets a clean bind.
+      }
+    }
+    const activeServer = createTransportServer();
+    server = activeServer;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (cause: Error) => {
+          activeServer.off("listening", onListening);
+          reject(cause);
+        };
+        const onListening = () => {
+          activeServer.off("error", onError);
+          resolve();
+        };
+        activeServer.once("error", onError);
+        activeServer.once("listening", onListening);
+        activeServer.listen(port, address);
+      });
+    } catch (cause) {
+      server = null;
+      try {
+        activeServer.close();
+      } catch {
+        // The failed listener owns no usable socket.
+      }
+      throw cause;
+    }
   };
   const defaultUnbind = async (): Promise<void> => {
-    if (server === null || !server.listening) return;
-    await new Promise<void>((resolve) => server?.close(() => resolve()));
+    const activeServer = server;
+    server = null;
+    if (activeServer === null) return;
+    activeServer.closeAllConnections?.();
+    await new Promise<void>((resolve) => {
+      try {
+        activeServer.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
   };
 
   const bind = deps.bind ?? defaultBind;
@@ -751,10 +796,262 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
   };
 }
 
+const MUSE_BODY_READ_TIMEOUT_MS = 15_000;
+
+export interface MuseHttpTransportDeps {
+  readonly gateway: MuseGateway;
+  readonly getConfig: () => MuseControllerConfig;
+  readonly getHealth: () => {
+    readonly enabled: boolean;
+    readonly listening: boolean;
+    readonly port: number;
+    readonly address?: string;
+  };
+  readonly now: () => number;
+  readonly seenNonces: Map<string, number>;
+  readonly idempotency: Map<string, string>;
+  readonly audit: (line: Record<string, unknown>) => Promise<void>;
+  /** Reserves a rate-limit slot and records that a request arrived, before its body is read. */
+  readonly beginCall: (nowMs: number) => boolean;
+  readonly bodyReadTimeoutMs?: number | undefined;
+}
+
+type BodyReadResult =
+  | { readonly ok: true; readonly body: string }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly code: string;
+      readonly message: string;
+    };
+
+const jsonError = (code: string, message: string) => ({ error: { code, message } });
+
+async function readRequestBody(
+  request: NodeHttp.IncomingMessage,
+  maxBytes: number,
+  timeoutMs: number,
+): Promise<BodyReadResult> {
+  const declared = Number(request.headers["content-length"] ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    request.resume();
+    return {
+      ok: false,
+      status: 413,
+      code: "bodyTooLarge",
+      message: "Request body is too large.",
+    };
+  }
+  return await new Promise<BodyReadResult>((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = (result: BodyReadResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    // @effect-diagnostics-next-line globalTimers:off - bounds the raw Node HTTP body read.
+    timer = setTimeout(() => {
+      // Respond with JSON first; the connection-close header ends the socket after the reply.
+      finish({
+        ok: false,
+        status: 408,
+        code: "bodyTimeout",
+        message: "The request body was not received in time.",
+      });
+    }, timeoutMs);
+    request.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        chunks.length = 0;
+        request.pause();
+        finish({
+          ok: false,
+          status: 413,
+          code: "bodyTooLarge",
+          message: "Request body is too large.",
+        });
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => finish({ ok: true, body: Buffer.concat(chunks).toString("utf8") }));
+    request.on("error", () =>
+      finish({
+        ok: false,
+        status: 400,
+        code: "bodyReadFailed",
+        message: "The request body could not be read.",
+      }),
+    );
+    request.on("aborted", () =>
+      finish({
+        ok: false,
+        status: 400,
+        code: "bodyReadFailed",
+        message: "The request was aborted.",
+      }),
+    );
+    request.on("close", () => {
+      if (!request.complete) {
+        finish({
+          ok: false,
+          status: 400,
+          code: "bodyReadFailed",
+          message: "The request was aborted.",
+        });
+      }
+    });
+  });
+}
+
+function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestListener {
+  return (request, response) => {
+    void (async () => {
+      let path = "/";
+      try {
+        const url = new URL(request.url ?? "/", "http://muse.local");
+        path = url.pathname;
+        if (
+          request.method === "GET" &&
+          (path === `${MUSE_PATH_PREFIX}/health` || path === "/health")
+        ) {
+          respondJson(response, 200, { ok: true, ...deps.getHealth() });
+          return;
+        }
+        const nowMs = deps.now();
+        if (!deps.beginCall(nowMs)) {
+          respondJson(
+            response,
+            429,
+            jsonError("rateLimited", "Too many Muse controller requests; retry after a minute."),
+          );
+          await deps.audit({
+            action: "http",
+            method: request.method ?? "GET",
+            path,
+            status: 429,
+            result: "rejected",
+          });
+          return;
+        }
+        const body = await readRequestBody(
+          request,
+          MUSE_MAX_BODY_BYTES,
+          deps.bodyReadTimeoutMs ?? MUSE_BODY_READ_TIMEOUT_MS,
+        );
+        if (!body.ok) {
+          respondJson(response, body.status, jsonError(body.code, body.message));
+          await deps.audit({
+            action: "http",
+            method: request.method ?? "GET",
+            path,
+            status: body.status,
+            result: "rejected",
+          });
+          return;
+        }
+        const headers: Record<string, string | undefined> = {};
+        for (const [key, value] of Object.entries(request.headers)) {
+          headers[key] = Array.isArray(value) ? value[0] : value;
+        }
+        const result = await handleMuseRequest({
+          request: {
+            method: request.method ?? "GET",
+            path,
+            query: url.searchParams,
+            headers,
+            body: body.body,
+          },
+          config: deps.getConfig(),
+          gateway: deps.gateway,
+          seenNonces: deps.seenNonces,
+          idempotency: deps.idempotency,
+          nowMs,
+          audit: deps.audit,
+        });
+        respondJson(response, result.status, result.body);
+        await deps.audit({
+          action: "http",
+          method: request.method ?? "GET",
+          path,
+          status: result.status,
+          result: result.status < 400 ? "ok" : "error",
+        });
+      } catch {
+        respondJson(
+          response,
+          500,
+          jsonError("requestFailed", "The Muse controller request failed."),
+        );
+        await deps.audit({
+          action: "http",
+          method: request.method ?? "GET",
+          path,
+          status: 500,
+          result: "error",
+          error: "requestFailed",
+        });
+      }
+    })();
+  };
+}
+
+export function createMuseHttpServer(deps: MuseHttpTransportDeps): NodeHttp.Server {
+  const server = NodeHttp.createServer(createMuseHttpHandler(deps));
+  // A bounded request read and a JSON clientError response keep a malformed or stalled
+  // request from becoming an empty reply.
+  server.headersTimeout = 30_000;
+  server.requestTimeout = 90_000;
+  server.keepAliveTimeout = 1_000;
+  server.on("clientError", (cause, socket) => {
+    if (!socket.writable) {
+      socket.destroy();
+      return;
+    }
+    const payload = JSON.stringify(
+      jsonError("badRequest", "The HTTP request could not be parsed."),
+    );
+    socket.end(
+      `HTTP/1.1 400 Bad Request\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(payload)}\r\nconnection: close\r\n\r\n${payload}`,
+    );
+  });
+  return server;
+}
+
 function respondJson(response: NodeHttp.ServerResponse, status: number, body: unknown): void {
-  if (response.headersSent) return;
-  response.writeHead(status, { "content-type": "application/json" });
-  response.end(JSON.stringify(body));
+  if (response.writableEnded) return;
+  let payload: string;
+  try {
+    payload = JSON.stringify(body);
+  } catch {
+    status = 500;
+    payload = JSON.stringify(
+      jsonError("serializationFailed", "The response could not be serialized."),
+    );
+  }
+  try {
+    if (!response.headersSent) {
+      response.writeHead(status, {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": String(Buffer.byteLength(payload, "utf8")),
+        "cache-control": "no-store",
+        // A fresh connection for every response cannot leave a half-dead keep-alive socket.
+        connection: "close",
+      });
+    }
+    response.end(payload);
+  } catch {
+    try {
+      response.destroy();
+    } catch {
+      // The socket is already unusable.
+    }
+  }
 }
 
 export const layer = Layer.effect(

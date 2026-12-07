@@ -93,6 +93,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.created":
     case "thread.archived":
     case "thread.unarchived":
+    case "thread.restored":
     case "thread.deleted":
     case "thread.metadata-updated":
     case "thread.pull-request-link-updated":

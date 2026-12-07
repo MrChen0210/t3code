@@ -1109,6 +1109,7 @@ export function applyToProjection(
     case "thread.created":
     case "thread.archived":
     case "thread.unarchived":
+    case "thread.restored":
     case "thread.deleted":
     case "thread.settled":
     case "thread.unsettled":
@@ -2620,6 +2621,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.created":
             case "thread.archived":
             case "thread.unarchived":
+            case "thread.restored":
             case "thread.deleted":
             case "thread.settled":
             case "thread.unsettled":
@@ -3515,6 +3517,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.created" &&
             event.type !== "thread.archived" &&
             event.type !== "thread.unarchived" &&
+            event.type !== "thread.restored" &&
             event.type !== "thread.deleted" &&
             event.type !== "thread.settled" &&
             event.type !== "thread.unsettled" &&

@@ -45,6 +45,10 @@ function signed(input: {
 const progress: MuseThreadProgress = {
   threadId: "thread-1",
   projectId: "project-1",
+  title: "Thread 1",
+  archivedAt: null,
+  deletedAt: null,
+  visible: true,
   modelSelection: null,
   run: { status: "running", ordinal: 1 },
   waitingFor: null,
@@ -257,6 +261,16 @@ describe("Muse auth and controller core", () => {
     expect(missing.result.status).toBe(400);
     const unknown = await call({ request: signed({ path: "/muse/v1/unknown" }) });
     expect(unknown.result.status).toBe(404);
+  });
+
+  it("returns 400 JSON for a malformed request body", async () => {
+    const malformed = await call({
+      request: signed({ method: "POST", path: "/muse/v1/threads", body: "{" }),
+    });
+    expect(malformed.result).toMatchObject({
+      status: 400,
+      body: { error: { code: "invalidJson" } },
+    });
   });
 
   it("only ever picks a Tailscale 100.64/10 address", () => {
