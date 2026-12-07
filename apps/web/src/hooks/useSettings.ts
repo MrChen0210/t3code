@@ -32,7 +32,10 @@ import {
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
 import { ensureLocalApi } from "~/localApi";
-import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
+import {
+  readBrowserClientSettings,
+  subscribeBrowserClientSettingsWrites,
+} from "~/clientPersistenceStorage";
 import {
   getThemeDefinition,
   getThemePreviewSidebarArtwork,
@@ -67,6 +70,33 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
+let legacyClientSettingsMigrationWarningShown = false;
+let legacyClientSettingsReadWarningShown = false;
+
+/** A damaged legacy value must not block hydration; defaults stay usable and nothing is overwritten. */
+function readLegacyClientSettingsSafely(): ClientSettings | null {
+  try {
+    return readBrowserClientSettings();
+  } catch (error) {
+    console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} legacy settings read failed`, {
+      operation: "legacy-read",
+      ...safeErrorLogAttributes(error),
+    });
+    if (!legacyClientSettingsReadWarningShown) {
+      legacyClientSettingsReadWarningShown = true;
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Saved settings could not be read")),
+        description: m(
+          msg(
+            "The old app profile's settings are damaged. The app will use its defaults and will not overwrite the existing settings file.",
+          ),
+        ),
+      });
+    }
+    return null;
+  }
+}
 
 type UnifiedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 
@@ -156,6 +186,34 @@ async function hydrateClientSettings(): Promise<void> {
       }
       if (persistedSettings) {
         replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+      } else if (typeof window !== "undefined" && window.desktopBridge) {
+        const legacySettings = readLegacyClientSettingsSafely();
+        if (legacySettings) {
+          try {
+            const migratedSettings =
+              await ensureLocalApi().persistence.migrateLegacyClientSettings(legacySettings);
+            replaceClientSettingsSnapshot({
+              ...DEFAULT_CLIENT_SETTINGS,
+              ...migratedSettings,
+            });
+          } catch (error) {
+            // Keep the legacy values visible while the original profile remains the fallback.
+            replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...legacySettings });
+            if (!legacyClientSettingsMigrationWarningShown) {
+              legacyClientSettingsMigrationWarningShown = true;
+              toastManager.add({
+                type: "warning",
+                title: m(msg("Saved settings were not migrated")),
+                description: m(
+                  msg(
+                    "Your saved settings are still in the old app profile. Check that the app data folder is writable, then restart the app.",
+                  ),
+                ),
+              });
+            }
+            throw error;
+          }
+        }
       }
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,
@@ -813,6 +871,8 @@ export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationPromise = null;
   clientSettingsPersistenceQueue = Promise.resolve();
   deferredClientSettingsPatchCount = 0;
+  legacyClientSettingsMigrationWarningShown = false;
+  legacyClientSettingsReadWarningShown = false;
   unsubscribeOtherTabClientSettings?.();
   unsubscribeOtherTabClientSettings = null;
   clientSettingsListeners.clear();

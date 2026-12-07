@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const persistenceMocks = vi.hoisted(() => ({
   getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
   setClientSettings: vi.fn<(settings: ClientSettings) => Promise<void>>(),
+  migrateLegacyClientSettings: vi.fn<(settings: ClientSettings) => Promise<ClientSettings>>(),
 }));
 
 vi.mock("~/localApi", () => ({
@@ -22,15 +23,54 @@ import {
   prepareModelPreferencesPatch,
 } from "./useSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { writeBrowserClientSettings } from "~/clientPersistenceStorage";
+import { toastManager } from "~/components/ui/toast";
+
+function stubDesktopWindow() {
+  const values = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return values.size;
+    },
+    clear() {
+      values.clear();
+    },
+    getItem(key) {
+      return values.get(key) ?? null;
+    },
+    key(index) {
+      return [...values.keys()][index] ?? null;
+    },
+    removeItem(key) {
+      values.delete(key);
+    },
+    setItem(key, value) {
+      values.set(key, String(value));
+    },
+  };
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), {
+      localStorage: storage,
+      desktopBridge: {
+        migrateLegacyClientSettings: persistenceMocks.migrateLegacyClientSettings,
+      },
+    }),
+  );
+}
 
 beforeEach(() => {
   persistenceMocks.getClientSettings.mockReset().mockResolvedValue(null);
   persistenceMocks.setClientSettings.mockReset().mockResolvedValue(undefined);
+  persistenceMocks.migrateLegacyClientSettings
+    .mockReset()
+    .mockImplementation(async (settings) => settings);
   __resetClientSettingsPersistenceForTests();
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("client settings hydration", () => {
@@ -237,4 +277,88 @@ it("uses the environment's model preferences after migration, including empty li
   );
   expect(merged.favorites).toEqual([]);
   expect(merged.providerModelPreferences).toEqual({});
+});
+
+describe("legacy client settings migration", () => {
+  const savedEnabled = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    notificationMode: "notifications-and-sound" as const,
+    inAppNotificationsEnabled: true,
+  };
+  const savedDisabled = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    notificationMode: "off" as const,
+    inAppNotificationsEnabled: false,
+  };
+
+  it("migrates saved notification choices from the legacy profile", async () => {
+    stubDesktopWindow();
+    writeBrowserClientSettings(savedEnabled);
+
+    await ensureClientSettingsHydrated();
+
+    expect(persistenceMocks.migrateLegacyClientSettings).toHaveBeenCalledExactlyOnceWith(
+      savedEnabled,
+    );
+    expect(getClientSettings()).toEqual(savedEnabled);
+  });
+
+  it("keeps a saved disabled choice disabled", async () => {
+    stubDesktopWindow();
+    writeBrowserClientSettings(savedDisabled);
+
+    await ensureClientSettingsHydrated();
+
+    expect(persistenceMocks.migrateLegacyClientSettings).toHaveBeenCalledExactlyOnceWith(
+      savedDisabled,
+    );
+    expect(getClientSettings().notificationMode).toBe("off");
+    expect(getClientSettings().inAppNotificationsEnabled).toBe(false);
+  });
+
+  it("uses defaults on a fresh install with no legacy settings", async () => {
+    stubDesktopWindow();
+
+    await ensureClientSettingsHydrated();
+
+    expect(persistenceMocks.migrateLegacyClientSettings).not.toHaveBeenCalled();
+    expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
+  });
+
+  it("falls back to defaults and warns when the legacy value is damaged", async () => {
+    stubDesktopWindow();
+    window.localStorage.setItem("t3code:client-settings:v1", "{not-json");
+    const toast = vi.spyOn(toastManager, "add");
+
+    await ensureClientSettingsHydrated();
+
+    expect(persistenceMocks.migrateLegacyClientSettings).not.toHaveBeenCalled();
+    expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
+    expect(toast).toHaveBeenCalledOnce();
+    expect(toast.mock.calls[0]?.[0]).toMatchObject({
+      type: "warning",
+      title: "Saved settings could not be read",
+    });
+  });
+
+  it("keeps legacy values visible, warns once, and retries when migration fails", async () => {
+    stubDesktopWindow();
+    writeBrowserClientSettings(savedEnabled);
+    const failure = new Error("settings file is read-only");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const toast = vi.spyOn(toastManager, "add");
+    persistenceMocks.migrateLegacyClientSettings.mockRejectedValue(failure);
+
+    await expect(ensureClientSettingsHydrated()).rejects.toBe(failure);
+    expect(getClientSettings()).toEqual(savedEnabled);
+    expect(toast).toHaveBeenCalledOnce();
+    expect(toast.mock.calls[0]?.[0]).toMatchObject({
+      type: "warning",
+      title: "Saved settings were not migrated",
+    });
+
+    await expect(ensureClientSettingsHydrated()).rejects.toBe(failure);
+    expect(persistenceMocks.migrateLegacyClientSettings).toHaveBeenCalledTimes(2);
+    expect(toast).toHaveBeenCalledOnce();
+  });
 });

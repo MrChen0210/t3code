@@ -17612,7 +17612,6 @@
   "152946b644e0e205": "Rotate public key",
   "c95fc17da59ea6e2": "Rotate only when the Muse private key changes. The private key never reaches T3; paste the matching Ed25519 public key (the base64url \"x\" coordinate).",
   "cfebf10d05a066bb": "Save key",
-  "b98758fde5f1896b": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
   "8f3543ce0f2efc8f": "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
   "ef17f1556922239b": "Notifications are unavailable in this browser. Sound only is still available.",
   "9ee6f063bf6f5ed6": "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
@@ -22540,5 +22539,10 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "92cf3d262b292e90": "Saved settings could not be read",
+  "53c6289937c0f096": "The old app profile's settings are damaged. The app will use its defaults and will not overwrite the existing settings file.",
+  "9d114bbd5d1eb570": "Saved settings were not migrated",
+  "5979ce4b394c77eb": "Your saved settings are still in the old app profile. Check that the app data folder is writable, then restart the app.",
+  "c7b127ec3724d0af": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while the app is open."
 }

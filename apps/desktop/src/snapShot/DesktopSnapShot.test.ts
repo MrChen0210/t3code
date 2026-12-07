@@ -499,6 +499,7 @@ const layerTest = (
           DesktopClientSettings.DesktopClientSettings.of({
             get: settingsGet,
             set: () => Effect.void,
+            migrateLegacy: () => Effect.succeed(DEFAULT_CLIENT_SETTINGS),
           }),
         ),
         Layer.succeed(

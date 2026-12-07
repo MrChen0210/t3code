@@ -31,3 +31,17 @@ export const setClientSettings = DesktopIpc.makeIpcMethod({
     yield* applyLanguage(settings.language);
   }),
 });
+
+export const migrateLegacyClientSettings = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.MIGRATE_LEGACY_CLIENT_SETTINGS_CHANNEL,
+  payload: ClientSettingsSchema,
+  result: ClientSettingsSchema,
+  handler: Effect.fn("desktop.ipc.clientSettings.migrateLegacy")(function* (settings) {
+    const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+    const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
+    const persisted = yield* clientSettings.migrateLegacy(settings);
+    yield* snapShot.configure(persisted);
+    yield* applyLanguage(persisted.language);
+    return persisted;
+  }),
+});

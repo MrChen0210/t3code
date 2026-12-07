@@ -69,6 +69,13 @@ export class DesktopClientSettings extends Context.Service<
     readonly set: (
       settings: ClientSettings,
     ) => Effect.Effect<void, DesktopClientSettingsWriteError>;
+    /** Persists legacy profile settings without overwriting an existing durable file. */
+    readonly migrateLegacy: (
+      settings: ClientSettings,
+    ) => Effect.Effect<
+      ClientSettings,
+      DesktopClientSettingsReadError | DesktopClientSettingsWriteError
+    >;
   }
 >()("@t3tools/desktop/settings/DesktopClientSettings") {}
 
@@ -210,6 +217,31 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
+    migrateLegacy: Effect.fn("desktop.clientSettings.migrateLegacy")(function (settings) {
+      return Effect.gen(function* () {
+        // A missing file decodes to none; any other read or decode error keeps the file intact.
+        const existing = yield* readClientSettings(fileSystem, environment.clientSettingsPath);
+        if (Option.isSome(existing)) return existing.value;
+        const suffix = (yield* random.uuidV4()).replace(/-/g, "");
+        // Keep the source settings beside the durable file before the first migration write.
+        const backupPath = `${environment.clientSettingsPath}.legacy-backup-${suffix}.json`;
+        yield* writeClientSettings({
+          fileSystem,
+          path,
+          settingsPath: backupPath,
+          settings,
+          suffix: `backup-${suffix}`,
+        });
+        yield* writeClientSettings({
+          fileSystem,
+          path,
+          settingsPath: environment.clientSettingsPath,
+          settings,
+          suffix,
+        });
+        return settings;
+      });
+    }),
   });
 });
 
@@ -224,6 +256,16 @@ export const layerTest = (initialSettings: Option.Option<ClientSettings> = Optio
         get: Ref.get(settingsRef),
         set: Effect.fn("DesktopClientSettings.set")(function (settings) {
           return Ref.set(settingsRef, Option.some(settings));
+        }),
+        migrateLegacy: Effect.fn("DesktopClientSettings.migrateLegacy")(function (settings) {
+          return Ref.get(settingsRef).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Ref.set(settingsRef, Option.some(settings)).pipe(Effect.as(settings)),
+                onSome: (existing) => Effect.succeed(existing),
+              }),
+            ),
+          );
         }),
       });
     }),
