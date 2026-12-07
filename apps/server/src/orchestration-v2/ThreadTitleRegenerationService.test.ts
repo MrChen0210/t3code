@@ -53,6 +53,7 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly legacyWithoutModel?: boolean;
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -62,7 +63,12 @@ function makeHarness(
     layerRegistry,
     { databaseLayer: layerDatabase, runEffectWorker: false },
   );
-  const layerServerSettings = ServerSettings.layerTest({});
+  const layerServerSettings = ServerSettings.layerTest({
+    textGenerationModelSelection: {
+      instanceId: ProviderInstanceId.make("settings-title-instance"),
+      model: "settings-title-model",
+    },
+  });
   const layerThreadManagement = ThreadManagement.layer.pipe(
     Layer.provide(layerOrchestrator),
     Layer.provide(layerServerSettings),
@@ -97,10 +103,31 @@ function makeHarness(
           : Option.none(),
       ),
   });
+  const titleThreadManagement = options.legacyWithoutModel
+    ? Layer.effect(
+        ThreadManagement.ThreadManagementService,
+        Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          return {
+            ...threads,
+            getThreadRecords: (...args) =>
+              threads.getThreadRecords(...args).pipe(
+                Effect.map((records) => ({
+                  ...records,
+                  thread: {
+                    ...records.thread,
+                    modelSelection: undefined,
+                  } as unknown as typeof records.thread,
+                })),
+              ),
+          };
+        }),
+      ).pipe(Layer.provide(layerThreadManagement))
+    : layerThreadManagement;
   const layerTitleRegeneration = ThreadTitleRegeneration.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        layerThreadManagement,
+        titleThreadManagement,
         layerProjectedProjects,
         Layer.mock(TextGeneration.TextGeneration)({ generateThreadTitle }),
         layerServerSettings,
@@ -446,52 +473,56 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("lands the regenerated title from the conversation digest", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness({
-        generateTitle: () => Effect.succeed({ title: "Fresh title" }),
-      });
-      const fs = yield* FileSystem.FileSystem;
-      const existingWorktree = yield* fs.makeTempDirectoryScoped({ prefix: "title-worktree-" });
-      yield* Effect.gen(function* () {
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-        const cases = [
-          { name: "removed", worktreePath: "/repo-worktrees/removed-by-cleanup", cwd: "/repo" },
-          { name: "existing", worktreePath: existingWorktree, cwd: existingWorktree },
-        ];
-        for (const [index, testCase] of cases.entries()) {
-          const threadId = yield* createThread({
-            command: `command:title:landing:${testCase.name}:create`,
-            thread: `thread:title:landing:${testCase.name}`,
-            worktreePath: testCase.worktreePath,
-          });
-          yield* dispatchUserMessage({
-            command: `command:title:landing:${testCase.name}:message`,
-            threadId,
-            text: "Investigate the flaky login test",
-          });
-          const requestId = yield* armRegeneration({
-            command: `command:title:landing:${testCase.name}:1`,
-            threadId,
-          });
+  it.effect.each([false, true])(
+    "lands the regenerated title from the conversation digest (legacy without model: %s)",
+    (legacyWithoutModel) =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          generateTitle: () => Effect.succeed({ title: "Fresh title" }),
+          legacyWithoutModel,
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const existingWorktree = yield* fs.makeTempDirectoryScoped({ prefix: "title-worktree-" });
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const cases = [
+            { name: "removed", worktreePath: "/repo-worktrees/removed-by-cleanup", cwd: "/repo" },
+            { name: "existing", worktreePath: existingWorktree, cwd: existingWorktree },
+          ];
+          for (const [index, testCase] of cases.entries()) {
+            const threadId = yield* createThread({
+              command: `command:title:landing:${testCase.name}:create`,
+              thread: `thread:title:landing:${testCase.name}`,
+              worktreePath: testCase.worktreePath,
+            });
+            yield* dispatchUserMessage({
+              command: `command:title:landing:${testCase.name}:message`,
+              threadId,
+              text: "Investigate the flaky login test",
+            });
+            const requestId = yield* armRegeneration({
+              command: `command:title:landing:${testCase.name}:1`,
+              threadId,
+            });
 
-          yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
+            yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
 
-          const call = harness.generateThreadTitle.mock.calls[index]?.[0];
-          assert.equal(call?.previousTitle, "Seed title");
-          assert.equal(call?.cwd, testCase.cwd);
-          assert.include(call?.message, "USER:\nInvestigate the flaky login test");
-          const projection = yield* threads.getThreadProjection(threadId);
-          assert.equal(projection.thread.title, "Fresh title");
-          assert.isNotOk(projection.thread.titleRegeneration);
-          assert.deepInclude(projection.thread.lastTitleRegeneration, {
-            requestId,
-            status: "renamed",
-          });
-        }
-      }).pipe(Effect.provide(harness.layer));
-    }).pipe(Effect.provide(NodeServices.layer)),
+            const call = harness.generateThreadTitle.mock.calls[index]?.[0];
+            assert.equal(call?.previousTitle, "Seed title");
+            assert.deepEqual(call?.modelSelection, modelSelection);
+            assert.equal(call?.cwd, testCase.cwd);
+            assert.include(call?.message, "USER:\nInvestigate the flaky login test");
+            const projection = yield* threads.getThreadProjection(threadId);
+            assert.equal(projection.thread.title, "Fresh title");
+            assert.isNotOk(projection.thread.titleRegeneration);
+            assert.deepInclude(projection.thread.lastTitleRegeneration, {
+              requestId,
+              status: "renamed",
+            });
+          }
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect.each([{ name: "its first message", followUp: true }])(

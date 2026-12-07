@@ -735,3 +735,165 @@ it.effect(
       );
     }),
 );
+
+it.effect.each([
+  {
+    name: "native instance",
+    id: "codex_00000000-0000-4000-8000-000000000000",
+    model: "gpt-6.2-sol",
+    target: "codex_00000000-0000-4000-8000-000000000000",
+  },
+  { name: "Codex Magpie", id: "magpie-codex", model: "codex/gpt-6.2-sol", target: "magpie-codex" },
+  {
+    name: "CodeArts Magpie",
+    id: "magpie-codearts",
+    model: "codearts/glm-5.3",
+    target: "magpie-codearts",
+  },
+  {
+    name: "legacy native driver",
+    id: "codex",
+    model: "gpt-6.2-sol",
+    target: "codex_00000000-0000-4000-8000-000000000000",
+  },
+  { name: "legacy driver with routed model", id: "codex", model: "codearts/glm-5.3", target: null },
+  { name: "legacy aggregate", id: "magpie", model: "codearts/glm-5.3", target: "magpie-codearts" },
+  {
+    name: "migrated Codex aggregate",
+    id: "magpie-codex",
+    model: "codearts/glm-5.3",
+    target: "magpie-codearts",
+  },
+  { name: "deleted native instance", id: "codex_deleted", model: "gpt-6.2-sol", target: null },
+  {
+    name: "deleted Magpie instance",
+    id: "magpie-deleted",
+    model: "codearts/glm-5.3",
+    target: null,
+  },
+  {
+    name: "ambiguous legacy alias",
+    id: "codex",
+    model: "gpt-6.2-sol",
+    target: null,
+    secondNative: true,
+  },
+  {
+    name: "legacy alias with only Magpie available",
+    id: "codex",
+    model: "gpt-6.2-sol",
+    target: null,
+    disableNative: true,
+  },
+  {
+    name: "project disabled CodeArts",
+    id: "magpie-codearts",
+    model: "codearts/glm-5.3",
+    target: null,
+    projectDisabled: true,
+  },
+])("regenerates titles using $name without switching accounts", (testCase) =>
+  Effect.gen(function* () {
+    const calls: ModelSelection[] = [];
+    const projectId = ProjectId.make("project:title-route");
+    const driver = ProviderDriverKind.make("codex");
+    const native = ProviderInstanceId.make("codex_00000000-0000-4000-8000-000000000000");
+    const secondNative = ProviderInstanceId.make("codex_second");
+    const codexMagpie = ProviderInstanceId.make("magpie-codex");
+    const codeArts = ProviderInstanceId.make("magpie-codearts");
+    const providerInstances = {
+      [native]: { driver, config: {} },
+      [codexMagpie]: { driver, config: { magpie: { key: "codex" } } },
+      [codeArts]: { driver, config: { magpie: { key: "codearts" } } },
+      ...(testCase.secondNative ? { [secondNative]: { driver, config: {} } } : {}),
+    };
+    const instances = Object.keys(providerInstances).map((id) => {
+      const instanceId = ProviderInstanceId.make(id);
+      const model =
+        id === codexMagpie
+          ? "codex/gpt-6.2-sol"
+          : id === codeArts
+            ? "codearts/glm-5.3"
+            : "gpt-6.2-sol";
+      const enabled = id !== native || !testCase.disableNative;
+      return {
+        instanceId,
+        driverKind: driver,
+        continuationIdentity: { driverKind: driver, continuationKey: id },
+        displayName: undefined,
+        enabled,
+        snapshot: {
+          getSnapshot: Effect.succeed<ServerProvider>({
+            instanceId,
+            driver,
+            enabled,
+            installed: true,
+            status: enabled ? "ready" : "disabled",
+            auth: { status: "authenticated" },
+            version: null,
+            checkedAt: "1970-01-01T00:00:00Z",
+            models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          }),
+        } as ProviderInstance["snapshot"],
+        orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+        textGeneration: TextGeneration.TextGeneration.of({
+          generateCommitMessage: () => Effect.die("unused"),
+          generatePrContent: () => Effect.die("unused"),
+          generateBranchName: () => Effect.die("unused"),
+          generateReviewGuide: () => Effect.die("unused"),
+          generateTranscriptionPostProcessing: () => Effect.die("unused"),
+          generateThreadTitle: (input) =>
+            Effect.sync(() => {
+              expect(input.modelSelection.instanceId).toBe(instanceId);
+              calls.push(input.modelSelection);
+              return { title: "Regenerated" };
+            }),
+        }),
+      } satisfies ProviderInstance;
+    });
+    const generation = yield* TextGeneration.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+            listInstances: Effect.succeed(instances),
+            getInstance: (id) =>
+              Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+          }),
+          ServerSettings.layerTest({
+            providerInstances,
+            ...(testCase.projectDisabled
+              ? {
+                  projectSettingsOverrides: {
+                    [projectId]: { providerInstances: { [codeArts]: { enabled: false } } },
+                  },
+                }
+              : {}),
+          }),
+          Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+          Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+            resolveLink: () => Effect.die("unused"),
+          }),
+          ProviderInstallationGate.layer,
+        ),
+      ),
+    );
+
+    const result = generation.generateThreadTitle({
+      cwd: "/tmp",
+      message: "hello",
+      previousTitle: "Previous title",
+      linkedContext: "",
+      modelSelection: createModelSelection(ProviderInstanceId.make(testCase.id), testCase.model),
+      projectId,
+    });
+    if (testCase.target === null) {
+      expect((yield* result.pipe(Effect.flip)).detail).toContain("请重新选择");
+      expect(calls).toEqual([]);
+    } else {
+      expect(yield* result).toEqual({ title: "Regenerated" });
+      expect(calls).toEqual([{ instanceId: testCase.target, model: testCase.model }]);
+    }
+  }),
+);

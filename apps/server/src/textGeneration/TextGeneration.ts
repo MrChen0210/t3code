@@ -6,14 +6,21 @@ import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
+  textGeneratorForSelection,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import type {
+  ProviderTextGeneration,
+  ThreadTitleGenerationInput,
+  ThreadTitleGenerationResult,
+} from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
 
+import { legacyMagpieAggregateKind } from "../provider/magpieAggregates.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -173,6 +180,105 @@ export const make = Effect.gen(function* () {
       ),
     );
   });
+  const regenerateThreadTitle = Effect.fn("TextGeneration.regenerateThreadTitle")(function* (
+    input: ThreadTitleGenerationInput,
+    invoke: (
+      service: ProviderTextGeneration,
+      selection: ModelSelection,
+    ) => Effect.Effect<ThreadTitleGenerationResult, TextGenerationError>,
+  ) {
+    const unavailable = () =>
+      new TextGenerationError({
+        operation: "generateThreadTitle",
+        detail: "当前会话的模型或提供方不可用。请重新选择可用的模型后重试，或手动改名。",
+      });
+    const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(unavailable));
+    const selection = input.modelSelection;
+    const projectId = input.projectId ?? null;
+    const id = selection.instanceId;
+    const selected = yield* registry.getInstance(id);
+    if (!selected && textGeneratorForSelection(settings, id) !== undefined) {
+      const runner = yield* textGenerators.runner(id);
+      return runner === undefined
+        ? yield* unavailable()
+        : yield* invoke(TextGenerationOperations.fromRunner("TextGenerator", runner), selection);
+    }
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const usable = (provider: ServerProvider, requireListedModel: boolean) => {
+      const model = provider.models.find((candidate) => candidate.slug === selection.model);
+      return (
+        provider.enabled &&
+        resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId) &&
+        isProviderAvailable(provider) &&
+        provider.auth.status !== "unauthenticated" &&
+        provider.status !== "error" &&
+        isProviderTextGenerationCapable(provider) &&
+        (!requireListedModel || model !== undefined) &&
+        model?.supportsTextGeneration !== false &&
+        !exhaustedUsageWindow(provider, now, selection.model)
+      );
+    };
+    const magpieMetadata = (id: ProviderInstanceId) => {
+      const config = settings.providerInstances[id]?.config as
+        | { readonly magpie?: { readonly legacyAggregate?: boolean } }
+        | null
+        | undefined;
+      return config?.magpie;
+    };
+    const isMagpie = (id: ProviderInstanceId) =>
+      id === "magpie" ||
+      id.startsWith("magpie-") ||
+      magpieMetadata(id) !== undefined ||
+      legacyMagpieAggregateKind(settings.providerInstances[id]) !== undefined;
+    const snapshot = yield* selected?.snapshot.getSnapshot ?? Effect.undefined;
+    let target = snapshot && usable(snapshot, isMagpie(id)) ? id : undefined;
+    const oldAggregate =
+      id === "magpie" ||
+      magpieMetadata(id)?.legacyAggregate === true ||
+      (id === "magpie-codex" &&
+        selection.model.includes("/") &&
+        !selection.model.startsWith("codex/") &&
+        !snapshot?.models.some((model) => model.slug === selection.model));
+    const legacyDriverId =
+      !selected && settings.providerInstances[id] === undefined && !isMagpie(id);
+    if (target === undefined && (oldAggregate || legacyDriverId)) {
+      const instances = yield* registry.listInstances;
+      const candidates = yield* Effect.forEach(
+        instances,
+        (instance) => instance.snapshot.getSnapshot,
+      );
+      // A legacy Magpie route must identify one imported supplier by its exact catalog ID.
+      const matches = candidates.filter(
+        (candidate) =>
+          candidate.installed &&
+          (oldAggregate
+            ? candidate.driver === "codex" && magpieMetadata(candidate.instanceId) !== undefined
+            : String(candidate.driver) === id && !isMagpie(candidate.instanceId)) &&
+          usable(candidate, oldAggregate || selection.model.includes("/")),
+      );
+      if (matches.length === 1) target = matches[0]?.instanceId;
+    }
+    if (target === undefined) return yield* unavailable();
+
+    return yield* installationGate.execute(
+      target,
+      Effect.gen(function* () {
+        const instance = yield* registry.getInstance(target);
+        const currentSettings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(unavailable),
+        );
+        if (
+          !instance ||
+          !resolveProjectProviderInstanceEnabled(currentSettings, projectId, target) ||
+          !usable(yield* instance.snapshot.getSnapshot, isMagpie(target))
+        ) {
+          return yield* unavailable();
+        }
+        return yield* invoke(instance.textGeneration, { ...selection, instanceId: target });
+      }),
+    );
+  });
+
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
@@ -218,27 +324,27 @@ export const make = Effect.gen(function* () {
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
-      return generate(
-        "generateThreadTitle",
-        input.modelSelection,
-        input.projectId,
-        (textGeneration, modelSelection) =>
-          Effect.gen(function* () {
-            const linkedContext =
-              input.linkedContext ??
-              (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
-                Effect.provideService(
-                  SourceControlProviderRegistry.SourceControlProviderRegistry,
-                  sourceControl,
-                ),
-              ));
-            return yield* textGeneration.generateThreadTitle({
-              ...input,
-              linkedContext,
-              modelSelection,
-            });
-          }),
-      );
+      const invoke = Effect.fn("TextGeneration.invokeThreadTitle")(function* (
+        textGeneration: ProviderTextGeneration,
+        modelSelection: ModelSelection,
+      ) {
+        const linkedContext =
+          input.linkedContext ??
+          (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
+            Effect.provideService(
+              SourceControlProviderRegistry.SourceControlProviderRegistry,
+              sourceControl,
+            ),
+          ));
+        return yield* textGeneration.generateThreadTitle({
+          ...input,
+          linkedContext,
+          modelSelection,
+        });
+      });
+      return input.previousTitle === undefined
+        ? generate("generateThreadTitle", input.modelSelection, input.projectId, invoke)
+        : regenerateThreadTitle(input, invoke);
     }),
   });
 });
