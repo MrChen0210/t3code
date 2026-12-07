@@ -340,7 +340,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           displayName={props.item.providerDisplayName}
           instanceId={String(props.item.instanceId)}
           modelSlug={props.item.model}
-          modelName={props.item.label}
           acpRegistryAgentId={props.item.acpRegistryAgentId}
           acpRegistryIconUrl={props.item.acpRegistryIconUrl}
           className="size-4 shrink-0"

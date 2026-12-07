@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { View } from "react-native";
 import { T, useGT } from "gt-react-native";
 
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
@@ -130,6 +131,7 @@ export function MagpieProviderImport({ environmentId }: { readonly environmentId
           {preview.groups.map((group) => (
             <ListToggleRow
               key={group.key}
+              leading={<ProviderIcon provider="codex" magpieKey={group.key} size={18} />}
               label={group.imported ? gt`Auto-sync ${{ group: group.name }}` : group.name}
               description={group.models.map((model) => model.name).join(", ")}
               value={group.imported ? group.autoSync : selected.has(group.key)}

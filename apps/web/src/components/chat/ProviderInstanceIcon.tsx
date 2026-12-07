@@ -5,7 +5,14 @@ import {
   providerAccentForegroundColor,
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resolveIconBrand } from "@t3tools/client-runtime/provider-brand";
+import {
+  isMagpieIconIdentity,
+  originalMagpieIconDriver,
+  resolveIconBrand,
+} from "@t3tools/client-runtime/provider-brand";
+import { xaiIcon } from "@t3tools/client-runtime/provider-clients";
+// Official CodeArts Agent mark from https://codearts.huaweicloud.com/.
+import codeArtsAgentIcon from "../../../../../assets/codearts-agent.png";
 
 import { ProviderDriverKind } from "@t3tools/contracts";
 import {
@@ -95,10 +102,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   instanceId?: string | undefined;
   /** The stored Magpie supplier key, when the caller has it; more precise than the instance id. */
   magpieKey?: string | undefined;
-  /** When rendering a model row, the model id/name/owner pick the model-family logo. */
+  /** Stable model id when rendering a model row. */
   modelSlug?: string | undefined;
-  modelName?: string | undefined;
-  ownedBy?: string | undefined;
   accentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
@@ -110,28 +115,23 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   badgeClassName?: string;
   indicatorBackground?: string;
 }) {
-  const Icon = PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
-  const brand = resolveIconBrand({
-    driver: props.driverKind,
-    instanceId: props.instanceId,
-    magpieKey: props.magpieKey,
-    modelSlug: props.modelSlug,
-    modelName: props.modelName,
-    ownedBy: props.ownedBy,
-  });
-  // Families with no verified mark stay neutral instead of borrowing the carrier icon.
-  const isModelRow = props.modelSlug !== undefined && props.modelSlug.length > 0;
-  // A Magpie instance whose brand has no glyph must never fall through to the Codex carrier.
-  const isMagpieInstance =
-    props.magpieKey !== undefined || (props.instanceId?.startsWith("magpie-") ?? false);
+  const brand = isMagpieIconIdentity(props)
+    ? resolveIconBrand({
+        driver: props.driverKind,
+        instanceId: props.instanceId,
+        magpieKey: props.magpieKey,
+        modelSlug: props.modelSlug,
+      })
+    : undefined;
+  const originalDriver = brand === undefined ? undefined : originalMagpieIconDriver(brand);
+  const iconDriver =
+    originalDriver === undefined ? props.driverKind : ProviderDriverKind.make(originalDriver);
+  const Icon = PROVIDER_ICON_BY_PROVIDER[iconDriver] ?? null;
   const BrandGlyph =
-    brandGlyphFor(brand) ??
-    (isModelRow && (brand === "grok" || brand === "llama" || brand === "mistral")
-      ? brandGlyphFor("unknown")
-      : isMagpieInstance && brand !== "openai" && brand !== "gpt"
-        ? brandGlyphFor("unknown")
-        : undefined);
-  const packageIcon = providerClients.get(props.driverKind)?.icon;
+    brand !== undefined && originalDriver === undefined
+      ? (brandGlyphFor(brand) ?? brandGlyphFor("unknown"))
+      : undefined;
+  const packageIcon = originalDriver === "xai" ? xaiIcon : providerClients.get(iconDriver)?.icon;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const accentStyle = accentColor
@@ -189,6 +189,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             <OpenAI className="size-2" />
           </span>
         </span>
+      ) : brand === "codearts" ? (
+        <img
+          src={codeArtsAgentIcon}
+          alt=""
+          data-icon-brand="codearts"
+          className={cn("size-5 shrink-0", iconClassName)}
+        />
       ) : BrandGlyph ? (
         <span data-icon-brand={brand} className="contents">
           <BrandGlyph className={cn("size-5 shrink-0", iconClassName)} />

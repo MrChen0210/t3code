@@ -6,10 +6,17 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
 const codex = ProviderDriverKind.make("codex");
 
-const render = (props: { instanceId?: string; modelSlug?: string; displayName?: string }): string =>
+const render = (props: {
+  instanceId?: string;
+  modelSlug?: string;
+  displayName?: string;
+  driver?: string;
+  compact?: boolean;
+}): string =>
   renderToStaticMarkup(
     <ProviderInstanceIcon
-      driverKind={codex}
+      driverKind={props.driver === undefined ? codex : ProviderDriverKind.make(props.driver)}
+      size={props.compact ? "compact" : "default"}
       displayName={props.displayName ?? "Provider"}
       instanceId={props.instanceId}
       modelSlug={props.modelSlug}
@@ -37,10 +44,33 @@ describe("ProviderInstanceIcon brand identity", () => {
   });
 
   it("uses the model family icon inside a provider row", () => {
-    expect(render({ instanceId: "codex", modelSlug: "glm-4.6" })).toContain(
+    expect(render({ instanceId: "magpie-codearts", modelSlug: "glm-4.6" })).toContain(
       'data-icon-brand="glm"',
     );
   });
+
+  it("keeps the original native icon for custom or unknown native models", () => {
+    expect(render({ instanceId: "codex", modelSlug: "deepseek-v3" })).toBe(
+      render({ instanceId: "codex" }),
+    );
+  });
+
+  it.each(["claudeAgent", "antigravity"])(
+    "reuses the original %s provider markup and compact sizing",
+    (driver) => {
+      expect(render({ instanceId: "magpie-" + driver, compact: true })).toBe(
+        render({ driver, compact: true }),
+      );
+    },
+  );
+
+  it.each(["magpie", "magpie-new-supplier", "magpie-awsquick"])(
+    "renders %s with a neutral provider icon",
+    (instanceId) => {
+      expect(render({ instanceId })).toContain("data-icon-brand");
+      expect(render({ instanceId })).not.toBe(render({ instanceId: "codex" }));
+    },
+  );
 
   it("uses a neutral unknown glyph for an unknown model, never the provider or carrier", () => {
     const html = render({ instanceId: "magpie-codearts", modelSlug: "brand-new-unknown" });

@@ -406,10 +406,6 @@ function SidebarThreadTooltip({
               }
               instanceId={modelInstanceId}
               modelSlug={thread.modelSelection.model}
-              modelName={
-                providerEntry?.models.find((model) => model.slug === thread.modelSelection.model)
-                  ?.name
-              }
               accentColor={providerEntry?.accentColor}
               acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
               acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}

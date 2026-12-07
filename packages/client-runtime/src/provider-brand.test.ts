@@ -50,6 +50,14 @@ describe("resolveProviderBrand", () => {
     );
   });
 
+  it.each([
+    { instanceId: "magpie" },
+    { instanceId: "codex", magpieKey: "new-supplier" },
+    { magpieKey: "constructor" },
+  ])("uses a neutral icon for an unnamed or unknown Magpie supplier", (identity) => {
+    expect(resolveProviderBrand({ driver: "codex", ...identity })).toBe("unknown");
+  });
+
   it("recognises the documented Magpie supplier aliases", () => {
     expect(magpieSupplierBrand("CodeArts")).toBe("codearts");
     expect(magpieSupplierBrand("doubao-work")).toBe("doubao");
@@ -76,6 +84,10 @@ describe("resolveModelFamily", () => {
     ["gemini-2.5-pro", "gemini"],
     ["claude-sonnet-4", "claude"],
     ["gpt-5", "gpt"],
+    ["doubao/pro", "doubao"],
+    ["doubao/seed-lite-7b", "doubao"],
+    ["doubao/kimi-k3", "kimi"],
+    ["agy-cli/claude-opus-5-5", "claude"],
     ["gpt-5-codex", "gpt"],
     ["o3-mini", "gpt"],
     ["grok-4", "grok"],
@@ -85,6 +97,8 @@ describe("resolveModelFamily", () => {
 
   it("returns undefined for an unrecognised model", () => {
     expect(resolveModelFamily({ slug: "totally-unknown-model" })).toBeUndefined();
+    expect(resolveModelFamily({ slug: "doubao/auto" })).toBeUndefined();
+    expect(resolveModelFamily({ slug: "codex/new-family" })).toBeUndefined();
   });
 });
 
@@ -112,7 +126,7 @@ describe("resolveIconBrand", () => {
     ).toBe("unknown");
     expect(
       resolveIconBrand({ driver: "codex", instanceId: "codex", modelSlug: "mystery-native" }),
-    ).toBe("unknown");
+    ).toBe("openai");
   });
 
   it("uses the provider brand for a provider header (no model)", () => {

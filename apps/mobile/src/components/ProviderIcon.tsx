@@ -16,7 +16,11 @@ import {
   openRouterIcon,
   xaiIcon,
 } from "@t3tools/client-runtime/provider-clients";
-import { resolveIconBrand } from "@t3tools/client-runtime/provider-brand";
+import {
+  isMagpieIconIdentity,
+  originalMagpieIconDriver,
+  resolveIconBrand,
+} from "@t3tools/client-runtime/provider-brand";
 import { mobileBrandGlyph } from "./BrandGlyph";
 
 type ProviderIconProps = {
@@ -25,9 +29,9 @@ type ProviderIconProps = {
   readonly size?: number;
   /** Stable provider instance id, so Magpie upstreams keep their own logo, not the carrier. */
   readonly instanceId?: string | null | undefined;
-  /** When a model row is rendered, the model id/name picks the model-family logo. */
+  readonly magpieKey?: string | null | undefined;
+  /** Stable model id when rendering a model row. */
   readonly modelSlug?: string | null | undefined;
-  readonly modelName?: string | null | undefined;
 };
 
 function AcpRegistryFallbackIcon(props: { readonly color: string; readonly size: number }) {
@@ -85,16 +89,21 @@ export function ProviderIcon(props: ProviderIconProps) {
   const gradientId = useId();
   const size = props.size ?? 16;
   const mono = isDarkMode ? "#e5e5e5" : "#171717";
-  const brand = resolveIconBrand({
-    driver: props.provider ?? "",
-    instanceId: props.instanceId,
-    modelSlug: props.modelSlug,
-    modelName: props.modelName,
-  });
-  const isModelRow =
-    props.modelSlug !== undefined && props.modelSlug !== null && props.modelSlug.length > 0;
+  const brand = isMagpieIconIdentity(props)
+    ? resolveIconBrand({
+        driver: props.provider ?? "",
+        instanceId: props.instanceId,
+        magpieKey: props.magpieKey,
+        modelSlug: props.modelSlug,
+      })
+    : undefined;
+  const originalDriver = brand === undefined ? undefined : originalMagpieIconDriver(brand);
+  const iconDriver = originalDriver ?? props.provider;
 
-  if (props.provider?.trim().toLowerCase() === "antigravity" || brand === "antigravity") {
+  if (brand !== undefined && originalDriver === undefined) {
+    return mobileBrandGlyph(brand, size, mono) ?? mobileBrandGlyph("unknown", size, mono);
+  }
+  if (iconDriver?.trim().toLowerCase() === "antigravity") {
     return (
       <Image
         source={require("../../assets/antigravity.png")}
@@ -107,26 +116,7 @@ export function ProviderIcon(props: ProviderIconProps) {
     return <AcpRegistryProviderIcon color={mono} iconUrl={props.iconUrl} size={size} />;
   }
 
-  // Upstream supplier / model family wins over the execution carrier (e.g. Magpie via codex).
-  const brandGlyph = mobileBrandGlyph(
-    isModelRow && (brand === "grok" || brand === "llama" || brand === "mistral")
-      ? "unknown"
-      : brand,
-    size,
-    mono,
-  );
-  if (brandGlyph) {
-    return brandGlyph;
-  }
-  const isMagpieInstance =
-    props.instanceId !== undefined &&
-    props.instanceId !== null &&
-    props.instanceId.startsWith("magpie-");
-  if (isMagpieInstance && brand !== "openai" && brand !== "gpt" && brand !== "claude") {
-    return mobileBrandGlyph("unknown", size, mono);
-  }
-
-  if (props.provider === "claudeAgent" || brand === "claude") {
+  if (iconDriver === "claudeAgent") {
     return (
       <Svg width={size} height={size} viewBox="0 0 256 257" fill="none">
         <Path
@@ -138,11 +128,11 @@ export function ProviderIcon(props: ProviderIconProps) {
   }
 
   const packageIcon =
-    props.provider === "openrouter"
+    iconDriver === "openrouter"
       ? openRouterIcon
-      : props.provider === "xai"
+      : iconDriver === "xai"
         ? xaiIcon
-        : getProviderClient(props.provider)?.icon;
+        : getProviderClient(iconDriver)?.icon;
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>
       isDarkMode ? fill.dark : fill.light;
@@ -220,7 +210,6 @@ export function ProviderInstanceIcon(props: {
   readonly surfaceClassName?: string;
   readonly instanceId?: string | null | undefined;
   readonly modelSlug?: string | null | undefined;
-  readonly modelName?: string | null | undefined;
 }) {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   return (
@@ -232,7 +221,6 @@ export function ProviderInstanceIcon(props: {
           size={props.size}
           instanceId={props.instanceId}
           modelSlug={props.modelSlug}
-          modelName={props.modelName}
         />
       </View>
       {props.showBadge ? (

@@ -387,3 +387,66 @@ it("opens the next provider's tooltip at once while moving down the picker sideb
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
 });
+
+it("shows the Magpie supplier in the picker sidebar and each family in the model list", async () => {
+  const cases = [
+    ["deepseek-v4.1-flash-1017", "DeepSeek", "deepseek"],
+    ["glm-5.3-flash", "GLM", "glm"],
+    ["kimi-k3", "Kimi", "kimi"],
+    ["qwen4-max", "Qwen", "qwen"],
+    ["mimo-v2-6-pro", "MiMo", "mimo"],
+    ["new-model", "Unidentified", "unknown"],
+  ] as const;
+  const entries = deriveProviderInstanceEntries(
+    ["codex", "magpie-codex", "magpie-codearts"].map((id) => ({
+      instanceId: ProviderInstanceId.make(id),
+      driver: ProviderDriverKind.make("codex"),
+      displayName:
+        id === "magpie-codearts"
+          ? "CodeArts (Magpie)"
+          : id === "magpie-codex"
+            ? "Codex (Magpie)"
+            : "Codex",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: (id === "magpie-codearts"
+        ? cases.map(([slug, name]) => ({ slug: "codearts/" + slug, name }))
+        : [{ slug: id === "codex" ? "gpt-6.2-sol" : "codex/gpt-6.2-sol", name: "GPT-6.2-Sol" }]
+      ).map((model) => ({ ...model, isCustom: false, capabilities: {} })),
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const options = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
+  const codeArts = ProviderInstanceId.make("magpie-codearts");
+
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={codeArts}
+      model="codearts/deepseek-v4.1-flash-1017"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={options}
+      onInstanceModelChange={vi.fn()}
+    />,
+  );
+  await screen.getByRole("button", { name: "DeepSeek", exact: true }).click();
+  const provider = page.getByRole("button", { name: "CodeArts (Magpie)", exact: true });
+  await expect.element(provider).toBeVisible();
+  const icon = provider.element().querySelector<HTMLImageElement>("img[data-icon-brand=codearts]");
+  await vi.waitFor(() => expect(icon?.naturalWidth).toBeGreaterThan(0));
+  const native = page.getByRole("button", { name: "Codex", exact: true }).element();
+  const magpie = page.getByRole("button", { name: "Codex (Magpie)", exact: true }).element();
+  expect(magpie.querySelector("svg")?.outerHTML).toBe(native.querySelector("svg")?.outerHTML);
+  expect(native.querySelector("svg")).not.toBeNull();
+  for (const [, name, family] of cases) {
+    const option = page.getByRole("option", { name: new RegExp(name) });
+    await expect.element(option).toBeVisible();
+    expect(option.element().querySelector('[data-icon-brand="' + family + '"]')).not.toBeNull();
+  }
+});

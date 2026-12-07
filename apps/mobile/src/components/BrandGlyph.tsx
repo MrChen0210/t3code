@@ -4,12 +4,25 @@ import { BRAND_ASSETS } from "@t3tools/client-runtime/brand-assets";
 import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
 
 import type { ReactElement } from "react";
+import { Image } from "expo-image";
+
+// Huawei Cloud's CodeArts Agent product mark, rasterized from its official landing page SVG.
+const codeArtsAgentIcon = require("../../../../assets/codearts-agent.png");
 
 export function mobileBrandGlyph(
   brand: IconBrand,
   size: number,
   currentColor = "#171717",
 ): ReactElement | null {
+  if (brand === "codearts") {
+    return (
+      <Image
+        source={codeArtsAgentIcon}
+        style={{ width: size, height: size }}
+        contentFit="contain"
+      />
+    );
+  }
   if (brand === "unknown" || brand === "awsquick") {
     return (
       <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
