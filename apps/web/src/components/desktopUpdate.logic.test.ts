@@ -4,6 +4,9 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateReleaseTag,
+  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -78,6 +81,19 @@ describe("desktop update button state", () => {
     const result = await install;
     expect(getDesktopUpdateActionError(result)).toBe("OSStatus error -60006.");
     expect(listeners.size).toBe(0);
+  });
+
+  it("points manual download and release links at the custom fork", () => {
+    expect(getDesktopUpdateReleaseTag("0.1.14-custom.20261207.50")).toBe(
+      "stable-0.1.14-custom.20261207.50",
+    );
+    expect(getDesktopUpdateReleaseTag("0.1.14")).toBe("v0.1.14");
+    expect(getDesktopUpdateReleaseUrl("0.1.14-custom.20261207.50")).toBe(
+      "https://github.com/MrChen0210/t3code/releases/tag/stable-0.1.14-custom.20261207.50",
+    );
+    expect(getDesktopUpdateReleaseHistoryUrl()).toBe(
+      "https://github.com/MrChen0210/t3code/releases",
+    );
   });
 
   it("prefers a newly available release over a stale downloaded version", () => {

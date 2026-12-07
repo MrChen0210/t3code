@@ -12,7 +12,7 @@ import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
-const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "pingdotgg/t3code";
+const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "MrChen0210/t3code";
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
 
 function isValidRepositorySegment(value: string | undefined): value is string {
@@ -36,13 +36,21 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
   return state.downloadedVersion ?? state.availableVersion;
 }
 
+/** Custom stable releases use the `stable-<version>` tag; upstream releases use `v<version>`. */
+export function getDesktopUpdateReleaseTag(version: string): string {
+  const normalizedVersion = version.trim();
+  return normalizedVersion.includes("-custom.")
+    ? `stable-${normalizedVersion}`
+    : `v${normalizedVersion}`;
+}
+
 export function getDesktopUpdateReleaseUrl(
   version: string | null,
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
-  return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
+  return `${desktopReleaseRepositoryUrl(repository)}/tag/${encodeURIComponent(getDesktopUpdateReleaseTag(normalizedVersion))}`;
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(

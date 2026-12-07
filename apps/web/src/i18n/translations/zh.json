@@ -17872,6 +17872,9 @@
   "93a0de7f3ff8287b": "检查更新",
   "68898ceffcc969e0": "有可用更新。",
   "074d225fd9ccdd66": "应用的当前版本。",
+  "43cddae8641038dc": "手动下载",
+  "a877ae41e220fac2": "如果自动更新不可用，请从 GitHub Releases 下载最新安装包并覆盖安装。",
+  "7520b7a1ca9967e1": "打开 Releases",
   "57c78e9c8d07f649": [["policy"], " 无法使用 Nightly 版本；切换到 Stable 以继续获取更新。"],
   "ca076b96fd7c5815": [["policy"], " 无法使用 Nightly 版本。"],
   "26ce9e63ab01b36f": [

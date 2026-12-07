@@ -18960,6 +18960,9 @@
   "93a0de7f3ff8287b": "Check for Updates",
   "68898ceffcc969e0": "Update available.",
   "074d225fd9ccdd66": "Current version of the application.",
+  "43cddae8641038dc": "手动下载",
+  "a877ae41e220fac2": "如果自动更新不可用，请从 GitHub Releases 下载最新安装包并覆盖安装。",
+  "7520b7a1ca9967e1": "打开 Releases",
   "57c78e9c8d07f649": [
     ["policy"],
     " Nightly builds are not available; switch to Stable to keep getting updates."

@@ -48,6 +48,7 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdateReleaseHistoryUrl,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
@@ -372,6 +373,24 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
+      {hasDesktopBridge ? (
+        <SettingsRow
+          title={gt`手动下载`}
+          description={gt`如果自动更新不可用，请从 GitHub Releases 下载最新安装包并覆盖安装。`}
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const bridge = window.desktopBridge;
+                if (bridge) void bridge.openExternal(getDesktopUpdateReleaseHistoryUrl());
+              }}
+            >
+              {gt`打开 Releases`}
+            </Button>
+          }
+        />
+      ) : null}
       {hasDesktopBridge ? (
         <SettingsRow
           {...setting("update-track")}

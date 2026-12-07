@@ -20,8 +20,11 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopState from "./DesktopState.ts";
 
-const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";
+const RELEASES_URL = "https://github.com/MrChen0210/t3code/releases";
 const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
+// Custom stable releases use stable-<version>; upstream tags use v<version>.
+const releaseTagForVersion = (version: string): string =>
+  version.includes("-custom.") ? `stable-${version}` : `v${version}`;
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
@@ -241,7 +244,9 @@ export const listen: Effect.Effect<
       }
       case "reinstall":
         if (current._tag === "Reinstall") {
-          yield* electronShell.openExternal(`${RELEASES_URL}/tag/v${current.version}`);
+          yield* electronShell.openExternal(
+            `${RELEASES_URL}/tag/${releaseTagForVersion(current.version)}`,
+          );
         }
         return;
       case "releases":

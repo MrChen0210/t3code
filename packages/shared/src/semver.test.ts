@@ -19,6 +19,16 @@ describe("semver helpers", () => {
     expect(compareSemverVersions("18", "18.0.0")).toBe(0);
   });
 
+  it("compares custom fork versions by date and sequence", () => {
+    expect(
+      compareSemverVersions("0.1.14-custom.20261207.50", "0.1.13-custom.20261205.49"),
+    ).toBeGreaterThan(0);
+    expect(
+      compareSemverVersions("0.1.14-custom.20261207.50", "0.1.14-custom.20261207.49"),
+    ).toBeGreaterThan(0);
+    expect(compareSemverVersions("0.1.14-custom.20261207.50", "0.1.14-custom.20261207.50")).toBe(0);
+  });
+
   it("compares prerelease versions before stable versions", () => {
     expect(compareSemverVersions("1.0.0-Z", "1.0.0-a")).toBeLessThan(0);
     expect(compareSemverVersions("1.0.0-alpha-1", "1.0.0-alpha1")).toBeLessThan(0);
