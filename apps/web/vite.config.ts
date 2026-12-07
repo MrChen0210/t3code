@@ -13,6 +13,7 @@ import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
+import { startupSplashCss, startupSplashMarkup } from "@t3tools/shared/startupSplash";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
@@ -367,13 +368,17 @@ function bundledDevStableNamesPlugin(): Plugin {
   };
 }
 
-// Stamps index.html's title with the 研伴 brand.
-// Desktop swaps in its injected branding from an inline script in index.html.
-function bootstrapTitlePlugin(): Plugin {
+function bootstrapHtmlPlugin(): Plugin {
   return {
-    name: "t3code:bootstrap-title",
-    transformIndexHtml(html) {
-      return html.replace(/<title>[^<]*<\/title>/, "<title>研伴</title>");
+    name: "t3code:bootstrap-html",
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        return html
+          .replace(/<title>[^<]*<\/title>/, "<title>研伴</title>")
+          .replace("/* startup-splash-css */", startupSplashCss)
+          .replace("<!-- startup-splash-markup -->", startupSplashMarkup);
+      },
     },
   };
 }
@@ -405,7 +410,7 @@ export default defineConfig(({ command, mode }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
-      bootstrapTitlePlugin(),
+      bootstrapHtmlPlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
