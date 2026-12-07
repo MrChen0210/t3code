@@ -39,7 +39,6 @@ import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { MagpieProviderImport } from "./MagpieProviderImport";
-import { DouyinPublishingSettings } from "./DouyinPublishingSettings";
 import { MuseControllerSettings } from "./MuseControllerSettings";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
@@ -127,7 +126,6 @@ function EnvironmentProviders({
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
       {canImportMagpie ? <MagpieProviderImport environmentId={environment.environmentId} /> : null}
-      <DouyinPublishingSettings environmentId={environment.environmentId} />
       <MuseControllerSettings environmentId={environment.environmentId} />
     </>
   );

@@ -1,11 +1,3 @@
-import {
-  DouyinDraftInput,
-  DouyinIntegrationError,
-  DouyinLoginResult,
-  DouyinPublishResult,
-  DouyinStatus,
-  DouyinUploadResult,
-} from "./douyin.ts";
 import { MuseConfigureInput, MuseControllerError, MuseControllerStatus } from "./muse.ts";
 import { Expert, ExpertRecentEntry, ExpertSelection, ExpertTeam } from "./experts.ts";
 import {
@@ -662,13 +654,6 @@ export const WS_METHODS = {
   skillsLibraryDetail: "server.skillsLibraryDetail",
   skillsLibraryDelete: "server.skillsLibraryDelete",
   skillsUndeploy: "server.skillsUndeploy",
-  douyinStatus: "douyin.status",
-  douyinInstall: "douyin.install",
-  douyinLoginBegin: "douyin.loginBegin",
-  douyinLoginComplete: "douyin.loginComplete",
-  douyinLogout: "douyin.logout",
-  douyinUpload: "douyin.upload",
-  douyinPublish: "douyin.publish",
   museStatus: "muse.status",
   museConfigure: "muse.configure",
   toolsList: "tools.list",
@@ -975,47 +960,6 @@ const WsSkillsLibraryDeleteRpc = Rpc.make(WS_METHODS.skillsLibraryDelete, {
 const WsSkillsUndeployRpc = Rpc.make(WS_METHODS.skillsUndeploy, {
   payload: Schema.Struct({ deploymentId: TrimmedNonEmptyString }),
   success: SkillUndeployResult,
-});
-
-const DouyinRpcError = Schema.Union([DouyinIntegrationError, EnvironmentAuthorizationError]);
-
-const WsDouyinStatusRpc = Rpc.make(WS_METHODS.douyinStatus, {
-  payload: Schema.Struct({}),
-  success: DouyinStatus,
-  error: DouyinRpcError,
-});
-const WsDouyinInstallRpc = Rpc.make(WS_METHODS.douyinInstall, {
-  payload: Schema.Struct({}),
-  success: DouyinStatus,
-  error: DouyinRpcError,
-});
-const WsDouyinLoginBeginRpc = Rpc.make(WS_METHODS.douyinLoginBegin, {
-  payload: Schema.Struct({}),
-  success: DouyinLoginResult,
-  error: DouyinRpcError,
-});
-const WsDouyinLoginCompleteRpc = Rpc.make(WS_METHODS.douyinLoginComplete, {
-  payload: Schema.Struct({}),
-  success: DouyinLoginResult,
-  error: DouyinRpcError,
-});
-const WsDouyinLogoutRpc = Rpc.make(WS_METHODS.douyinLogout, {
-  payload: Schema.Struct({}),
-  success: DouyinStatus,
-  error: DouyinRpcError,
-});
-const WsDouyinUploadRpc = Rpc.make(WS_METHODS.douyinUpload, {
-  payload: Schema.Struct({
-    draft: DouyinDraftInput,
-    idempotencyKey: TrimmedNonEmptyString,
-  }),
-  success: DouyinUploadResult,
-  error: DouyinRpcError,
-});
-const WsDouyinPublishRpc = Rpc.make(WS_METHODS.douyinPublish, {
-  payload: Schema.Struct({ draftId: TrimmedNonEmptyString, confirmed: Schema.Literal(true) }),
-  success: DouyinPublishResult,
-  error: DouyinRpcError,
 });
 
 const MuseRpcError = Schema.Union([MuseControllerError, EnvironmentAuthorizationError]);
@@ -2957,16 +2901,9 @@ export const WsRpcGroupPart1Rpcs = [
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,
-  WsDouyinStatusRpc,
-  WsDouyinInstallRpc,
-  WsDouyinLoginBeginRpc,
-  WsDouyinLoginCompleteRpc,
 ] as const;
 
 export const WsRpcGroupPart2Rpcs = [
-  WsDouyinLogoutRpc,
-  WsDouyinUploadRpc,
-  WsDouyinPublishRpc,
   WsMuseStatusRpc,
   WsMuseConfigureRpc,
   WsMagpiePreviewRpc,
@@ -3216,7 +3153,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsExpertsDeleteTeamRpc,
   WsSkillsDeploymentRecordsRpc,
   WsSkillsUndeployRpc,
-  WsDouyinLoginCompleteRpc,
   WsMuseStatusRpc,
   WsServerUpdateProviderRpc,
   WsChatGptReconnectProfileRpc,
@@ -3296,8 +3232,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsExpertsDeleteExpertRpc,
   WsSkillsLibraryListRpc,
   WsSkillsDeployRpc,
-  WsDouyinStatusRpc,
-  WsDouyinLogoutRpc,
   WsMuseConfigureRpc,
   WsProviderConsumeResetCreditRpc,
   WsChatGptImportProfileRpc,
@@ -3370,8 +3304,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsExpertsCreateTeamRpc,
   WsSkillsLibraryImportRpc,
   WsSkillsLibraryDetailRpc,
-  WsDouyinInstallRpc,
-  WsDouyinUploadRpc,
   WsMagpieImportRpc,
   WsProviderAuthStartRpc,
   WsChatGptHandoffSubscribeRpc,
@@ -3444,8 +3376,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsExpertsUpdateTeamRpc,
   WsSkillsDeploymentTargetsRpc,
   WsSkillsLibraryDeleteRpc,
-  WsDouyinLoginBeginRpc,
-  WsDouyinPublishRpc,
   WsToolsListRpc,
   WsProviderAuthCompleteRpc,
   WsProviderAuthRespondRpc,

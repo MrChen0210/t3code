@@ -96,7 +96,6 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
-import { DouyinPublishingCard } from "./DouyinPublishingCard";
 import { MuseControllerCard } from "./MuseControllerCard";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
@@ -1243,10 +1242,6 @@ export function EnvironmentProviderSettings({
         />
         <CompactIdleThreadsRow />
       </SettingsSection>
-
-      {!readOnly ? (
-        <DouyinPublishingCard environmentId={environmentId} environmentLabel={environmentLabel} />
-      ) : null}
 
       {!readOnly ? <MuseControllerCard environmentId={environmentId} /> : null}
 

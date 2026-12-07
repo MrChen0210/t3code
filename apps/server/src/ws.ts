@@ -198,7 +198,6 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import { synchronizeMagpie } from "./provider/MagpieImport.ts";
-import * as DouyinIntegration from "./douyin/DouyinIntegration.ts";
 import * as MuseController from "./muse/MuseController.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
@@ -1495,10 +1494,6 @@ export const layerWsRpc = (
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
-      const douyin = Option.getOrElse(
-        yield* Effect.serviceOption(DouyinIntegration.DouyinIntegration),
-        () => DouyinIntegration.unavailableService,
-      );
       const muse = Option.getOrElse(
         yield* Effect.serviceOption(MuseController.MuseController),
         () => MuseController.unavailableService,
@@ -2618,13 +2613,6 @@ export const layerWsRpc = (
               }),
             ),
           ),
-        [WS_METHODS.douyinStatus]: () => douyin.status(),
-        [WS_METHODS.douyinInstall]: () => douyin.install(),
-        [WS_METHODS.douyinLoginBegin]: () => douyin.loginBegin(),
-        [WS_METHODS.douyinLoginComplete]: () => douyin.loginComplete(),
-        [WS_METHODS.douyinLogout]: () => douyin.logout(),
-        [WS_METHODS.douyinUpload]: (input) => douyin.upload(input),
-        [WS_METHODS.douyinPublish]: (input) => douyin.publish(input),
         [WS_METHODS.museStatus]: () => muse.status(),
         [WS_METHODS.museConfigure]: (input) => muse.configure(input),
         [WS_METHODS.magpiePreview]: () =>

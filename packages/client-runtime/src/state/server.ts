@@ -1975,45 +1975,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:magpie-import",
       tag: WS_METHODS.magpieImport,
     }),
-    douyinStatus: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:douyin:status",
-      tag: WS_METHODS.douyinStatus,
-    }),
-    douyinInstall: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:douyin:install",
-      tag: WS_METHODS.douyinInstall,
-      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
-    }),
-    douyinLoginBegin: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:douyin:login-begin",
-      tag: WS_METHODS.douyinLoginBegin,
-      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
-    }),
-    douyinLoginComplete: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:douyin:login-complete",
-      tag: WS_METHODS.douyinLoginComplete,
-      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
-    }),
-    douyinLogout: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:douyin:logout",
-      tag: WS_METHODS.douyinLogout,
-    }),
-    douyinUpload: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:douyin:upload",
-      tag: WS_METHODS.douyinUpload,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.idempotencyKey]),
-      },
-    }),
-    douyinPublish: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:douyin:publish",
-      tag: WS_METHODS.douyinPublish,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.draftId]),
-      },
-    }),
     museStatus: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:muse:status",
       tag: WS_METHODS.museStatus,
