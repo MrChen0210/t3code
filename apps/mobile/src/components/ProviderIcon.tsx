@@ -21,6 +21,7 @@ import {
 import {
   isMagpieIconIdentity,
   originalMagpieIconDriver,
+  preserveNativeGptIconPresentation,
   resolveIconBrand,
 } from "@t3tools/client-runtime/provider-brand";
 import { mobileBrandGlyph } from "./BrandGlyph";
@@ -132,7 +133,7 @@ export function ProviderIcon(props: ProviderIconProps) {
   const packageIcon =
     iconDriver === "openrouter"
       ? openRouterIcon
-      : iconDriver === "xai"
+      : iconDriver === "xai" || iconDriver === "grok"
         ? xaiIcon
         : getProviderClient(iconDriver)?.icon;
   if (packageIcon) {
@@ -175,6 +176,10 @@ export function ProviderIcon(props: ProviderIconProps) {
     );
   }
 
+  if (iconDriver !== "codex" && iconDriver !== "openai") {
+    return mobileBrandGlyph("unknown", size, mono);
+  }
+
   return (
     <Svg width={size} height={size} viewBox="100 100 411 411" fill="none">
       <Path
@@ -199,6 +204,9 @@ export function ProviderInstanceIcon(props: {
   readonly instanceId?: string | null | undefined;
   readonly modelSlug?: string | null | undefined;
 }) {
+  const showBadge =
+    props.showBadge &&
+    preserveNativeGptIconPresentation({ driver: props.provider, instanceId: props.instanceId });
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   return (
     <View style={{ position: "relative" }}>
@@ -211,7 +219,7 @@ export function ProviderInstanceIcon(props: {
           modelSlug={props.modelSlug}
         />
       </View>
-      {props.showBadge ? (
+      {showBadge ? (
         // An absolute badge alone is capped at icon width and clips initials.
         <View
           pointerEvents="none"

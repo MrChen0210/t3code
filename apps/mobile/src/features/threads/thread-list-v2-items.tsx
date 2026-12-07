@@ -25,7 +25,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId, EnvironmentMachineKind, ProviderInstanceId } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -1621,6 +1621,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     agents: providerInstance
       ? {
           instance: providerInstance,
+          instanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
           iconUrl: providerIconUrl,
           nameLabel: providerNameLabel,
           earlier: providerStack.slice(0, -1),
@@ -2026,6 +2027,7 @@ export interface ThreadRowItemContent {
   readonly environmentMachine?: EnvironmentMachineKind | undefined;
   readonly agents: {
     readonly instance: ThreadRowProviderInstance;
+    readonly instanceId?: ProviderInstanceId;
     readonly iconUrl: string | null | undefined;
     readonly nameLabel: string | null;
     /** Providers the thread was handed off from, oldest first. */
@@ -2252,6 +2254,7 @@ export function threadRowItemNode(
           <ProviderInstanceIcon
             iconUrl={agents.iconUrl}
             provider={agents.instance.driverKind}
+            instanceId={agents.instanceId}
             size={14}
             displayName={agents.instance.displayName}
             accentColor={agents.instance.accentColor}

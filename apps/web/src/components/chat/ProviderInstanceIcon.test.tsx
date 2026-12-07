@@ -12,6 +12,8 @@ const render = (props: {
   displayName?: string;
   driver?: string;
   compact?: boolean;
+  showBadge?: boolean;
+  accentColor?: string;
 }): string =>
   renderToStaticMarkup(
     <ProviderInstanceIcon
@@ -20,6 +22,8 @@ const render = (props: {
       displayName={props.displayName ?? "Provider"}
       instanceId={props.instanceId}
       modelSlug={props.modelSlug}
+      showBadge={props.showBadge ?? false}
+      accentColor={props.accentColor}
     />,
   );
 
@@ -34,6 +38,42 @@ describe("ProviderInstanceIcon brand identity", () => {
     const html = render({ instanceId: "magpie-doubao", displayName: "豆包工作（Magpie）" });
     expect(html).toContain('data-icon-brand="doubao"');
     expect(html).not.toContain("data-provider-package-icon");
+  });
+
+  it.each([
+    { driver: "claudeAgent" },
+    { driver: "antigravity" },
+    { instanceId: "magpie-codex" },
+    { instanceId: "magpie-codex", modelSlug: "codex/gpt-6.2-sol" },
+    { instanceId: "magpie-codearts" },
+    { instanceId: "magpie-doubao", modelSlug: "doubao/qwen4-max" },
+    { instanceId: "magpie-unknown" },
+    { driver: "openaiCompatible" },
+    { driver: "unknown-provider" },
+  ])("renders a graphic-only icon for %j even when a badge is requested", (identity) => {
+    const html = render({
+      ...identity,
+      displayName: "Test Badge",
+      showBadge: true,
+      accentColor: "#123456",
+    });
+    expect(html).toMatch(/<(svg|img)\b/);
+    expect(html.replace(/<[^>]+>/g, "")).toBe("");
+    expect(html).not.toContain("rounded-full");
+  });
+
+  it("preserves the existing native Codex badge on provider and model icons", () => {
+    for (const modelSlug of [undefined, "gpt-6.2-sol"]) {
+      const html = render({
+        instanceId: "codex_62053a26-af9b-4ae4-a7d2-e6621ddb6e1e",
+        displayName: "Native Codex",
+        showBadge: true,
+        accentColor: "#123456",
+        ...(modelSlug === undefined ? {} : { modelSlug }),
+      });
+      expect(html).toContain(">NC</span>");
+      expect(html).toContain("--provider-accent:#123456");
+    }
   });
 
   it("keeps ChatGPT/Codex on its own icon", () => {

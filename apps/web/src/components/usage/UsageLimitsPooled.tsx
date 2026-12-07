@@ -87,6 +87,9 @@ function AccountAvatar({
     return (
       <ProviderInstanceIcon
         driverKind={account.driver}
+        instanceId={
+          "instanceId" in account.redeem.input ? account.redeem.input.instanceId : undefined
+        }
         displayName={
           account.displayName ??
           providerClients.get(account.driver)?.label ??

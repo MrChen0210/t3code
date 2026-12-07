@@ -2162,6 +2162,7 @@ function renderFeedEntry(
         label={entry.label}
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
+        providerStartingInstanceId={entry.providerStartingInstanceId}
       />
     );
   }

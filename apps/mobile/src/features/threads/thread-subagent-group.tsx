@@ -96,7 +96,12 @@ function SubagentAvatar(props: {
       ) : driver === undefined ? (
         <SymbolView name="robot" size={13} tintColorClassName="accent-icon-muted" />
       ) : (
-        <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={15} />
+        <ProviderIcon
+          provider={driver}
+          instanceId={props.item.providerInstanceId}
+          iconUrl={provider?.iconUrl}
+          size={15}
+        />
       )}
     </View>
   );

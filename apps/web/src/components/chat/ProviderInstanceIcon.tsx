@@ -8,6 +8,7 @@ import {
 import {
   isMagpieIconIdentity,
   originalMagpieIconDriver,
+  preserveNativeGptIconPresentation,
   resolveIconBrand,
 } from "@t3tools/client-runtime/provider-brand";
 import { xaiIcon } from "@t3tools/client-runtime/provider-clients";
@@ -28,7 +29,7 @@ import {
 import { cn } from "~/lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
-import { brandGlyphFor } from "./BrandGlyph";
+import { brandGlyphFor, UnknownBrandGlyph } from "./BrandGlyph";
 import {
   AcpRegistryAgentIcon,
   officialAcpRegistryIconUrlForAgentId,
@@ -115,6 +116,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   badgeClassName?: string;
   indicatorBackground?: string;
 }) {
+  const showBadge =
+    props.showBadge &&
+    preserveNativeGptIconPresentation({
+      driver: props.driverKind,
+      instanceId: props.instanceId,
+      magpieKey: props.magpieKey,
+    });
   const brand = isMagpieIconIdentity(props)
     ? resolveIconBrand({
         driver: props.driverKind,
@@ -131,7 +139,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     brand !== undefined && originalDriver === undefined
       ? (brandGlyphFor(brand) ?? brandGlyphFor("unknown"))
       : undefined;
-  const packageIcon = originalDriver === "xai" ? xaiIcon : providerClients.get(iconDriver)?.icon;
+  const packageIcon =
+    iconDriver === "xai" || iconDriver === "grok" ? xaiIcon : providerClients.get(iconDriver)?.icon;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const accentStyle = accentColor
@@ -143,8 +152,6 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const badgeContent = props.badgeContent ?? "initials";
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
   const isAcpRegistry = props.driverKind === "acpRegistry";
-  // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
-  const isCustomEndpoint = props.driverKind === "openaiCompatible";
   const acpRegistryIconUrl = resolveProviderInstanceAcpRegistryIconUrl({
     driverKind: props.driverKind,
     agentId: props.acpRegistryAgentId,
@@ -166,29 +173,6 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           fallbackClassName="size-full"
           icon={acpRegistryIconUrl}
         />
-      ) : isCustomEndpoint ? (
-        // The tile is a size container: below ~18px it keeps one letter and drops the mark.
-        <span
-          className={cn(
-            "@container relative flex size-5 shrink-0 items-center justify-center rounded-md border bg-card text-4xs font-semibold leading-none text-foreground",
-            iconClassName,
-          )}
-          aria-hidden
-        >
-          {Array.from(providerInstanceInitials(props.displayName))[0]}
-          <span className="@max-[1.1rem]:hidden">
-            {Array.from(providerInstanceInitials(props.displayName)).slice(1).join("")}
-          </span>
-          <span
-            className={cn(
-              "pointer-events-none absolute right-[-0.3125rem] bottom-[-0.3125rem] z-10 flex size-3 items-center justify-center rounded-full border bg-card text-foreground shadow-sm @max-[1.1rem]:hidden",
-              props.badgeClassName,
-            )}
-            style={{ borderColor: indicatorBackground }}
-          >
-            <OpenAI className="size-2" />
-          </span>
-        </span>
       ) : brand === "codearts" ? (
         <img
           src={codeArtsAgentIcon}
@@ -209,16 +193,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       ) : Icon ? (
         <Icon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : (
-        <span
-          className={cn(
-            "inline-flex items-center justify-center text-3xs font-semibold leading-none",
-            iconClassName,
-          )}
-        >
-          {providerInstanceInitials(props.displayName)}
-        </span>
+        <UnknownBrandGlyph className={cn("size-5 shrink-0", iconClassName)} />
       )}
-      {isCustomEndpoint ? null : props.showBadge ? (
+      {showBadge ? (
         <span
           className={cn(
             "pointer-events-none absolute right-0 bottom-0 z-10 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border px-0.5 text-4xs font-semibold leading-none shadow-sm",
