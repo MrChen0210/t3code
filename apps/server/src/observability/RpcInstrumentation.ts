@@ -308,6 +308,11 @@ const RPC_AGGREGATES = {
   [WS_METHODS.skillsLibraryDetail]: "providers",
   [WS_METHODS.skillsLibraryDelete]: "providers",
   [WS_METHODS.skillsUndeploy]: "providers",
+  [WS_METHODS.skillsLibraryScan]: "providers",
+  [WS_METHODS.skillsLibraryInstall]: "providers",
+  [WS_METHODS.skillsMarketList]: "providers",
+  [WS_METHODS.skillsLibraryCheckUpdates]: "providers",
+  [WS_METHODS.skillsLibraryUpdateAll]: "providers",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

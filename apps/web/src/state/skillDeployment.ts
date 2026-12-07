@@ -6,6 +6,8 @@ import type {
   SkillLibraryDeleteResult,
   SkillLibraryDetailResult,
   SkillUndeployResult,
+  SkillUpdateAllResult,
+  SkillUpdateCheckResult,
 } from "@t3tools/contracts";
 import {
   createEnvironmentRpcCommand,
@@ -79,5 +81,23 @@ export const skillUndeploy = createEnvironmentRpcCommand(connectionAtomRuntime, 
 }) as unknown as AtomCommand<
   { readonly environmentId: string; readonly input: { readonly deploymentId: string } },
   SkillUndeployResult,
+  unknown
+>;
+
+export const skillLibraryCheckUpdates = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:skills:library-check-updates",
+  tag: WS_METHODS.skillsLibraryCheckUpdates as never,
+}) as unknown as AtomCommand<
+  { readonly environmentId: string; readonly input: Record<string, never> },
+  SkillUpdateCheckResult,
+  unknown
+>;
+
+export const skillLibraryUpdateAll = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:skills:library-update-all",
+  tag: WS_METHODS.skillsLibraryUpdateAll as never,
+}) as unknown as AtomCommand<
+  { readonly environmentId: string; readonly input: Record<string, never> },
+  SkillUpdateAllResult,
   unknown
 >;

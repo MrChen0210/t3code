@@ -4,11 +4,19 @@ import {
   SkillDeploymentRecordsView,
   SkillDeploymentResult,
   SkillDeploymentTargetsView,
+  SkillInstallSource,
   SkillLibraryDeleteResult,
   SkillLibraryDetailResult,
   SkillLibraryImportResult,
+  SkillLibraryInstallInput,
+  SkillLibraryInstallResult,
+  SkillLibraryScanResult,
   SkillLibraryView,
+  SkillMarketResult,
+  SkillMarketTab,
   SkillUndeployResult,
+  SkillUpdateAllResult,
+  SkillUpdateCheckResult,
 } from "./skillLibrary.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -654,6 +662,11 @@ export const WS_METHODS = {
   skillsLibraryDetail: "server.skillsLibraryDetail",
   skillsLibraryDelete: "server.skillsLibraryDelete",
   skillsUndeploy: "server.skillsUndeploy",
+  skillsLibraryScan: "server.skillsLibraryScan",
+  skillsLibraryInstall: "server.skillsLibraryInstall",
+  skillsMarketList: "server.skillsMarketList",
+  skillsLibraryCheckUpdates: "server.skillsLibraryCheckUpdates",
+  skillsLibraryUpdateAll: "server.skillsLibraryUpdateAll",
   museStatus: "muse.status",
   museConfigure: "muse.configure",
   toolsList: "tools.list",
@@ -960,6 +973,30 @@ const WsSkillsLibraryDeleteRpc = Rpc.make(WS_METHODS.skillsLibraryDelete, {
 const WsSkillsUndeployRpc = Rpc.make(WS_METHODS.skillsUndeploy, {
   payload: Schema.Struct({ deploymentId: TrimmedNonEmptyString }),
   success: SkillUndeployResult,
+});
+const WsSkillsLibraryScanRpc = Rpc.make(WS_METHODS.skillsLibraryScan, {
+  payload: Schema.Struct({ source: SkillInstallSource }),
+  success: SkillLibraryScanResult,
+});
+const WsSkillsLibraryInstallRpc = Rpc.make(WS_METHODS.skillsLibraryInstall, {
+  payload: SkillLibraryInstallInput,
+  success: SkillLibraryInstallResult,
+});
+const WsSkillsMarketListRpc = Rpc.make(WS_METHODS.skillsMarketList, {
+  payload: Schema.Struct({
+    tab: SkillMarketTab,
+    query: Schema.optional(Schema.String),
+    source: Schema.optional(Schema.String),
+  }),
+  success: SkillMarketResult,
+});
+const WsSkillsLibraryCheckUpdatesRpc = Rpc.make(WS_METHODS.skillsLibraryCheckUpdates, {
+  payload: Schema.Struct({}),
+  success: SkillUpdateCheckResult,
+});
+const WsSkillsLibraryUpdateAllRpc = Rpc.make(WS_METHODS.skillsLibraryUpdateAll, {
+  payload: Schema.Struct({}),
+  success: SkillUpdateAllResult,
 });
 
 const MuseRpcError = Schema.Union([MuseControllerError, EnvironmentAuthorizationError]);
@@ -2926,6 +2963,11 @@ export const WsRpcGroupPart2Rpcs = [
   WsSkillsDeploymentTargetsRpc,
   WsSkillsDeploymentRecordsRpc,
   WsSkillsDeployRpc,
+  WsSkillsLibraryScanRpc,
+  WsSkillsLibraryInstallRpc,
+  WsSkillsMarketListRpc,
+  WsSkillsLibraryCheckUpdatesRpc,
+  WsSkillsLibraryUpdateAllRpc,
   WsServerRefreshProvidersRpc,
   WsServerGetProviderRuntimeModeLimitsRpc,
   WsToolsAgentMcpServersRpc,
@@ -3153,6 +3195,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsExpertsDeleteTeamRpc,
   WsSkillsDeploymentRecordsRpc,
   WsSkillsUndeployRpc,
+  WsSkillsLibraryScanRpc,
+  WsSkillsLibraryInstallRpc,
+  WsSkillsMarketListRpc,
+  WsSkillsLibraryCheckUpdatesRpc,
+  WsSkillsLibraryUpdateAllRpc,
   WsMuseStatusRpc,
   WsServerUpdateProviderRpc,
   WsChatGptReconnectProfileRpc,

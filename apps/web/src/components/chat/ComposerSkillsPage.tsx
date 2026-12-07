@@ -5,20 +5,23 @@ import type {
   ServerProviderSkill,
   ServerSettings,
   SkillLibraryDetail,
-  SkillLibraryRecord,
-  SkillDeploymentRecord,
+  SkillUpdateCheckResult,
   ThreadId,
   ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
-  applyThreadToolOverrides,
-  isSkillDisabled,
-  withThreadToolOverride,
-} from "@t3tools/shared/agentTools";
+  Globe2Icon,
+  LayoutGridIcon,
+  ListIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  Trash2Icon,
+  UsersIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
@@ -26,48 +29,32 @@ import {
   skillDeploy,
   skillDeploymentRecordsQuery,
   skillDeploymentTargetsQuery,
+  skillLibraryCheckUpdates,
   skillLibraryDelete,
   skillLibraryDetail,
+  skillLibraryUpdateAll,
   skillUndeploy,
 } from "../../state/skillDeployment";
 import { skillLibraryQuery } from "../../state/skillLibrary";
+import { AntigravityIcon, ClaudeAI } from "../Icons";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Switch } from "../ui/switch";
+import { SkillsInstallPage } from "./SkillsInstallPage";
+import {
+  buildSkillsManagerAgents,
+  buildSkillsManagerCards,
+  cardsForScope,
+  chooseAgentTarget,
+  isSkillGloballyEnabled,
+  skillStatusLabel,
+  withGlobalSkillEnabled,
+  type SkillsManagerAgent,
+  type SkillsManagerCard,
+} from "./skillsManagerLogic";
 
-type Filter = "all" | "installed" | "recent";
-const RECENT_SKILLS_KEY = "t3.skills.recent";
-
-function readRecentSkills(): string[] {
-  try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(RECENT_SKILLS_KEY) ?? "[]");
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === "string")
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-interface ManagerItem {
-  readonly key: string;
-  readonly name: string;
-  readonly description: string;
-  readonly path: string;
-  readonly tags: ReadonlyArray<string>;
-  readonly skill?: ServerProviderSkill;
-  readonly record?: SkillLibraryRecord;
-}
-
-export function ComposerSkillsPage({
-  open,
-  onOpenChange,
-  environmentId,
-  projectId,
-  threadId,
-  threadOverrides,
-  onSetThreadToolOverrides,
-  skills,
-}: {
+interface ComposerSkillsPageProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId;
@@ -76,521 +63,704 @@ export function ComposerSkillsPage({
   readonly threadOverrides: ThreadToolOverrides | undefined;
   readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly pickFolder?: (() => Promise<string | null>) | undefined;
+  readonly pickSkillArchive?: (() => Promise<string | null>) | undefined;
+  readonly onSkillsChanged?: (() => void) | undefined;
+  readonly initialAgent?: string | null | undefined;
+}
+
+type ConfirmAction =
+  | {
+      readonly kind: "remove-agent";
+      readonly card: SkillsManagerCard;
+      readonly agent: SkillsManagerAgent;
+    }
+  | { readonly kind: "delete-library"; readonly card: SkillsManagerCard };
+
+function AgentIcon({
+  icon,
+  className,
+}: {
+  readonly icon: SkillsManagerAgent["icon"];
+  readonly className?: string;
 }) {
-  const [filter, setFilter] = useState<Filter>("all");
+  return icon === "claude" ? (
+    <ClaudeAI className={className} />
+  ) : (
+    <AntigravityIcon className={className} />
+  );
+}
+
+function countSynced(cards: ReadonlyArray<SkillsManagerCard>): number {
+  return cards.filter((card) =>
+    Object.values(card.deployments).some((deployment) => deployment?.status === "synced"),
+  ).length;
+}
+
+export function ComposerSkillsPage({
+  open,
+  onOpenChange,
+  environmentId,
+  projectId,
+  threadId: _threadId,
+  threadOverrides: _threadOverrides,
+  onSetThreadToolOverrides: _onSetThreadToolOverrides,
+  skills,
+  pickFolder,
+  pickSkillArchive,
+  onSkillsChanged,
+  initialAgent,
+}: ComposerSkillsPageProps) {
+  const [view, setView] = useState<"library" | "install">("library");
+  const [selectedAgent, setSelectedAgent] = useState<string | null>(initialAgent ?? null);
   const [query, setQuery] = useState("");
-  const [recentSkills] = useState(readRecentSkills);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [detail, setDetail] = useState<SkillLibraryDetail | null>(null);
+  const [layout, setLayout] = useState<"grid" | "list">("grid");
+  const [multiSelect, setMultiSelect] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(new Set());
+  const [expandedAgents, setExpandedAgents] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<SkillLibraryRecord | null>(null);
-  const [selectedTargetId, setSelectedTargetId] = useState("");
-  const [tagFilter, setTagFilter] = useState("all");
-  const [sourceFilter, setSourceFilter] = useState("all");
-  const [targetFilter, setTargetFilter] = useState("all");
-  const [cancelTarget, setCancelTarget] = useState<{
-    record: SkillLibraryRecord;
-    deployment: SkillDeploymentRecord;
-  } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detail, setDetail] = useState<SkillLibraryDetail | null>(null);
+  const [updateResult, setUpdateResult] = useState<SkillUpdateCheckResult | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId)) as
     | ServerSettings
     | undefined;
+  const resolved = settings ?? DEFAULT_SERVER_SETTINGS;
   const libraryAtom = skillLibraryQuery({ environmentId, input: {} });
   const targetsAtom = skillDeploymentTargetsQuery({ environmentId, input: {} });
   const recordsAtom = skillDeploymentRecordsQuery({ environmentId, input: {} });
-  const libraryResult = useAtomValue(libraryAtom);
-  const targetsResult = useAtomValue(targetsAtom);
-  const recordsResult = useAtomValue(recordsAtom);
-  const library = AsyncResult.getOrElse(libraryResult, () => null);
-  const targets = AsyncResult.getOrElse(targetsResult, () => null)?.targets ?? [];
-  const deployments = AsyncResult.getOrElse(recordsResult, () => null)?.records ?? [];
+  const library = AsyncResult.getOrElse(useAtomValue(libraryAtom), () => null);
+  const targets = AsyncResult.getOrElse(useAtomValue(targetsAtom), () => null)?.targets ?? [];
+  const deployments = AsyncResult.getOrElse(useAtomValue(recordsAtom), () => null)?.records ?? [];
   const refreshLibrary = useAtomRefresh(libraryAtom);
   const refreshTargets = useAtomRefresh(targetsAtom);
   const refreshDeployments = useAtomRefresh(recordsAtom);
   const loadDetail = useAtomCommand(skillLibraryDetail, { reportFailure: false });
   const deleteLibrary = useAtomCommand(skillLibraryDelete, { reportFailure: false });
   const deploySkill = useAtomCommand(skillDeploy, { reportFailure: false });
-  const cancelDeployment = useAtomCommand(skillUndeploy, { reportFailure: false });
+  const undeploySkill = useAtomCommand(skillUndeploy, { reportFailure: false });
+  const checkUpdates = useAtomCommand(skillLibraryCheckUpdates, { reportFailure: false });
+  const updateAll = useAtomCommand(skillLibraryUpdateAll, { reportFailure: false });
   const saveSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const resolved = settings ?? DEFAULT_SERVER_SETTINGS;
-  const projectSettings = resolveProjectSettings(resolved, projectId).settings;
-  const effective = applyThreadToolOverrides(projectSettings, threadOverrides);
   const records = library?.records ?? [];
-  const projectDisabled = projectId
-    ? (resolved.projectSettingsOverrides?.[projectId]?.disabledSkills ?? {})
-    : {};
-  const items: ManagerItem[] = [];
-  const seen = new Set<string>();
-  for (const record of records) {
-    const skill = skills.find(
-      (candidate) => candidate.name.toLowerCase() === record.name.toLowerCase(),
-    );
-    if (skill) {
-      items.push({
-        key: `installed:${skill.name}`,
-        name: record.name,
-        description: record.description,
-        path: skill.path,
-        tags: record.tags,
-        skill,
-        record,
-      });
-      seen.add(skill.name.toLowerCase());
-    } else {
-      items.push({
-        key: `library:${record.id}`,
-        name: record.name,
-        description: record.description,
-        path: record.sourcePath,
-        tags: record.tags,
-        record,
-      });
-    }
-  }
-  for (const skill of skills) {
-    if (seen.has(skill.name.toLowerCase())) continue;
-    items.push({
-      key: `installed:${skill.name}`,
-      name: skill.displayName ?? skill.name,
-      description: skill.shortDescription ?? skill.description ?? "",
-      path: skill.path,
-      tags: [],
-      skill,
-    });
-  }
+  const agents = buildSkillsManagerAgents(targets, deployments);
+  const cards = buildSkillsManagerCards({ records, skills, deployments });
+  const scopeCards = cardsForScope(cards, selectedAgent);
+  const selectedAgentInfo =
+    selectedAgent === null
+      ? null
+      : (agents.find((agent) => agent.provider === selectedAgent) ?? null);
   const normalized = query.trim().toLowerCase();
-  const visible = items.filter((item) => {
-    if (filter === "installed" && !item.skill) return false;
-    if (filter === "recent" && !recentSkills.includes(item.name)) return false;
-    if (
-      normalized.length > 0 &&
-      !`${item.name} ${item.description} ${item.tags.join(" ")} ${item.path}`
-        .toLowerCase()
-        .includes(normalized)
-    )
-      return false;
-    return true;
-  });
-  const selected = items.find((item) => item.key === selectedKey) ?? visible[0] ?? null;
-  const deploymentFor = (record?: SkillLibraryRecord) =>
-    record ? deployments.find((candidate) => candidate.libraryRecordId === record.id) : undefined;
-  const isDisabled = (name: string) => isSkillDisabled(effective.disabledSkills, name);
-  const sourceLabel = (name: string) => {
-    if (
-      threadId &&
-      Object.keys(threadOverrides?.skills ?? {}).some(
-        (key) => key.toLowerCase() === name.toLowerCase(),
-      )
-    )
-      return "任务覆盖";
-    if (Object.keys(projectDisabled).some((key) => key.toLowerCase() === name.toLowerCase()))
-      return "项目覆盖";
-    if (isSkillDisabled(resolved.disabledSkills, name)) return "全局停用";
-    return "继承启用";
+  const visible = scopeCards.filter((card) =>
+    normalized.length === 0
+      ? true
+      : `${card.name} ${card.description} ${card.sourceLabel} ${card.tags.join(" ")}`
+          .toLowerCase()
+          .includes(normalized),
+  );
+  const managedCount = visible.filter((card) => !card.unmanaged).length;
+  const syncedCount = countSynced(visible);
+  const selectedVisibleCount = visible.filter((card) => selectedKeys.has(card.key)).length;
+
+  const refreshAll = () => {
+    refreshLibrary();
+    refreshTargets();
+    refreshDeployments();
+    onSkillsChanged?.();
   };
 
-  const openDetail = async (item: ManagerItem) => {
-    setSelectedKey(item.key);
-    setDetail(null);
-    if (!item.record) return;
-    const result = await loadDetail({ environmentId, input: { id: item.record.id } });
-    if (result._tag === "Failure") setError("详情加载失败");
-    else if (result.value.ok && result.value.detail) setDetail(result.value.detail);
-    else setError(result.value.error ?? "详情加载失败");
+  const refreshAfterChange = () => {
+    refreshLibrary();
+    refreshDeployments();
+    onSkillsChanged?.();
   };
 
-  const updateGlobal = async (item: ManagerItem, enabled: boolean) => {
-    const next = enabled
-      ? resolved.disabledSkills.filter((name) => name.toLowerCase() !== item.name.toLowerCase())
-      : [...new Set([...resolved.disabledSkills, item.name])];
+  const toggleGlobal = async (card: SkillsManagerCard, enabled: boolean) => {
+    if (!card.record) return;
+    setError(null);
+    const next = withGlobalSkillEnabled(resolved.disabledSkills, card.name, enabled);
     const result = await saveSettings({
       environmentId,
       input: { patch: { disabledSkills: next } },
     });
     if (result._tag === "Failure") setError("全局技能开关保存失败");
+    else refreshLibrary();
   };
-  const updateProject = async (item: ManagerItem, enabled: boolean) => {
-    if (!projectId) return;
-    const entry = resolved.projectSettingsOverrides?.[projectId];
-    const result = await saveSettings({
-      environmentId,
-      input: {
-        patch: {
-          projectSettingsOverrides: {
-            ...resolved.projectSettingsOverrides,
-            [projectId]: {
-              ...entry,
-              disabledSkills: { ...entry?.disabledSkills, [item.name]: !enabled },
-            },
-          },
-        },
-      },
-    });
-    if (result._tag === "Failure") setError("项目技能开关保存失败");
-  };
-  const updateThread = async (item: ManagerItem, enabled: boolean) => {
-    if (!threadId || !onSetThreadToolOverrides) return;
-    const next = withThreadToolOverride(
-      threadOverrides,
-      "skills",
-      item.name,
-      enabled,
-      !isSkillDisabled(projectSettings.disabledSkills, item.name),
+
+  const agentDeployments = (card: SkillsManagerCard, agent: SkillsManagerAgent) =>
+    deployments.filter(
+      (deployment) =>
+        card.record !== undefined &&
+        deployment.libraryRecordId === card.record.id &&
+        deployment.provider === agent.provider,
     );
-    if (!(await onSetThreadToolOverrides(next))) setError("任务技能开关保存失败");
-  };
-  const clearThread = async (item: ManagerItem) => {
-    if (!threadId || !onSetThreadToolOverrides) return;
-    const settingsEnabled = !isSkillDisabled(projectSettings.disabledSkills, item.name);
-    const next = withThreadToolOverride(
-      threadOverrides,
-      "skills",
-      item.name,
-      settingsEnabled,
-      settingsEnabled,
-    );
-    if (!(await onSetThreadToolOverrides(next))) setError("清除任务覆盖失败");
-  };
-  const deploy = async (record: SkillLibraryRecord) => {
-    if (!selectedTargetId) return;
+
+  const toggleAgent = async (card: SkillsManagerCard, agent: SkillsManagerAgent) => {
+    if (!card.record) return;
     setError(null);
-    const result = await deploySkill({
-      environmentId,
-      input: { libraryRecordId: record.id, targetId: selectedTargetId },
-    });
-    if (result._tag === "Failure") setError("部署失败");
-    else if (!result.value.ok) setError(result.value.error ?? "部署失败");
-    else {
-      refreshDeployments();
-      refreshLibrary();
-      setSelectedTargetId("");
-    }
-  };
-  const removeDeployment = async () => {
-    if (!cancelTarget) return;
-    setError(null);
-    const result = await cancelDeployment({
-      environmentId,
-      input: { deploymentId: cancelTarget.deployment.id },
-    });
-    if (result._tag === "Failure" || (result._tag === "Success" && result.value.ok === false)) {
-      setError(result._tag === "Success" ? (result.value.error ?? "取消部署失败") : "取消部署失败");
+    const existing = agentDeployments(card, agent);
+    if (existing.length > 0) {
+      for (const deployment of existing) {
+        const result = await undeploySkill({
+          environmentId,
+          input: { deploymentId: deployment.id },
+        });
+        if (result._tag === "Failure" || !result.value.ok) {
+          setError(
+            result._tag === "Success"
+              ? (result.value.error ?? "移除 Agent 分配失败")
+              : "移除 Agent 分配失败",
+          );
+          return;
+        }
+      }
+      refreshAfterChange();
       return;
     }
-    setCancelTarget(null);
-    refreshDeployments();
-    refreshLibrary();
+    const target = chooseAgentTarget(agent, projectId);
+    if (!target) {
+      setError(`${agent.name} 当前没有可用的技能部署目标`);
+      return;
+    }
+    const result = await deploySkill({
+      environmentId,
+      input: { libraryRecordId: card.record.id, targetId: target.id },
+    });
+    if (result._tag === "Failure" || !result.value.ok) {
+      setError(
+        result._tag === "Success" ? (result.value.error ?? "分配 Agent 失败") : "分配 Agent 失败",
+      );
+      return;
+    }
+    refreshAfterChange();
   };
-  const remove = async () => {
-    if (!deleteTarget) return;
+
+  const removeAgent = async (card: SkillsManagerCard, agent: SkillsManagerAgent) => {
+    if (!card.record) return;
     setError(null);
-    const result = await deleteLibrary({ environmentId, input: { id: deleteTarget.id } });
-    if (result._tag === "Failure" || (result._tag === "Success" && result.value.ok === false)) {
+    for (const deployment of agentDeployments(card, agent)) {
+      const result = await undeploySkill({ environmentId, input: { deploymentId: deployment.id } });
+      if (result._tag === "Failure" || !result.value.ok) {
+        setError(result._tag === "Success" ? (result.value.error ?? "移除失败") : "移除失败");
+        return;
+      }
+    }
+    setConfirmAction(null);
+    refreshAfterChange();
+    setNotice(`已将「${card.name}」从 ${agent.name} 移除；技能库中的技能仍保留。`);
+  };
+
+  const removeSelected = async () => {
+    if (selectedAgent === null) return;
+    const agent = agents.find((candidate) => candidate.provider === selectedAgent);
+    if (!agent) return;
+    const chosen = visible.filter((card) => selectedKeys.has(card.key));
+    for (const card of chosen) {
+      if (!card.record) continue;
+      for (const deployment of agentDeployments(card, agent)) {
+        const result = await undeploySkill({
+          environmentId,
+          input: { deploymentId: deployment.id },
+        });
+        if (result._tag === "Failure" || !result.value.ok) {
+          setError("批量移除失败，请逐项检查");
+          return;
+        }
+      }
+    }
+    setSelectedKeys(new Set());
+    refreshAfterChange();
+    setNotice(`已从 ${agent.name} 移除 ${chosen.length} 个技能分配`);
+  };
+
+  const deleteCentral = async (card: SkillsManagerCard) => {
+    if (!card.record) return;
+    setError(null);
+    const result = await deleteLibrary({ environmentId, input: { id: card.record.id } });
+    if (result._tag === "Failure" || !result.value.ok) {
       setError(result._tag === "Success" ? (result.value.error ?? "删除失败") : "删除失败");
       return;
     }
-    setDeleteTarget(null);
-    setDetail(null);
-    refreshLibrary();
-    refreshDeployments();
+    setConfirmAction(null);
+    refreshAfterChange();
+    setNotice(`已删除技能库记录「${card.name}」；原始导入源未删除。`);
+  };
+
+  const openDetail = async (card: SkillsManagerCard) => {
+    if (!card.record) return;
+    setError(null);
+    const result = await loadDetail({ environmentId, input: { id: card.record.id } });
+    if (result._tag === "Failure") setError("详情加载失败");
+    else if (!result.value.ok || !result.value.detail)
+      setError(result.value.error ?? "详情加载失败");
+    else {
+      setDetail(result.value.detail);
+      setDetailOpen(true);
+    }
+  };
+
+  const runCheckUpdates = async () => {
+    setUpdateBusy(true);
+    setError(null);
+    const result = await checkUpdates({ environmentId, input: {} });
+    setUpdateBusy(false);
+    if (result._tag === "Failure" || !result.value.ok) {
+      setError(result._tag === "Success" ? (result.value.error ?? "检查更新失败") : "检查更新失败");
+      return;
+    }
+    setUpdateResult(result.value);
+  };
+
+  const runUpdateAll = async () => {
+    setUpdateBusy(true);
+    setError(null);
+    setNotice(null);
+    const result = await updateAll({ environmentId, input: {} });
+    setUpdateBusy(false);
+    if (result._tag === "Failure" || !result.value.ok) {
+      setError(result._tag === "Success" ? (result.value.error ?? "全部更新失败") : "全部更新失败");
+      return;
+    }
+    const updated = result.value.items.filter((item) => item.status === "updated").length;
+    const failed = result.value.items.filter((item) => item.status === "failed").length;
+    const skipped = result.value.items.filter((item) => item.status === "skipped").length;
+    setNotice(`全部更新完成：已更新 ${updated} 个，已跳过 ${skipped} 个，失败 ${failed} 个。`);
+    refreshAfterChange();
+  };
+
+  const toggleSelected = (key: string) => {
+    const next = new Set(selectedKeys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setSelectedKeys(next);
+  };
+
+  const cardStatus = (card: SkillsManagerCard) => {
+    const statuses = Object.values(card.deployments).map((deployment) => deployment?.status);
+    const hasConflict = statuses.some((status) => status === "conflict" || status === "missing");
+    const assigned = Object.keys(card.deployments).length > 0;
+    const globallyEnabled = card.unmanaged
+      ? true
+      : isSkillGloballyEnabled(resolved.disabledSkills, card.name);
+    return skillStatusLabel({ globallyEnabled, assigned, unmanaged: card.unmanaged, hasConflict });
+  };
+
+  const statusDotClass = (card: SkillsManagerCard) => {
+    if (card.unmanaged) return "bg-muted-foreground/40";
+    const statuses = Object.values(card.deployments).map((deployment) => deployment?.status);
+    if (statuses.some((status) => status === "conflict" || status === "missing"))
+      return "bg-warning";
+    if (!isSkillGloballyEnabled(resolved.disabledSkills, card.name))
+      return "bg-muted-foreground/40";
+    return Object.keys(card.deployments).length > 0 ? "bg-success" : "bg-info";
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-h-[90vh] w-[min(72rem,calc(100vw-2rem))] max-w-none overflow-hidden">
+      <DialogPopup className="h-[min(54rem,92vh)] w-[min(88rem,calc(100vw-2rem))] max-w-none overflow-hidden">
         <DialogHeader>
           <DialogTitle>技能管理</DialogTitle>
         </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              className="h-8 min-w-48 flex-1 rounded-md border border-border bg-background px-2 text-sm"
-              placeholder="搜索技能"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            {(["all", "installed", "recent"] as const).map((id) => (
-              <button
-                key={id}
-                type="button"
-                className={`rounded px-2 py-1 text-xs ${filter === id ? "bg-accent font-medium" : "text-muted-foreground"}`}
-                onClick={() => setFilter(id)}
-              >
-                {id === "all" ? "全部" : id === "installed" ? "已安装" : "最近使用"}
-              </button>
-            ))}
-            <select
-              className="h-8 rounded border bg-background px-2 text-xs"
-              value={tagFilter}
-              onChange={(event) => setTagFilter(event.target.value)}
-            >
-              <option value="all">全部标签</option>
-              {[...new Set(items.flatMap((item) => item.tags))].sort().map((tag) => (
-                <option key={tag} value={tag}>
-                  {tag}
-                </option>
-              ))}
-            </select>
-            <select
-              className="h-8 rounded border bg-background px-2 text-xs"
-              value={sourceFilter}
-              onChange={(event) => setSourceFilter(event.target.value)}
-            >
-              <option value="all">全部来源</option>
-              <option value="installed">已安装</option>
-              <option value="library">中央库</option>
-            </select>
-            <select
-              className="h-8 rounded border bg-background px-2 text-xs"
-              value={targetFilter}
-              onChange={(event) => setTargetFilter(event.target.value)}
-            >
-              <option value="all">全部部署目标</option>
-              {targets.map((target) => (
-                <option key={target.id} value={target.id}>
-                  {target.id}
-                </option>
-              ))}
-            </select>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                refreshLibrary();
-                refreshTargets();
-                refreshDeployments();
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {view === "install" ? (
+            <SkillsInstallPage
+              environmentId={environmentId}
+              projectId={projectId}
+              agents={agents}
+              records={records}
+              onBack={() => setView("library")}
+              onInstalled={() => {
+                refreshAll();
+                setView("library");
               }}
-            >
-              刷新
-            </Button>
-          </div>
-          {error !== null ? (
-            <div className="rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-xs text-destructive">
-              {error}
-            </div>
-          ) : null}
-          <div className="grid min-h-0 flex-1 gap-3 overflow-hidden sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-            <div className="min-h-0 overflow-y-auto rounded border border-border/60 p-2">
-              {visible.length === 0 ? (
-                <p className="py-6 text-center text-sm text-muted-foreground">没有匹配的技能</p>
-              ) : (
-                visible.map((item) => (
+              pickFolder={pickFolder}
+              pickSkillArchive={pickSkillArchive}
+            />
+          ) : (
+            <div className="flex min-h-0 flex-1 gap-3 overflow-hidden">
+              <aside className="flex w-56 shrink-0 flex-col rounded-lg border border-border/60 bg-muted/20 p-2">
+                <p className="px-2 py-1 text-xs font-medium text-muted-foreground">全局工作区</p>
+                <button
+                  type="button"
+                  className={`mb-1 flex items-center gap-2 rounded-md px-2 py-2 text-left text-sm ${selectedAgent === null ? "bg-accent font-medium" : "hover:bg-accent/40"}`}
+                  onClick={() => {
+                    setSelectedAgent(null);
+                    setSelectedKeys(new Set());
+                  }}
+                >
+                  <Globe2Icon className="size-4" />
+                  <span className="flex-1">全部 Agents</span>
+                  <span className="text-2xs text-muted-foreground">{records.length}</span>
+                </button>
+                <p className="px-2 pb-1 pt-3 text-2xs font-medium uppercase tracking-wide text-muted-foreground/70">
+                  Agents
+                </p>
+                {agents.map((agent) => (
                   <button
-                    key={item.key}
+                    key={agent.provider}
                     type="button"
-                    className={`mb-1 block w-full rounded px-2 py-2 text-left text-xs ${selected?.key === item.key ? "bg-accent" : "hover:bg-accent/40"}`}
-                    onClick={() => void openDetail(item)}
+                    aria-label={`打开 ${agent.name} 的技能`}
+                    className={`mb-1 flex items-center gap-2 rounded-md px-2 py-2 text-left text-sm ${selectedAgent === agent.provider ? "bg-accent font-medium" : "hover:bg-accent/40"}`}
+                    onClick={() => {
+                      setSelectedAgent(agent.provider);
+                      setSelectedKeys(new Set());
+                    }}
                   >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{item.name}</span>
-                      <span className="shrink-0 text-2xs text-muted-foreground">
-                        {item.skill ? "已安装" : "中央库"}
-                      </span>
-                    </span>
-                    <span className="mt-0.5 line-clamp-1 text-muted-foreground">
-                      {item.description}
-                    </span>
-                    <span className="mt-0.5 block truncate text-2xs text-muted-foreground/80">
-                      {item.path}
-                    </span>
+                    <AgentIcon icon={agent.icon} className="size-4" />
+                    <span className="flex-1">{agent.name}</span>
+                    <span className="text-2xs text-muted-foreground">{agent.assignedCount}</span>
                   </button>
-                ))
-              )}
-            </div>
-            <div className="min-h-0 overflow-y-auto rounded border border-border/60 p-3 text-xs">
-              {selected === null ? (
-                <p className="text-muted-foreground">请选择技能查看详情</p>
-              ) : (
-                <>
-                  <h3 className="text-sm font-medium">{selected.name}</h3>
-                  <p className="mt-1 text-muted-foreground">{selected.description}</p>
-                  <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
-                    <dt className="text-muted-foreground">来源</dt>
-                    <dd>{selected.skill ? (selected.skill.scope ?? "provider") : "中央库"}</dd>
-                    <dt className="text-muted-foreground">路径</dt>
-                    <dd className="break-all">{selected.path}</dd>
-                    <dt className="text-muted-foreground">有效状态</dt>
-                    <dd>
-                      {selected.skill
-                        ? `${isDisabled(selected.name) ? "停用" : "启用"}（${sourceLabel(selected.name)}）`
-                        : "未部署，不可启停"}
-                    </dd>
-                    {selected.record ? (
-                      <>
-                        <dt className="text-muted-foreground">哈希</dt>
-                        <dd className="break-all">{selected.record.contentHash}</dd>
-                        <dt className="text-muted-foreground">文件/大小</dt>
-                        <dd>
-                          {selected.record.fileCount} 个 / {selected.record.totalBytes} 字节
-                        </dd>
-                      </>
-                    ) : null}
-                  </dl>
-                  {selected.skill ? (
-                    <div className="mt-3 flex flex-wrap gap-1">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant={isDisabled(selected.name) ? "secondary" : "ghost"}
-                        onClick={() => void updateGlobal(selected, false)}
-                      >
-                        全局停用
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => void updateGlobal(selected, true)}
-                      >
-                        全局启用
-                      </Button>
-                      {projectId ? (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => void updateProject(selected, !isDisabled(selected.name))}
-                        >
-                          切换项目
-                        </Button>
-                      ) : null}
-                      {threadId ? (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => void updateThread(selected, !isDisabled(selected.name))}
-                        >
-                          切换任务
-                        </Button>
-                      ) : null}
-                      {threadId ? (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => void clearThread(selected)}
-                        >
-                          清除任务覆盖
-                        </Button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {selected.record ? (
-                    <div className="mt-3 space-y-2">
-                      <div className="rounded bg-muted/40 p-2">
-                        部署状态：
-                        {deploymentFor(selected.record)
-                          ? `已部署（${deploymentFor(selected.record)!.method}，${deploymentFor(selected.record)!.targetId}）`
-                          : "未部署"}
-                      </div>
-                      {!deploymentFor(selected.record) ? (
-                        <div className="flex gap-2">
-                          <select
-                            className="h-8 flex-1 rounded border bg-background px-2"
-                            value={selectedTargetId}
-                            onChange={(event) => setSelectedTargetId(event.target.value)}
-                          >
-                            <option value="">选择部署目标</option>
-                            {targets.map((target) => (
-                              <option
-                                key={target.id}
-                                value={target.id}
-                                disabled={!target.available}
-                              >
-                                {target.id}（{target.available ? "可用" : target.reason}）
-                              </option>
-                            ))}
-                          </select>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={!selectedTargetId}
-                            onClick={() => void deploy(selected.record!)}
-                          >
-                            部署
-                          </Button>
-                        </div>
-                      ) : null}
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => setDeleteTarget(selected.record!)}
-                      >
-                        删除中央库记录
-                      </Button>
-                      {detail ? (
-                        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted/30 p-2 text-2xs">
-                          {detail.preview}
-                          {detail.previewTruncated ? "\n…（预览已截断）" : ""}
-                        </pre>
+                ))}
+                <div className="mt-auto rounded-md border border-border/60 bg-background/50 p-2 text-2xs text-muted-foreground">
+                  当前仅支持 Claude、Antigravity 的技能部署；其他 Agent 后续接入。
+                </div>
+              </aside>
+
+              <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
+                  <div className="min-w-0">
+                    <h2 className="flex items-center gap-2 text-base font-semibold">
+                      {selectedAgentInfo ? (
+                        <AgentIcon icon={selectedAgentInfo.icon} className="size-5" />
                       ) : (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => void openDetail(selected)}
-                        >
-                          预览 SKILL.md
-                        </Button>
+                        <UsersIcon className="size-5" />
                       )}
+                      {selectedAgentInfo?.name ?? "全部 Agents"}
+                      <Badge variant="secondary" size="sm">
+                        {visible.length}
+                      </Badge>
+                    </h2>
+                    <p className="mt-0.5 text-2xs text-muted-foreground">
+                      {managedCount} 个受管理 · {syncedCount} 个已同步
+                      {selectedAgent !== null ? ` · 仅显示该 Agent 已分配技能` : ""}
+                    </p>
+                  </div>
+                  <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                    <div className="relative">
+                      <SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                      <input
+                        className="h-8 w-48 rounded-md border border-border bg-background pl-7 pr-2 text-xs"
+                        placeholder={
+                          selectedAgentInfo ? `搜索 ${selectedAgentInfo.name} Skills…` : "搜索技能…"
+                        }
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="刷新"
+                      onClick={refreshAll}
+                    >
+                      <RefreshCwIcon className="size-4" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={layout === "grid" ? "secondary" : "ghost"}
+                      size="icon-sm"
+                      aria-label="网格视图"
+                      onClick={() => setLayout("grid")}
+                    >
+                      <LayoutGridIcon className="size-4" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={layout === "list" ? "secondary" : "ghost"}
+                      size="icon-sm"
+                      aria-label="列表视图"
+                      onClick={() => setLayout("list")}
+                    >
+                      <ListIcon className="size-4" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={multiSelect ? "secondary" : "ghost"}
+                      size="sm"
+                      onClick={() => {
+                        setMultiSelect(!multiSelect);
+                        setSelectedKeys(new Set());
+                      }}
+                    >
+                      多选
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void runCheckUpdates()}
+                      disabled={updateBusy}
+                    >
+                      检查更新
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void runUpdateAll()}
+                      disabled={updateBusy}
+                    >
+                      全部更新
+                    </Button>
+                    <Button type="button" size="sm" onClick={() => setView("install")}>
+                      <PlusIcon className="size-4" /> 添加 Skill
+                    </Button>
+                  </div>
+                </div>
+
+                {multiSelect && selectedAgent !== null ? (
+                  <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-1 py-1.5 text-xs">
+                    已选择 {selectedVisibleCount} 个
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="destructive"
+                      disabled={selectedVisibleCount === 0}
+                      onClick={() => void removeSelected()}
+                    >
+                      从当前 Agent 移除所选
+                    </Button>
+                  </div>
+                ) : null}
+                {updateResult !== null ? (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/20 px-1 py-1.5 text-xs">
+                    <span>
+                      检查结果：可更新 {updateResult.summary.updateAvailable} · 最新{" "}
+                      {updateResult.summary.upToDate} · 本地已修改{" "}
+                      {updateResult.summary.localModified} · 无上游{" "}
+                      {updateResult.summary.noUpstream} · 失败 {updateResult.summary.failed}
+                    </span>
+                    <button
+                      type="button"
+                      className="text-muted-foreground underline"
+                      onClick={() => setUpdateResult(null)}
+                    >
+                      关闭
+                    </button>
+                  </div>
+                ) : null}
+                {error !== null ? (
+                  <div className="mx-1 mt-2 rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-xs text-destructive">
+                    {error}
+                  </div>
+                ) : null}
+                {notice !== null ? (
+                  <div className="mx-1 mt-2 rounded border border-success/30 bg-success/10 px-2 py-1 text-xs text-success-foreground">
+                    {notice}
+                  </div>
+                ) : null}
+
+                <div
+                  className={`min-h-0 flex-1 overflow-y-auto p-1 pt-2 ${layout === "grid" ? "grid content-start gap-3 sm:grid-cols-2 xl:grid-cols-3" : "space-y-2"}`}
+                >
+                  {visible.length === 0 ? (
+                    <div className="col-span-full py-16 text-center text-sm text-muted-foreground">
+                      {selectedAgentInfo
+                        ? `${selectedAgentInfo.name} 还没有分配任何技能`
+                        : "技能库为空，点击“添加 Skill”安装第一个技能"}
                     </div>
                   ) : null}
-                </>
-              )}
+                  {visible.map((card) => {
+                    const globallyEnabled =
+                      card.unmanaged || isSkillGloballyEnabled(resolved.disabledSkills, card.name);
+                    const shownAgents = expandedAgents.has(card.key) ? agents : agents.slice(0, 4);
+                    return (
+                      <article
+                        key={card.key}
+                        className={`relative flex flex-col rounded-lg border border-border bg-card p-3 ${layout === "list" ? "min-h-0" : "min-h-44"}`}
+                      >
+                        <div className="flex items-start gap-2">
+                          {multiSelect ? (
+                            <input
+                              type="checkbox"
+                              className="mt-1"
+                              checked={selectedKeys.has(card.key)}
+                              onChange={() => toggleSelected(card.key)}
+                              aria-label={`选择 ${card.name}`}
+                            />
+                          ) : null}
+                          <span
+                            className={`mt-1 size-2 shrink-0 rounded-full ${statusDotClass(card)}`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <h3 className="truncate text-sm font-semibold">{card.name}</h3>
+                              <span className="shrink-0 text-2xs text-muted-foreground">
+                                {card.fileCount > 0 ? `${card.fileCount} 个文件` : "未统计"}
+                              </span>
+                            </div>
+                            <p className="mt-1 line-clamp-2 min-h-8 text-xs text-muted-foreground">
+                              {card.description}
+                            </p>
+                          </div>
+                          <Switch
+                            size="sm"
+                            checked={globallyEnabled}
+                            disabled={card.unmanaged}
+                            aria-label={`${card.name} 全局开关`}
+                            onCheckedChange={(checked) => void toggleGlobal(card, checked)}
+                          />
+                        </div>
+                        <div className="mt-2 flex items-center gap-2">
+                          <Badge variant="outline" size="sm">
+                            {cardStatus(card)}
+                          </Badge>
+                          {card.tags.slice(0, 2).map((tag) => (
+                            <Badge key={tag} variant="secondary" size="sm">
+                              {tag}
+                            </Badge>
+                          ))}
+                        </div>
+                        <div className="mt-auto flex items-end justify-between gap-2 border-t border-border/60 pt-2">
+                          <div className="min-w-0 text-2xs text-muted-foreground">
+                            <span className="block truncate">{card.sourceLabel}</span>
+                            <span className="text-warning-foreground">Preset · {card.preset}</span>
+                          </div>
+                          <div className="flex items-center gap-0.5">
+                            {shownAgents.map((agent) => {
+                              const assigned = card.deployments[agent.provider] !== undefined;
+                              return (
+                                <button
+                                  key={agent.provider}
+                                  type="button"
+                                  className={`rounded p-0.5 transition-opacity ${assigned ? "opacity-100" : "opacity-35 grayscale"} ${card.unmanaged ? "cursor-not-allowed" : "hover:bg-accent"}`}
+                                  aria-label={`${agent.name}：${assigned ? "已分配（点击移除）" : "未分配（点击分配）"}`}
+                                  disabled={card.unmanaged}
+                                  onClick={() => void toggleAgent(card, agent)}
+                                >
+                                  <AgentIcon icon={agent.icon} className="size-4" />
+                                </button>
+                              );
+                            })}
+                            {agents.length > 4 && !expandedAgents.has(card.key) ? (
+                              <button
+                                type="button"
+                                className="rounded bg-muted px-1 text-2xs"
+                                onClick={() => {
+                                  const next = new Set(expandedAgents);
+                                  next.add(card.key);
+                                  setExpandedAgents(next);
+                                }}
+                              >
+                                +{agents.length - 4}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="mt-2 flex items-center justify-end gap-1">
+                          {card.record ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => void openDetail(card)}
+                            >
+                              查看
+                            </Button>
+                          ) : null}
+                          {selectedAgent !== null && !card.unmanaged ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              aria-label="从这个 Agent 移除"
+                              onClick={() => {
+                                const agent = agents.find(
+                                  (candidate) => candidate.provider === selectedAgent,
+                                );
+                                if (agent) setConfirmAction({ kind: "remove-agent", card, agent });
+                              }}
+                            >
+                              <Trash2Icon className="size-3.5" />
+                            </Button>
+                          ) : null}
+                          {selectedAgent === null && card.record ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              aria-label="删除技能库记录"
+                              onClick={() => setConfirmAction({ kind: "delete-library", card })}
+                            >
+                              <Trash2Icon className="size-3.5" />
+                            </Button>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
             </div>
-          </div>
-          {cancelTarget ? (
-            <div className="rounded border border-warning/30 bg-warning/10 p-2 text-xs">
-              确认取消部署「{cancelTarget.record.name}」到 {cancelTarget.deployment.targetId}（
-              {cancelTarget.deployment.provider}/{cancelTarget.deployment.scope}
-              ）？只移除部署目标中的链接或副本，不删除中央库受管副本与原始导入源。
-              <div className="mt-2 flex gap-2">
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => void removeDeployment()}
-                >
-                  确认取消部署
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setCancelTarget(null)}
-                >
-                  取消
-                </Button>
-              </div>
-            </div>
-          ) : null}
-          {deleteTarget ? (
-            <div className="rounded border border-destructive/30 bg-destructive/10 p-2 text-xs">
-              确认删除「{deleteTarget.name}」？只删除中央库受管副本与记录，不删除原始导入源。
-              <div className="mt-2 flex gap-2">
-                <Button type="button" variant="destructive" size="sm" onClick={() => void remove()}>
-                  确认删除
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDeleteTarget(null)}
-                >
-                  取消
-                </Button>
-              </div>
-            </div>
-          ) : null}
+          )}
         </div>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
             关闭
           </Button>
         </DialogFooter>
+
+        {confirmAction !== null ? (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-[min(30rem,92vw)] rounded-xl border border-border bg-popover p-5 shadow-xl">
+              <h3 className="text-base font-semibold">
+                {confirmAction.kind === "remove-agent"
+                  ? "确认移除 Agent 分配"
+                  : "确认删除技能库记录"}
+              </h3>
+              <p className="mt-2 text-sm text-muted-foreground">
+                {confirmAction.kind === "remove-agent"
+                  ? `确认让「${confirmAction.agent.name}」不能使用「${confirmAction.card.name}」？此操作只会让 ${confirmAction.agent.name} 不能使用此技能，不会删除技能库中的技能。`
+                  : `确认删除「${confirmAction.card.name}」的中央库副本与记录？只删除技能库中的副本，不删除原始导入源；如果仍有 Agent 部署，会按现有规则阻止删除。`}
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={() => setConfirmAction(null)}>
+                  取消
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => {
+                    if (confirmAction.kind === "remove-agent")
+                      void removeAgent(confirmAction.card, confirmAction.agent);
+                    else void deleteCentral(confirmAction.card);
+                  }}
+                >
+                  确认移除
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {detailOpen ? (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="max-h-[85vh] w-[min(44rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl">
+              <h3 className="text-base font-semibold">{detail?.record.name ?? "技能详情"}</h3>
+              <pre className="mt-3 max-h-[60vh] overflow-auto whitespace-pre-wrap rounded bg-muted/30 p-3 text-xs">
+                {detail?.preview ?? ""}
+                {detail?.previewTruncated ? "\n…（预览已截断）" : ""}
+              </pre>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={() => setDetailOpen(false)}>
+                  关闭
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </DialogPopup>
     </Dialog>
   );

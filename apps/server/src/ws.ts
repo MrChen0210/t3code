@@ -129,6 +129,13 @@ import { createExpertService } from "./experts/ExpertService.ts";
 import { createSkillLibraryService } from "./skills/SkillLibraryService.ts";
 import { createSkillDeploymentService } from "./skills/SkillDeploymentService.ts";
 import { buildSkillDeploymentTargets } from "./skills/SkillDeploymentTargetRegistry.ts";
+import {
+  checkSkillUpdates,
+  installSkillSource,
+  scanInstallSource,
+  updateAllSkills,
+} from "./skills/SkillInstallService.ts";
+import { listMarketSkills } from "./skills/SkillMarketService.ts";
 import { resolveClaudeSkillRoots } from "./provider/Drivers/ClaudeSkills.ts";
 import { resolveAntigravitySkillRoots } from "./provider/Drivers/AntigravitySkills.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -2780,8 +2787,55 @@ export const layerWsRpc = (
               );
             }),
           ),
+        [WS_METHODS.skillsLibraryScan]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => scanInstallSource(cfg.baseDir, input.source)),
+          ),
+        [WS_METHODS.skillsLibraryInstall]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => installSkillSource(cfg.baseDir, input)),
+          ),
+        [WS_METHODS.skillsMarketList]: (input) => Effect.promise(() => listMarketSkills(input)),
+        [WS_METHODS.skillsLibraryCheckUpdates]: () =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => checkSkillUpdates(cfg.baseDir)),
+          ),
+        [WS_METHODS.skillsLibraryUpdateAll]: () =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.gen(function* () {
+              const home = yield* HostProcess.HomeDirectory;
+              const environment = yield* HostProcess.Environment;
+              const path = yield* Path.Path;
+              const claudeRoots = yield* resolveClaudeSkillRoots(
+                { homePath: "" },
+                undefined,
+                environment,
+              );
+              const antigravityRoots = yield* resolveAntigravitySkillRoots({
+                cwd: undefined,
+                userHome: home,
+                profileDirectory: path.join(home, ".gemini"),
+              });
+              const targets = buildSkillDeploymentTargets([
+                { provider: "claude", roots: claudeRoots, supportsProjectScope: true },
+                {
+                  provider: "antigravity",
+                  roots: antigravityRoots,
+                  supportsProjectScope: true,
+                },
+              ]);
+              const result = yield* Effect.promise(() => updateAllSkills(cfg.baseDir));
+              const deploymentService = createSkillDeploymentService(cfg.baseDir, targets);
+              for (const item of result.items) {
+                if (item.status === "updated") {
+                  yield* Effect.promise(() => deploymentService.syncLibraryRecord(item.id));
+                }
+              }
+              return result;
+            }),
+          ),
         [WS_METHODS.serverRefreshProviders]:
-          /* Request instrumentation already owns the span; keep this helper in that context. */
+          /* Request instrumentation already owns the span; keep that in that context. */
           Effect.fnUntraced(function* (input) {
             if (input.modelCatalogOnly === true) {
               yield* providerRegistry.refreshModelCatalog;

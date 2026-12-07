@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - managed deployment store and filesystem operations.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off - managed deployment store and filesystem operations.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -128,6 +128,92 @@ export function createSkillDeploymentService(
     } catch {
       return false;
     }
+  };
+
+  const inspectRecord = async (record: SkillDeploymentRecord): Promise<SkillDeploymentRecord> => {
+    try {
+      const stat = await NodeFSP.lstat(record.targetPath);
+      if (stat.isSymbolicLink()) {
+        try {
+          const [targetReal, sourceReal] = await Promise.all([
+            NodeFSP.realpath(record.targetPath),
+            NodeFSP.realpath(NodePath.join(baseDir, record.managedPath)),
+          ]);
+          return targetReal === sourceReal
+            ? { ...record, status: "synced" }
+            : { ...record, status: "conflict", detail: "链接指向已改变" };
+        } catch {
+          return { ...record, status: "conflict", detail: "链接无法校验" };
+        }
+      }
+      if (!stat.isDirectory()) return { ...record, status: "conflict", detail: "目标不是目录" };
+      const scan = await scanSkillFolder(record.targetPath);
+      return scan.contentHash === record.contentHash
+        ? { ...record, status: "synced" }
+        : { ...record, status: "conflict", detail: "目标内容哈希已变化" };
+    } catch {
+      return { ...record, status: "missing", detail: "目标不存在" };
+    }
+  };
+
+  const syncLibraryRecord = async (
+    libraryRecordId: string,
+  ): Promise<
+    ReadonlyArray<{ readonly deploymentId: string; readonly ok: boolean; readonly error?: string }>
+  > => {
+    const store = await readDeployments(recordsFile);
+    const catalog = await library.list();
+    const libraryRecord = catalog.records.find((record) => record.id === libraryRecordId);
+    if (!libraryRecord) return [];
+    const sourcePath = NodePath.join(baseDir, libraryRecord.libraryPath);
+    const results: Array<{ deploymentId: string; ok: boolean; error?: string }> = [];
+    const next: SkillDeploymentRecord[] = [];
+    for (const record of store.records) {
+      if (record.libraryRecordId !== libraryRecordId) {
+        next.push(record);
+        continue;
+      }
+      try {
+        if (record.method === "junction") {
+          const [targetReal, sourceReal] = await Promise.all([
+            NodeFSP.realpath(record.targetPath),
+            NodeFSP.realpath(sourcePath),
+          ]);
+          if (targetReal !== sourceReal) throw new Error("链接指向已改变，未自动修复");
+        } else {
+          const staging = `${record.targetPath}.sync-${process.pid}-${Date.now()}`;
+          await NodeFSP.rm(staging, { recursive: true, force: true });
+          await NodeFSP.cp(sourcePath, staging, { recursive: true, dereference: false });
+          const scan = await scanSkillFolder(staging);
+          if (scan.contentHash !== libraryRecord.contentHash) throw new Error("同步副本哈希不一致");
+          const trash = `${record.targetPath}.old-${process.pid}-${Date.now()}`;
+          await NodeFSP.rename(record.targetPath, trash);
+          try {
+            await NodeFSP.rename(staging, record.targetPath);
+          } catch (error) {
+            await NodeFSP.rename(trash, record.targetPath).catch(() => undefined);
+            throw error;
+          }
+          await NodeFSP.rm(trash, { recursive: true, force: true }).catch(() => undefined);
+        }
+        next.push({
+          ...record,
+          contentHash: libraryRecord.contentHash,
+          deployedAt: new Date().toISOString(),
+          status: "synced",
+        });
+        results.push({ deploymentId: record.id, ok: true });
+      } catch (error) {
+        next.push(record);
+        results.push({
+          deploymentId: record.id,
+          ok: false,
+          error: error instanceof Error ? error.message : "同步失败",
+        });
+      }
+    }
+    await writeDeployments(recordsFile, next);
+    return results;
   };
 
   const deploy = async (
@@ -396,7 +482,9 @@ export function createSkillDeploymentService(
     deploy,
     undeploy,
     async list(): Promise<ReadonlyArray<SkillDeploymentRecord>> {
-      return (await readDeployments(recordsFile)).records;
+      const records = (await readDeployments(recordsFile)).records;
+      return await Promise.all(records.map((record) => inspectRecord(record)));
     },
+    syncLibraryRecord,
   };
 }

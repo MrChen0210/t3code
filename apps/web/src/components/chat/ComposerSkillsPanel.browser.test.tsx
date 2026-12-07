@@ -45,7 +45,7 @@ it("shows an empty state when no skills are installed", async () => {
   await expect.element(page.getByText("暂无已安装技能")).toBeVisible();
 });
 
-it("labels a thread-level skill override as 任务覆盖", async () => {
+it("hides a skill disabled at thread level from the available list", async () => {
   await using _screen = await render(
     <ComposerAttachButton
       onOpenPicker={vi.fn()}
@@ -64,6 +64,6 @@ it("labels a thread-level skill override as 任务覆盖", async () => {
   );
   await userEvent.click(page.getByRole("button", { name: "Add" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Skills" }));
-  await expect.element(page.getByText("personal · 任务覆盖")).toBeVisible();
-  await expect.element(page.getByText("清除任务覆盖，恢复继承")).toBeVisible();
+  await expect.element(page.getByText("当前任务没有可用技能，请在技能管理中开启")).toBeVisible();
+  expect(page.getByText("代码审查").elements()).toHaveLength(0);
 });

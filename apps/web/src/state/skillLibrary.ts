@@ -1,5 +1,14 @@
 import { WS_METHODS } from "@t3tools/contracts";
-import type { SkillLibraryImportResult, SkillLibraryView } from "@t3tools/contracts";
+import type {
+  SkillInstallSource,
+  SkillLibraryImportResult,
+  SkillLibraryInstallInput,
+  SkillLibraryInstallResult,
+  SkillLibraryScanResult,
+  SkillLibraryView,
+  SkillMarketResult,
+  SkillMarketTab,
+} from "@t3tools/contracts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -26,5 +35,42 @@ export const skillLibraryImport = createEnvironmentRpcCommand(connectionAtomRunt
 }) as unknown as AtomCommand<
   { readonly environmentId: string; readonly input: { readonly sourcePath: string } },
   SkillLibraryImportResult,
+  unknown
+>;
+
+export const skillLibraryScan = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:skills:library-scan",
+  tag: WS_METHODS.skillsLibraryScan as never,
+}) as unknown as AtomCommand<
+  { readonly environmentId: string; readonly input: { readonly source: SkillInstallSource } },
+  SkillLibraryScanResult,
+  unknown
+>;
+
+export const skillLibraryInstall = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:skills:library-install",
+  tag: WS_METHODS.skillsLibraryInstall as never,
+}) as unknown as AtomCommand<
+  {
+    readonly environmentId: string;
+    readonly input: SkillLibraryInstallInput;
+  },
+  SkillLibraryInstallResult,
+  unknown
+>;
+
+export const skillMarketList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:skills:market-list",
+  tag: WS_METHODS.skillsMarketList as never,
+}) as unknown as AtomCommand<
+  {
+    readonly environmentId: string;
+    readonly input: {
+      readonly tab: SkillMarketTab;
+      readonly query?: string;
+      readonly source?: string;
+    };
+  },
+  SkillMarketResult,
   unknown
 >;

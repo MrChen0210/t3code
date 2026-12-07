@@ -347,6 +347,7 @@ import { ComposerSkillsPage } from "./ComposerSkillsPage";
 import { subscribeManagementPage } from "../../managementPageBus";
 import { skillLibraryImport, skillLibraryQuery } from "../../state/skillLibrary";
 import { skillDeploymentRecordsQuery } from "../../state/skillDeployment";
+import { serverEnvironment } from "../../state/server";
 import { useExpertSelection } from "./useExpertSelection";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
@@ -1173,6 +1174,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const skillDeploymentRecords =
     AsyncResult.getOrElse(useAtomValue(skillDeploymentRecordsAtom), () => null)?.records ?? [];
   const importSkillLibrary = useAtomCommand(skillLibraryImport, { reportFailure: false });
+  const refreshProvidersCommand = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
   const setThreadToolOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
     reportFailure: false,
   });
@@ -3334,6 +3338,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     refreshSkillLibrary();
     return result.value;
   });
+  const refreshProviderSkillsStable = useStableCallback(async () => {
+    if (!selectedInstanceId || !gitCwd) return;
+    await refreshProvidersCommand({
+      environmentId,
+      input: { instanceId: selectedInstanceId, cwd: gitCwd },
+    }).catch(() => undefined);
+  });
+  const pickSkillArchive = window.desktopBridge?.pickSkillArchive;
 
   const onComposerPaste = (
     event: React.ClipboardEvent<HTMLElement>,
@@ -4649,6 +4661,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
         onSetThreadToolOverrides={setSkillTaskOverridesStable}
         skills={selectedProviderSkills}
+        pickFolder={pickFolder}
+        pickSkillArchive={pickSkillArchive}
+        onSkillsChanged={refreshProviderSkillsStable}
       />
     </form>
   );
