@@ -9,7 +9,8 @@ import type {
 export interface SkillsManagerAgent {
   readonly provider: string;
   readonly name: string;
-  readonly icon: "claude" | "antigravity";
+  readonly instanceId: string;
+  readonly driverKind: string;
   readonly targets: ReadonlyArray<SkillDeploymentTarget>;
   readonly assignedCount: number;
 }
@@ -17,12 +18,32 @@ export interface SkillsManagerAgent {
 const AGENT_NAMES: Readonly<Record<string, string>> = {
   claude: "Claude",
   antigravity: "Antigravity",
+  codex: "ChatGPT/Codex（原生）",
+  "magpie-codearts": "CodeArts（Magpie）",
+  "magpie-codex": "Codex（Magpie）",
+  "magpie-antigravity": "Antigravity（Magpie）",
+  "magpie-doubao": "豆包工作（Magpie）",
 };
 
-const AGENT_ICONS: Readonly<Record<string, SkillsManagerAgent["icon"]>> = {
-  claude: "claude",
-  antigravity: "antigravity",
-};
+function driverKindForTarget(target: SkillDeploymentTarget): string {
+  if (target.driverKind !== undefined && target.driverKind.length > 0) return target.driverKind;
+  if (target.provider === "claude") return "claudeAgent";
+  if (target.provider === "antigravity") return "antigravity";
+  if (target.provider === "codex" || target.provider.startsWith("magpie-")) return "codex";
+  return "unknown";
+}
+
+function sourceLabelForRecord(record: SkillLibraryRecord): string {
+  if (record.sourceType === "market") return record.sourceLabel ?? "skills.sh";
+  if (record.sourceType === "git") return "Git";
+  if (record.sourceType === "local-zip") return "本地 ZIP";
+  if (record.sourceType === "agent-scan") {
+    const labels = [...new Set((record.sourceAgents ?? []).map((source) => source.label))];
+    if (labels.length > 1) return `${labels[0]} 等 ${labels.length} 个来源`;
+    return labels[0] ?? record.sourceAgentLabel ?? "Agent 扫描";
+  }
+  return "本地";
+}
 
 export function buildSkillsManagerAgents(
   targets: ReadonlyArray<SkillDeploymentTarget>,
@@ -35,11 +56,14 @@ export function buildSkillsManagerAgents(
     byProvider.set(target.provider, list);
   }
   return [...byProvider.entries()]
-    .filter(([provider]) => AGENT_NAMES[provider] !== undefined)
     .map(([provider, providerTargets]) => ({
       provider,
-      name: AGENT_NAMES[provider]!,
-      icon: AGENT_ICONS[provider]!,
+      name:
+        providerTargets.find((target) => target.displayName !== undefined)?.displayName ??
+        AGENT_NAMES[provider] ??
+        provider,
+      instanceId: provider,
+      driverKind: driverKindForTarget(providerTargets[0]!),
       targets: providerTargets,
       assignedCount: new Set(
         deployments
@@ -100,14 +124,7 @@ export function buildSkillsManagerCards(input: {
       record,
       unmanaged: false,
       fileCount: record.fileCount,
-      sourceLabel:
-        record.sourceType === "market"
-          ? (record.sourceLabel ?? "skills.sh")
-          : record.sourceType === "git"
-            ? "Git"
-            : record.sourceType === "local-zip"
-              ? "本地 ZIP"
-              : "本地",
+      sourceLabel: sourceLabelForRecord(record),
       preset: "Default",
       deployments,
       tags: record.tags,

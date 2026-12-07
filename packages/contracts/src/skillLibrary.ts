@@ -8,6 +8,7 @@ export const SkillLibrarySourceType = Schema.Literals([
   "local-zip",
   "git",
   "market",
+  "agent-scan",
 ]);
 export type SkillLibrarySourceType = typeof SkillLibrarySourceType.Type;
 
@@ -23,6 +24,20 @@ export const SkillLibraryRecord = Schema.Struct({
   sourceCommit: Schema.optional(Schema.String),
   sourceSubdir: Schema.optional(Schema.String),
   sourceLabel: Schema.optional(Schema.String),
+  sourceAgent: Schema.optional(Schema.String),
+  sourceAgentLabel: Schema.optional(Schema.String),
+  sourceScope: Schema.optional(Schema.Literals(["global", "project"])),
+  sourceAgents: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        provider: Schema.String,
+        label: Schema.String,
+        path: Schema.String,
+        scope: Schema.Literals(["global", "project"]),
+        targetId: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   importedAt: Schema.String,
   updatedAt: Schema.optional(Schema.String),
   contentHash: Schema.String,
@@ -206,6 +221,8 @@ export type SkillDeploymentStatus = typeof SkillDeploymentStatus.Type;
 export const SkillDeploymentTarget = Schema.Struct({
   id: Schema.String,
   provider: Schema.String,
+  displayName: Schema.optional(Schema.String),
+  driverKind: Schema.optional(Schema.String),
   scope: Schema.Literals(["global", "project"]),
   rootPath: Schema.String,
   available: Schema.Boolean,
@@ -224,7 +241,7 @@ export const SkillDeploymentRecord = Schema.Struct({
   targetRoot: Schema.String,
   targetPath: Schema.String,
   managedPath: Schema.String,
-  method: Schema.Literals(["junction", "copy"]),
+  method: Schema.Literals(["junction", "copy", "adopted"]),
   deployedAt: Schema.String,
   status: Schema.optional(SkillDeploymentStatus),
   detail: Schema.optional(Schema.String),
@@ -273,3 +290,88 @@ export const SkillUndeployResult = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 export type SkillUndeployResult = typeof SkillUndeployResult.Type;
+
+export const SkillExistingSource = Schema.Struct({
+  provider: Schema.String,
+  label: Schema.String,
+  path: Schema.String,
+  scope: Schema.Literals(["global", "project"]),
+  targetId: Schema.String,
+});
+export type SkillExistingSource = typeof SkillExistingSource.Type;
+
+export const SkillExistingCandidate = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  contentHash: Schema.String,
+  fileCount: Schema.Number,
+  totalBytes: Schema.Number,
+  scriptCount: Schema.Number,
+  binaryCount: Schema.Number,
+  status: Schema.Literals(["new", "duplicate", "name-conflict"]),
+  duplicateRecordId: Schema.optional(Schema.String),
+  conflictRecordId: Schema.optional(Schema.String),
+  conflictName: Schema.optional(Schema.String),
+  sources: Schema.Array(SkillExistingSource),
+});
+export type SkillExistingCandidate = typeof SkillExistingCandidate.Type;
+
+export const SkillExistingScanSummary = Schema.Struct({
+  sources: Schema.Number,
+  candidates: Schema.Number,
+  new: Schema.Number,
+  duplicate: Schema.Number,
+  nameConflict: Schema.Number,
+  skipped: Schema.Number,
+  errors: Schema.Number,
+});
+export type SkillExistingScanSummary = typeof SkillExistingScanSummary.Type;
+
+export const SkillExistingScanResult = Schema.Struct({
+  ok: Schema.Boolean,
+  candidates: Schema.Array(SkillExistingCandidate),
+  summary: SkillExistingScanSummary,
+  diagnostics: Schema.Array(Schema.String),
+  error: Schema.optional(Schema.String),
+});
+export type SkillExistingScanResult = typeof SkillExistingScanResult.Type;
+
+export const SkillExistingImportSelection = Schema.Struct({
+  key: Schema.String,
+  policy: Schema.optional(SkillConflictPolicy),
+  renameTo: Schema.optional(Schema.String),
+});
+export type SkillExistingImportSelection = typeof SkillExistingImportSelection.Type;
+
+export const SkillExistingScanInput = Schema.Struct({
+  cwd: Schema.optional(Schema.String),
+});
+export type SkillExistingScanInput = typeof SkillExistingScanInput.Type;
+
+export const SkillExistingImportInput = Schema.Struct({
+  cwd: Schema.optional(Schema.String),
+  selections: Schema.Array(SkillExistingImportSelection),
+});
+export type SkillExistingImportInput = typeof SkillExistingImportInput.Type;
+
+export const SkillExistingImportItem = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  status: Schema.Literals(["imported", "assigned", "duplicate", "skipped", "failed"]),
+  recordId: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+});
+export type SkillExistingImportItem = typeof SkillExistingImportItem.Type;
+
+export const SkillExistingImportResult = Schema.Struct({
+  ok: Schema.Boolean,
+  items: Schema.Array(SkillExistingImportItem),
+  imported: Schema.Number,
+  assigned: Schema.Number,
+  duplicates: Schema.Number,
+  skipped: Schema.Number,
+  failed: Schema.Number,
+  error: Schema.optional(Schema.String),
+});
+export type SkillExistingImportResult = typeof SkillExistingImportResult.Type;

@@ -70,6 +70,11 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsMutate]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,
+  // Skill discovery is read-only metadata; changing the library or assignments still needs
+  // provider-manage scope below.
+  [WS_METHODS.skillsLibraryList]: AuthOrchestrationReadScope,
+  [WS_METHODS.skillsDeploymentTargets]: AuthOrchestrationReadScope,
+  [WS_METHODS.skillsDeploymentRecords]: AuthOrchestrationReadScope,
   [WS_METHODS.expertsList]: AuthProvidersManageScope,
   [WS_METHODS.expertsGetTaskSelection]: AuthProvidersManageScope,
   [WS_METHODS.expertsSetTaskSelection]: AuthProvidersManageScope,

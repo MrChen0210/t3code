@@ -254,6 +254,47 @@ export function createSkillLibraryService(baseDir: string) {
       }
     },
 
+    async annotateSource(
+      id: string,
+      input: {
+        readonly sourceAgent?: string | undefined;
+        readonly sourceAgentLabel?: string | undefined;
+        readonly sourceScope?: "global" | "project" | undefined;
+        readonly sourceAgents?: SkillLibraryRecord["sourceAgents"] | undefined;
+      },
+    ): Promise<boolean> {
+      const view = await readRecords(recordsFile);
+      if (!view.records.some((record) => record.id === id)) return false;
+      await writeRecords(
+        recordsFile,
+        view.records.map((record) => {
+          if (record.id !== id) return record;
+          // A duplicate skill can be discovered from more Agents later. Preserve every real
+          // source path instead of replacing the provenance with the most recent scan.
+          const mergedSources =
+            input.sourceAgents === undefined
+              ? record.sourceAgents
+              : [
+                  ...new Map(
+                    [...(record.sourceAgents ?? []), ...input.sourceAgents].map((source) => [
+                      `${source.provider}\0${source.path.toLowerCase()}\0${source.scope}`,
+                      source,
+                    ]),
+                  ).values(),
+                ];
+          return {
+            ...record,
+            sourceType: "agent-scan" as const,
+            sourceAgent: record.sourceAgent ?? input.sourceAgent,
+            sourceAgentLabel: record.sourceAgentLabel ?? input.sourceAgentLabel,
+            sourceScope: record.sourceScope ?? input.sourceScope,
+            ...(mergedSources === undefined ? {} : { sourceAgents: mergedSources }),
+          };
+        }),
+      );
+      return true;
+    },
+
     async delete(id: string): Promise<SkillLibraryDeleteResult> {
       const view = await readRecords(recordsFile);
       const record = view.records.find((candidate) => candidate.id === id);

@@ -65,6 +65,8 @@ export function ComposerSkillsPanel({
   skills,
   libraryRecords,
   deploymentRecords,
+  agentLabel,
+  skillsSupported,
   onAddSkillFolder,
   onManageSkills,
   threadId,
@@ -76,6 +78,9 @@ export function ComposerSkillsPanel({
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly libraryRecords?: ReadonlyArray<SkillLibraryRecord> | undefined;
   readonly deploymentRecords?: ReadonlyArray<SkillDeploymentRecord> | undefined;
+  readonly agentLabel?: string | undefined;
+  /** Whether this provider has a real skill discovery/injection seam. */
+  readonly skillsSupported?: boolean | undefined;
   readonly onAddSkillFolder?: (() => Promise<SkillLibraryImportResult | null>) | undefined;
   readonly onManageSkills?: (() => void) | undefined;
   readonly threadId?: ThreadId | null;
@@ -262,7 +267,11 @@ export function ComposerSkillsPanel({
       ) : null}
       {skills.length === 0 ? (
         <div className="px-2 py-3 text-xs text-muted-foreground">
-          <T>暂无已安装技能</T>
+          {skillsSupported === false
+            ? gt`${agentLabel ?? "当前 Agent"} 未接入技能发现/注入；技能库已有 ${libraryRecords?.length ?? 0} 项。请到“管理技能”查看支持范围。`
+            : (libraryRecords?.length ?? 0) > 0
+              ? gt`当前 Agent 还没有分配可用技能；技能库已有 ${libraryRecords?.length ?? 0} 项，请到“管理技能”分配。`
+              : gt`暂无可用技能；技能库为空，请到“管理技能”扫描并导入本机已有技能。`}
         </div>
       ) : visible.length === 0 ? (
         <div className="px-2 py-3 text-xs text-muted-foreground">

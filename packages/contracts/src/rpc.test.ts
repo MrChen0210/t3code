@@ -88,11 +88,12 @@ describe("WebSocket RPC contracts", () => {
     );
     expect(Exit.isFailure(decode({ libraryRecordId: "skill.abc", targetId: 42 }))).toBe(true);
     expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.skillsDeploy]).toBe(AuthProvidersManageScope);
-    expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.skillsDeploymentTargets]).toBe(
-      AuthProvidersManageScope,
+    expect(Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, WS_METHODS.skillsLibraryList)).toBe(false);
+    expect(Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, WS_METHODS.skillsDeploymentTargets)).toBe(
+      false,
     );
-    expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.skillsDeploymentRecords]).toBe(
-      AuthProvidersManageScope,
+    expect(Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, WS_METHODS.skillsDeploymentRecords)).toBe(
+      false,
     );
     const detail = WsRpcGroup.requests.get(WS_METHODS.skillsLibraryDetail);
     if (detail === undefined) throw new Error("skillsLibraryDetail is not registered");

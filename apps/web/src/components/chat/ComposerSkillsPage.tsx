@@ -4,6 +4,8 @@ import type {
   ProjectId,
   ServerProviderSkill,
   ServerSettings,
+  SkillExistingImportSelection,
+  SkillExistingScanResult,
   SkillLibraryDetail,
   SkillUpdateCheckResult,
   ThreadId,
@@ -22,8 +24,9 @@ import {
   Trash2Icon,
   UsersIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import { serverEnvironment } from "../../state/server";
 import {
   skillDeploy,
@@ -35,8 +38,13 @@ import {
   skillLibraryUpdateAll,
   skillUndeploy,
 } from "../../state/skillDeployment";
-import { skillLibraryQuery } from "../../state/skillLibrary";
-import { AntigravityIcon, ClaudeAI } from "../Icons";
+import {
+  skillLibraryImportExisting,
+  skillLibraryQuery,
+  skillLibraryScanExisting,
+} from "../../state/skillLibrary";
+import { SkillExistingImportDialog } from "./SkillExistingImportDialog";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -78,16 +86,20 @@ type ConfirmAction =
   | { readonly kind: "delete-library"; readonly card: SkillsManagerCard };
 
 function AgentIcon({
-  icon,
+  agent,
   className,
 }: {
-  readonly icon: SkillsManagerAgent["icon"];
+  readonly agent: SkillsManagerAgent;
   readonly className?: string;
 }) {
-  return icon === "claude" ? (
-    <ClaudeAI className={className} />
-  ) : (
-    <AntigravityIcon className={className} />
+  return (
+    <ProviderInstanceIcon
+      driverKind={ProviderDriverKind.make(agent.driverKind)}
+      displayName={agent.name}
+      instanceId={agent.instanceId}
+      size="compact"
+      className={className ?? ""}
+    />
   );
 }
 
@@ -120,6 +132,10 @@ export function ComposerSkillsPage({
   const [expandedAgents, setExpandedAgents] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [existingScan, setExistingScan] = useState<SkillExistingScanResult | null>(null);
+  const [existingScanBusy, setExistingScanBusy] = useState(false);
+  const [existingImportBusy, setExistingImportBusy] = useState(false);
+  const [existingDialogOpen, setExistingDialogOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detail, setDetail] = useState<SkillLibraryDetail | null>(null);
@@ -145,6 +161,10 @@ export function ComposerSkillsPage({
   const checkUpdates = useAtomCommand(skillLibraryCheckUpdates, { reportFailure: false });
   const updateAll = useAtomCommand(skillLibraryUpdateAll, { reportFailure: false });
   const saveSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const scanExistingCommand = useAtomCommand(skillLibraryScanExisting, { reportFailure: false });
+  const importExistingCommand = useAtomCommand(skillLibraryImportExisting, {
+    reportFailure: false,
+  });
   const records = library?.records ?? [];
   const agents = buildSkillsManagerAgents(targets, deployments);
   const cards = buildSkillsManagerCards({ records, skills, deployments });
@@ -177,6 +197,67 @@ export function ComposerSkillsPage({
     refreshDeployments();
     onSkillsChanged?.();
   };
+
+  const runExistingScan = async () => {
+    setExistingScanBusy(true);
+    const result = await scanExistingCommand({ environmentId, input: {} });
+    setExistingScanBusy(false);
+    if (result?._tag === "Success") setExistingScan(result.value);
+    else setError("扫描本机已有技能失败，请重试。");
+  };
+
+  // Opening the manager scans real provider homes; the page stays usable when a root is empty.
+  // oxlint-disable t3code/no-unreasoned-state-sync react/set-state-in-effect react/exhaustive-effect-dependencies -- opening the dialog starts an external server-side scan
+  useEffect(() => {
+    if (!open) return;
+    void runExistingScan();
+    // The scan is deliberately tied to opening the page and the environment.
+  }, [open, environmentId]);
+  // oxlint-enable t3code/no-unreasoned-state-sync react/set-state-in-effect react/exhaustive-effect-dependencies
+
+  const runImportExisting = async (
+    selections: ReadonlyArray<SkillExistingImportSelection>,
+  ): Promise<boolean> => {
+    setExistingImportBusy(true);
+    setError(null);
+    const result = await importExistingCommand({
+      environmentId,
+      input: { selections },
+    });
+    setExistingImportBusy(false);
+    if (result?._tag !== "Success") {
+      setError("导入本机已有技能失败，请重试。");
+      return false;
+    }
+    const value = result.value;
+    setNotice(
+      "导入结果：新增 " +
+        value.imported +
+        " · 补充分配 " +
+        value.assigned +
+        " · 已在库 " +
+        value.duplicates +
+        " · 跳过 " +
+        value.skipped +
+        " · 失败 " +
+        value.failed,
+    );
+    if (!value.ok) setError("部分技能导入或分配失败，请重新扫描查看详情。");
+    refreshAfterChange();
+    setExistingDialogOpen(false);
+    void runExistingScan();
+    return value.ok;
+  };
+
+  const existingSourceLabels = [
+    ...new Set(
+      (existingScan?.candidates ?? []).flatMap((candidate) =>
+        candidate.sources.map((source) => source.label),
+      ),
+    ),
+  ]
+    .slice(0, 8)
+    .join("、");
 
   const toggleGlobal = async (card: SkillsManagerCard, enabled: boolean) => {
     if (!card.record) return;
@@ -409,13 +490,15 @@ export function ComposerSkillsPage({
                       setSelectedKeys(new Set());
                     }}
                   >
-                    <AgentIcon icon={agent.icon} className="size-4" />
+                    <AgentIcon agent={agent} className="size-4" />
                     <span className="flex-1">{agent.name}</span>
                     <span className="text-2xs text-muted-foreground">{agent.assignedCount}</span>
                   </button>
                 ))}
                 <div className="mt-auto rounded-md border border-border/60 bg-background/50 p-2 text-2xs text-muted-foreground">
-                  当前仅支持 Claude、Antigravity 的技能部署；其他 Agent 后续接入。
+                  当前支持 Claude、Antigravity，以及原生/Magpie Codex
+                  系（ChatGPT/Codex、CodeArts、Codex、Antigravity Magpie、豆包工作 Magpie）。其他
+                  Agent 未接入技能接缝，不会显示为可用。
                 </div>
               </aside>
 
@@ -424,7 +507,7 @@ export function ComposerSkillsPage({
                   <div className="min-w-0">
                     <h2 className="flex items-center gap-2 text-base font-semibold">
                       {selectedAgentInfo ? (
-                        <AgentIcon icon={selectedAgentInfo.icon} className="size-5" />
+                        <AgentIcon agent={selectedAgentInfo} className="size-5" />
                       ) : (
                         <UsersIcon className="size-5" />
                       )}
@@ -512,6 +595,34 @@ export function ComposerSkillsPage({
                   </div>
                 </div>
 
+                {existingScan !== null && existingScan.summary.candidates > 0 ? (
+                  <div className="mx-1 mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium">
+                        本机发现 {existingScan.summary.candidates} 个已有技能
+                      </div>
+                      <div className="mt-0.5 text-muted-foreground">
+                        可导入 {existingScan.summary.new} · 已在库 {existingScan.summary.duplicate}{" "}
+                        · 同名冲突 {existingScan.summary.nameConflict} · 跳过{" "}
+                        {existingScan.summary.skipped}
+                        {existingSourceLabels.length > 0 ? ` · 来源：${existingSourceLabels}` : ""}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setExistingDialogOpen(true)}
+                      disabled={existingScanBusy}
+                    >
+                      预览并导入
+                    </Button>
+                  </div>
+                ) : existingScanBusy ? (
+                  <div className="mx-1 mt-2 rounded-md border border-border bg-muted/20 px-2.5 py-2 text-xs text-muted-foreground">
+                    正在扫描本机已有技能…
+                  </div>
+                ) : null}
+
                 {multiSelect && selectedAgent !== null ? (
                   <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-1 py-1.5 text-xs">
                     已选择 {selectedVisibleCount} 个
@@ -561,7 +672,13 @@ export function ComposerSkillsPage({
                     <div className="col-span-full py-16 text-center text-sm text-muted-foreground">
                       {selectedAgentInfo
                         ? `${selectedAgentInfo.name} 还没有分配任何技能`
-                        : "技能库为空，点击“添加 Skill”安装第一个技能"}
+                        : records.length === 0
+                          ? existingScanBusy
+                            ? "正在扫描本机已有技能…"
+                            : existingScan !== null && existingScan.summary.candidates > 0
+                              ? `技能库为空；本机发现 ${existingScan.summary.candidates} 个已有技能，点击“预览并导入”`
+                              : "技能库为空，未发现可导入的本机技能；可点击“添加 Skill”安装第一个技能"
+                          : "没有匹配的技能"}
                     </div>
                   ) : null}
                   {visible.map((card) => {
@@ -632,7 +749,7 @@ export function ComposerSkillsPage({
                                   disabled={card.unmanaged}
                                   onClick={() => void toggleAgent(card, agent)}
                                 >
-                                  <AgentIcon icon={agent.icon} className="size-4" />
+                                  <AgentIcon agent={agent} className="size-4" />
                                 </button>
                               );
                             })}
@@ -698,6 +815,14 @@ export function ComposerSkillsPage({
             </div>
           )}
         </div>
+        <SkillExistingImportDialog
+          key={`existing-import-${existingDialogOpen ? "open" : "closed"}-${existingScan?.summary.candidates ?? 0}-${existingScan?.summary.new ?? 0}-${existingScan?.summary.nameConflict ?? 0}`}
+          open={existingDialogOpen}
+          onOpenChange={setExistingDialogOpen}
+          scan={existingScan}
+          busy={existingImportBusy}
+          onImport={runImportExisting}
+        />
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
             关闭

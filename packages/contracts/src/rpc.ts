@@ -4,6 +4,10 @@ import {
   SkillDeploymentRecordsView,
   SkillDeploymentResult,
   SkillDeploymentTargetsView,
+  SkillExistingImportInput,
+  SkillExistingImportResult,
+  SkillExistingScanInput,
+  SkillExistingScanResult,
   SkillInstallSource,
   SkillLibraryDeleteResult,
   SkillLibraryDetailResult,
@@ -664,6 +668,8 @@ export const WS_METHODS = {
   skillsUndeploy: "server.skillsUndeploy",
   skillsLibraryScan: "server.skillsLibraryScan",
   skillsLibraryInstall: "server.skillsLibraryInstall",
+  skillsLibraryScanExisting: "server.skillsLibraryScanExisting",
+  skillsLibraryImportExisting: "server.skillsLibraryImportExisting",
   skillsMarketList: "server.skillsMarketList",
   skillsLibraryCheckUpdates: "server.skillsLibraryCheckUpdates",
   skillsLibraryUpdateAll: "server.skillsLibraryUpdateAll",
@@ -981,6 +987,14 @@ const WsSkillsLibraryScanRpc = Rpc.make(WS_METHODS.skillsLibraryScan, {
 const WsSkillsLibraryInstallRpc = Rpc.make(WS_METHODS.skillsLibraryInstall, {
   payload: SkillLibraryInstallInput,
   success: SkillLibraryInstallResult,
+});
+const WsSkillsLibraryScanExistingRpc = Rpc.make(WS_METHODS.skillsLibraryScanExisting, {
+  payload: SkillExistingScanInput,
+  success: SkillExistingScanResult,
+});
+const WsSkillsLibraryImportExistingRpc = Rpc.make(WS_METHODS.skillsLibraryImportExisting, {
+  payload: SkillExistingImportInput,
+  success: SkillExistingImportResult,
 });
 const WsSkillsMarketListRpc = Rpc.make(WS_METHODS.skillsMarketList, {
   payload: Schema.Struct({
@@ -2965,6 +2979,8 @@ export const WsRpcGroupPart2Rpcs = [
   WsSkillsDeployRpc,
   WsSkillsLibraryScanRpc,
   WsSkillsLibraryInstallRpc,
+  WsSkillsLibraryScanExistingRpc,
+  WsSkillsLibraryImportExistingRpc,
   WsSkillsMarketListRpc,
   WsSkillsLibraryCheckUpdatesRpc,
   WsSkillsLibraryUpdateAllRpc,
@@ -3197,6 +3213,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsSkillsUndeployRpc,
   WsSkillsLibraryScanRpc,
   WsSkillsLibraryInstallRpc,
+  WsSkillsLibraryScanExistingRpc,
+  WsSkillsLibraryImportExistingRpc,
   WsSkillsMarketListRpc,
   WsSkillsLibraryCheckUpdatesRpc,
   WsSkillsLibraryUpdateAllRpc,

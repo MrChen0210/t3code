@@ -4036,7 +4036,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           skills={selectedProviderSkills}
           libraryRecords={skillLibraryRecords}
           deploymentRecords={skillDeploymentRecords}
+          agentLabel={selectedProviderStatus?.displayName ?? selectedProviderStatus?.driver}
+          skillsSupported={
+            selectedProviderStatus !== null &&
+            (selectedProviderStatus.driver === "codex" ||
+              selectedProviderStatus.driver === "claudeAgent" ||
+              selectedProviderStatus.driver === "antigravity")
+          }
           onAddSkillFolder={canPickLocalFolder ? addSkillFolderStable : undefined}
+          onManageSkills={() => setSkillManagerOpen(true)}
           threadId={activeThreadId}
           threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
           onSetThreadToolOverrides={setSkillTaskOverridesStable}

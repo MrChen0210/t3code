@@ -1,5 +1,9 @@
 import { WS_METHODS } from "@t3tools/contracts";
 import type {
+  SkillExistingImportInput,
+  SkillExistingImportResult,
+  SkillExistingScanInput,
+  SkillExistingScanResult,
   SkillInstallSource,
   SkillLibraryImportResult,
   SkillLibraryInstallInput,
@@ -56,6 +60,24 @@ export const skillLibraryInstall = createEnvironmentRpcCommand(connectionAtomRun
     readonly input: SkillLibraryInstallInput;
   },
   SkillLibraryInstallResult,
+  unknown
+>;
+
+export const skillLibraryScanExisting = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:skills:library-scan-existing",
+  tag: WS_METHODS.skillsLibraryScanExisting as never,
+}) as unknown as AtomCommand<
+  { readonly environmentId: string; readonly input: SkillExistingScanInput },
+  SkillExistingScanResult,
+  unknown
+>;
+
+export const skillLibraryImportExisting = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:skills:library-import-existing",
+  tag: WS_METHODS.skillsLibraryImportExisting as never,
+}) as unknown as AtomCommand<
+  { readonly environmentId: string; readonly input: SkillExistingImportInput },
+  SkillExistingImportResult,
   unknown
 >;
 

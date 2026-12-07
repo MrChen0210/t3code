@@ -48,10 +48,86 @@ describe("skillsManagerLogic", () => {
       ],
       [],
     );
-    expect(agents.map((agent) => agent.name)).toEqual(["Antigravity", "Claude"]);
+    expect(agents.map((agent) => agent.name)).toEqual([
+      "Antigravity",
+      "ChatGPT/Codex（原生）",
+      "Claude",
+    ]);
     const claude = agents.find((agent) => agent.provider === "claude")!;
     expect(chooseAgentTarget(claude, "project-1")?.scope).toBe("project");
     expect(chooseAgentTarget(claude, null)?.scope).toBe("global");
+  });
+
+  it("keeps native Codex and Magpie Codex as independent agents on the same driver", () => {
+    const agents = buildSkillsManagerAgents(
+      [
+        {
+          ...target("codex", "global", "codex.global.codex-home.0"),
+          displayName: "ChatGPT/Codex（原生）",
+          driverKind: "codex",
+        },
+        {
+          ...target("magpie-codearts", "global", "magpie-codearts.global.codex-home.0"),
+          displayName: "CodeArts（Magpie）",
+          driverKind: "codex",
+        },
+        {
+          ...target("magpie-codex", "global", "magpie-codex.global.codex-home.0"),
+          displayName: "Codex（Magpie）",
+          driverKind: "codex",
+        },
+      ],
+      [
+        {
+          id: "deploy.native",
+          libraryRecordId: "skill.1",
+          skillName: "one",
+          contentHash: "hash-1",
+          targetId: "codex.global.codex-home.0",
+          provider: "codex",
+          scope: "global",
+          targetRoot: "/native",
+          targetPath: "/native/one",
+          managedPath: "skill-library/skill.1",
+          method: "adopted",
+          deployedAt: "2026-12-07T00:00:00.000Z",
+          status: "synced",
+        },
+      ],
+    );
+    expect(agents.map((agent) => agent.name)).toEqual([
+      "ChatGPT/Codex（原生）",
+      "CodeArts（Magpie）",
+      "Codex（Magpie）",
+    ]);
+    expect(agents.find((agent) => agent.provider === "codex")?.assignedCount).toBe(1);
+    expect(agents.find((agent) => agent.provider === "magpie-codearts")?.assignedCount).toBe(0);
+    expect(agents.find((agent) => agent.provider === "magpie-codex")?.assignedCount).toBe(0);
+  });
+
+  it("shows imported Agent provenance on cards", () => {
+    const imported = {
+      ...record("skill.agent", "from-agent"),
+      sourceType: "agent-scan" as const,
+      sourceAgent: "magpie-codearts",
+      sourceAgentLabel: "CodeArts（Magpie）",
+      sourceAgents: [
+        {
+          provider: "magpie-codearts",
+          label: "CodeArts（Magpie）",
+          path: "/skills/from-agent",
+          scope: "global" as const,
+        },
+        {
+          provider: "magpie-codex",
+          label: "Codex（Magpie）",
+          path: "/skills/from-agent-copy",
+          scope: "global" as const,
+        },
+      ],
+    };
+    const cards = buildSkillsManagerCards({ records: [imported], skills: [], deployments: [] });
+    expect(cards[0]?.sourceLabel).toBe("CodeArts（Magpie） 等 2 个来源");
   });
 
   it("counts assigned skills per agent and scopes cards to assignments", () => {

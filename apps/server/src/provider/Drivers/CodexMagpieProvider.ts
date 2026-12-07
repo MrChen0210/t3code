@@ -7,12 +7,14 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type {
   ProviderDriverCreateInput,
   ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { ChildProcessSpawner } from "effect/process";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as Digest from "effect/crypto/Digest";
@@ -25,7 +27,12 @@ import * as ServerConfig from "../../config.ts";
 import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
-import { makePendingCodexProvider } from "../CodexProvider.ts";
+import {
+  makeCodexAppServerHelper,
+  makeCodexSkillsProbe,
+  makePendingCodexProvider,
+} from "../CodexProvider.ts";
+import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { magpieReasoningLevels, magpieReasoningOptionDescriptor } from "../MagpieThinkingLevels.ts";
 
@@ -266,6 +273,51 @@ export const makeMagpieCodexProvider = Effect.fn("makeMagpieCodexProvider")(func
       revision,
     };
   });
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const codexHelper = yield* makeCodexAppServerHelper().pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+  );
+  const probeSkills = yield* makeCodexSkillsProbe(codexHelper);
+  const snapshotForCwd = Effect.fn("CodexMagpieProvider.snapshotForCwd")(function* (cwd: string) {
+    return yield* Effect.gen(function* () {
+      const runtime = yield* resolveRuntime.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER,
+              instanceId,
+              detail: `Could not prepare the Magpie Codex runtime for '${cwd}'.`,
+              cause,
+            }),
+        ),
+      );
+      const [machine, skills] = yield* Effect.all([
+        snapshot.getSnapshot,
+        probeSkills({
+          binaryPath: runtime.config.binaryPath,
+          homePath: runtime.config.homePath,
+          launchArgs: resolveCodexLaunchArgs(runtime.config.launchArgs, runtime.environment),
+          cwd,
+          environment: runtime.environment,
+        }).pipe(
+          Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, runtime.environment)),
+        ),
+      ]);
+      return { ...machine, skills };
+    }).pipe(
+      Effect.scoped,
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER,
+            instanceId,
+            detail: `Failed to probe Magpie Codex skills for '${cwd}'`,
+            cause,
+          }),
+      ),
+    );
+  });
+
   const adapter = yield* createCodexAdapterV2(
     { ...input, config: settings },
     {
@@ -311,6 +363,7 @@ export const makeMagpieCodexProvider = Effect.fn("makeMagpieCodexProvider")(func
     accentColor,
     enabled,
     snapshot,
+    snapshotForCwd,
     orchestrationAdapter,
     textGeneration,
   } satisfies ProviderInstance;
