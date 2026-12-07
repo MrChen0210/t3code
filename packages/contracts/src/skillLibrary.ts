@@ -3,14 +3,28 @@ import * as Schema from "effect/Schema";
 export const SkillLibraryConflictStatus = Schema.Literals(["none", "duplicate", "name-conflict"]);
 export type SkillLibraryConflictStatus = typeof SkillLibraryConflictStatus.Type;
 
+export const SkillLibrarySourceType = Schema.Literals([
+  "local-folder",
+  "local-zip",
+  "git",
+  "market",
+]);
+export type SkillLibrarySourceType = typeof SkillLibrarySourceType.Type;
+
 export const SkillLibraryRecord = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   description: Schema.String,
   tags: Schema.Array(Schema.String),
-  sourceType: Schema.Literal("local-folder"),
+  sourceType: Schema.optional(SkillLibrarySourceType),
   sourcePath: Schema.String,
+  sourceUrl: Schema.optional(Schema.String),
+  sourceRef: Schema.optional(Schema.String),
+  sourceCommit: Schema.optional(Schema.String),
+  sourceSubdir: Schema.optional(Schema.String),
+  sourceLabel: Schema.optional(Schema.String),
   importedAt: Schema.String,
+  updatedAt: Schema.optional(Schema.String),
   contentHash: Schema.String,
   skillMdPath: Schema.String,
   libraryPath: Schema.String,
@@ -36,6 +50,159 @@ export const SkillLibraryImportResult = Schema.Struct({
 });
 export type SkillLibraryImportResult = typeof SkillLibraryImportResult.Type;
 
+export const SkillInstallSource = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("folder"), path: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("zip"), path: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("git"),
+    url: Schema.String,
+    ref: Schema.optional(Schema.String),
+    subdir: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("market"),
+    source: Schema.String,
+    skillId: Schema.String,
+    name: Schema.optional(Schema.String),
+  }),
+]);
+export type SkillInstallSource = typeof SkillInstallSource.Type;
+
+export const SkillInstallFile = Schema.Struct({
+  relativePath: Schema.String,
+  size: Schema.Number,
+  kind: Schema.Literals(["text", "script", "binary"]),
+});
+export type SkillInstallFile = typeof SkillInstallFile.Type;
+
+export const SkillConflictPolicy = Schema.Literals(["keep", "replace", "rename"]);
+export type SkillConflictPolicy = typeof SkillConflictPolicy.Type;
+
+export const SkillInstallPreview = Schema.Struct({
+  source: SkillInstallSource,
+  name: Schema.String,
+  description: Schema.String,
+  tags: Schema.Array(Schema.String),
+  fileCount: Schema.Number,
+  totalBytes: Schema.Number,
+  scriptCount: Schema.Number,
+  binaryCount: Schema.Number,
+  contentHash: Schema.String,
+  files: Schema.Array(SkillInstallFile),
+  duplicate: Schema.Boolean,
+  duplicateRecordId: Schema.optional(Schema.String),
+  nameConflictRecordId: Schema.optional(Schema.String),
+  nameConflictName: Schema.optional(Schema.String),
+  warnings: Schema.Array(Schema.String),
+});
+export type SkillInstallPreview = typeof SkillInstallPreview.Type;
+
+export const SkillLibraryScanResult = Schema.Struct({
+  ok: Schema.Boolean,
+  preview: Schema.optional(SkillInstallPreview),
+  error: Schema.optional(Schema.String),
+});
+export type SkillLibraryScanResult = typeof SkillLibraryScanResult.Type;
+
+export const SkillLibraryInstallInput = Schema.Struct({
+  source: SkillInstallSource,
+  conflictPolicy: Schema.optional(SkillConflictPolicy),
+  renameTo: Schema.optional(Schema.String),
+});
+export type SkillLibraryInstallInput = typeof SkillLibraryInstallInput.Type;
+
+export const SkillLibraryInstallResult = Schema.Struct({
+  ok: Schema.Boolean,
+  record: Schema.optional(SkillLibraryRecord),
+  duplicate: Schema.optional(Schema.Boolean),
+  error: Schema.optional(Schema.String),
+});
+export type SkillLibraryInstallResult = typeof SkillLibraryInstallResult.Type;
+
+export const SkillMarketTab = Schema.Literals(["all", "trending", "hot"]);
+export type SkillMarketTab = typeof SkillMarketTab.Type;
+
+export const SkillMarketItem = Schema.Struct({
+  id: Schema.String,
+  source: Schema.String,
+  skillId: Schema.String,
+  name: Schema.String,
+  installs: Schema.Number,
+  installsYesterday: Schema.optional(Schema.Number),
+  change: Schema.optional(Schema.Number),
+  installable: Schema.Boolean,
+});
+export type SkillMarketItem = typeof SkillMarketItem.Type;
+
+export const SkillMarketView = Schema.Struct({
+  tab: SkillMarketTab,
+  query: Schema.String,
+  items: Schema.Array(SkillMarketItem),
+  sources: Schema.Array(Schema.String),
+  limitations: Schema.Array(Schema.String),
+});
+export type SkillMarketView = typeof SkillMarketView.Type;
+
+export const SkillMarketResult = Schema.Struct({
+  ok: Schema.Boolean,
+  view: Schema.optional(SkillMarketView),
+  error: Schema.optional(Schema.String),
+});
+export type SkillMarketResult = typeof SkillMarketResult.Type;
+
+export const SkillUpdateStatus = Schema.Literals([
+  "update-available",
+  "up-to-date",
+  "local-modified",
+  "no-upstream",
+  "failed",
+]);
+export type SkillUpdateStatus = typeof SkillUpdateStatus.Type;
+
+export const SkillUpdateCheckItem = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  status: SkillUpdateStatus,
+  detail: Schema.optional(Schema.String),
+  remoteCommit: Schema.optional(Schema.String),
+});
+export type SkillUpdateCheckItem = typeof SkillUpdateCheckItem.Type;
+
+export const SkillUpdateCheckResult = Schema.Struct({
+  ok: Schema.Boolean,
+  items: Schema.Array(SkillUpdateCheckItem),
+  summary: Schema.Struct({
+    updateAvailable: Schema.Number,
+    upToDate: Schema.Number,
+    localModified: Schema.Number,
+    noUpstream: Schema.Number,
+    failed: Schema.Number,
+  }),
+  error: Schema.optional(Schema.String),
+});
+export type SkillUpdateCheckResult = typeof SkillUpdateCheckResult.Type;
+
+export const SkillUpdateItemStatus = Schema.Literals(["updated", "skipped", "failed"]);
+export type SkillUpdateItemStatus = typeof SkillUpdateItemStatus.Type;
+
+export const SkillUpdateItemResult = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  status: SkillUpdateItemStatus,
+  detail: Schema.optional(Schema.String),
+});
+export type SkillUpdateItemResult = typeof SkillUpdateItemResult.Type;
+
+export const SkillUpdateAllResult = Schema.Struct({
+  ok: Schema.Boolean,
+  items: Schema.Array(SkillUpdateItemResult),
+  error: Schema.optional(Schema.String),
+});
+export type SkillUpdateAllResult = typeof SkillUpdateAllResult.Type;
+
+export const SkillDeploymentStatus = Schema.Literals(["synced", "conflict", "missing"]);
+export type SkillDeploymentStatus = typeof SkillDeploymentStatus.Type;
+
 export const SkillDeploymentTarget = Schema.Struct({
   id: Schema.String,
   provider: Schema.String,
@@ -59,6 +226,8 @@ export const SkillDeploymentRecord = Schema.Struct({
   managedPath: Schema.String,
   method: Schema.Literals(["junction", "copy"]),
   deployedAt: Schema.String,
+  status: Schema.optional(SkillDeploymentStatus),
+  detail: Schema.optional(Schema.String),
 });
 export type SkillDeploymentRecord = typeof SkillDeploymentRecord.Type;
 

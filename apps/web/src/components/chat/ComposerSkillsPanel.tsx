@@ -105,14 +105,18 @@ export function ComposerSkillsPanel({
   const threadSkillOverrides = threadOverrides?.skills ?? {};
   const normalized = query.trim().toLowerCase();
   const uniqueSkills = dedupeProviderSkillsByName(skills);
+  const hiddenByScope = uniqueSkills.filter((skill) =>
+    isSkillDisabled(effectiveDisabled, skill.name),
+  );
   const visible = (() => {
-    const matches = uniqueSkills.filter((skill) =>
-      normalized.length === 0
+    const matches = uniqueSkills.filter((skill) => {
+      if (isSkillDisabled(effectiveDisabled, skill.name)) return false;
+      return normalized.length === 0
         ? true
         : `${skill.name} ${skill.displayName ?? ""} ${skill.description ?? ""} ${skill.shortDescription ?? ""} ${skill.path} ${skill.scope ?? ""}`
             .toLowerCase()
-            .includes(normalized),
-    );
+            .includes(normalized);
+    });
     const rank = new Map(recent.map((name, index) => [name, index]));
     return [...matches].sort((a, b) => {
       const aRank = rank.get(a.name);
@@ -262,7 +266,11 @@ export function ComposerSkillsPanel({
         </div>
       ) : visible.length === 0 ? (
         <div className="px-2 py-3 text-xs text-muted-foreground">
-          <T>没有匹配的技能</T>
+          {hiddenByScope.length > 0 ? (
+            <T>当前任务没有可用技能，请在技能管理中开启</T>
+          ) : (
+            <T>没有匹配的技能</T>
+          )}
         </div>
       ) : (
         <div className="max-h-80 overflow-y-auto">

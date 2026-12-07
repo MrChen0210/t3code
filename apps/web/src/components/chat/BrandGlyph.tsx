@@ -4,7 +4,7 @@ import { useId, type SVGProps } from "react";
 import { BRAND_ASSETS } from "@t3tools/client-runtime/brand-assets";
 import type { IconBrand } from "@t3tools/client-runtime/provider-brand";
 
-import { AntigravityIcon, ClaudeAI, OpenAI, type Icon } from "../Icons";
+import type { Icon } from "../Icons";
 
 /** A neutral mark for a Magpie upstream or model family we cannot identify. */
 const UnknownIcon: Icon = (props) => (
@@ -80,11 +80,6 @@ function assetGlyph(brand: keyof typeof BRAND_ASSETS): Icon {
 }
 
 const BRAND_GLYPHS: Partial<Record<IconBrand, Icon>> = {
-  // Original T3 Code model marks, reused unchanged for model rows.
-  gpt: OpenAI,
-  claude: ClaudeAI,
-  antigravity: AntigravityIcon,
-  codearts: assetGlyph("codearts"),
   doubao: assetGlyph("doubao"),
   glm: assetGlyph("glm"),
   deepseek: assetGlyph("deepseek"),

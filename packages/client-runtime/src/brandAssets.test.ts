@@ -3,9 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { BRAND_ASSETS } from "./brandAssets.ts";
 
 describe("Magpie-only brand assets", () => {
-  it("covers every audited Magpie-only brand with exact LobeHub geometry", () => {
+  it("carries the selected LobeHub model and provider marks", () => {
     for (const brand of [
-      "codearts",
       "doubao",
       "glm",
       "deepseek",

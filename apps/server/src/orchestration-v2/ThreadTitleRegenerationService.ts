@@ -29,7 +29,6 @@ import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
-export { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -233,7 +232,13 @@ const make = Effect.gen(function* () {
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
-        modelSelection: settings.textGenerationModelSelection,
+        modelSelection:
+          input.kind.type === "regenerate"
+            ? (projection.thread.modelSelection ??
+              project.value.defaultModelSelection ??
+              settings.defaultModelSelection ??
+              settings.textGenerationModelSelection)
+            : settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();

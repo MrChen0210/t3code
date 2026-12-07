@@ -83,9 +83,8 @@ export function ModelRowContent(
               <ProviderInstanceIcon
                 iconUrl={props.option.providerIconUrl}
                 provider={props.option.providerDriver}
-                instanceId={props.option.providerKey}
+                instanceId={props.option.selection.instanceId}
                 modelSlug={props.option.selection.model}
-                modelName={props.option.label}
                 displayName={badge.displayName}
                 accentColor={badge.accentColor}
                 showBadge
@@ -96,9 +95,8 @@ export function ModelRowContent(
               <ProviderIcon
                 iconUrl={props.option.providerIconUrl}
                 provider={props.option.providerDriver}
-                instanceId={props.option.providerKey}
+                instanceId={props.option.selection.instanceId}
                 modelSlug={props.option.selection.model}
-                modelName={props.option.label}
                 size={16}
               />
             )}

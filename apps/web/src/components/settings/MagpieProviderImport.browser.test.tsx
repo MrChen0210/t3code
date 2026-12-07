@@ -83,6 +83,12 @@ it("offers every Magpie supplier — including Codex and Antigravity — as an i
     .element(page.getByText(/independent channel beside any native T3 Code provider/))
     .toBeVisible();
 
+  const codeArts = page.getByRole("listitem").filter({ hasText: "CodeArts" });
+  await expect.element(codeArts.getByText("CodeArts", { exact: true })).toBeVisible();
+  const icon = codeArts.element().querySelector("img[data-icon-brand=codearts]");
+  expect(icon).toBeInstanceOf(HTMLImageElement);
+  await vi.waitFor(() => expect((icon as HTMLImageElement).naturalWidth).toBeGreaterThan(0));
+
   // The old "already native, skipped" copy is gone.
   expect(document.body.textContent ?? "").not.toMatch(/already has native providers/);
   expect(document.body.textContent ?? "").not.toMatch(/Skipped /);

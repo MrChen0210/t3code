@@ -204,6 +204,8 @@ const CommandRow = memo(function CommandRow(props: {
         <ProviderIcon
           iconUrl={props.item.option.providerIconUrl}
           provider={props.item.option.providerDriver}
+          instanceId={props.item.option.selection.instanceId}
+          modelSlug={props.item.option.selection.model}
           size={16}
         />
       ) : iconName ? (

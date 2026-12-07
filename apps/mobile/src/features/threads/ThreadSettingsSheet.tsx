@@ -151,6 +151,7 @@ const FAVORITES_SECTION_KEY = "section:favorites";
 const attemptedMigrationGenerations = new Map<EnvironmentId, number>();
 function ProviderHeader(props: {
   readonly icon?: ReactNode;
+  readonly instanceId?: string | undefined;
   readonly driver?: string | undefined;
   readonly iconUrl?: string | undefined;
   readonly label: string;
@@ -169,7 +170,12 @@ function ProviderHeader(props: {
       {props.nested ? null : props.icon !== undefined ? (
         props.icon
       ) : (
-        <ProviderIcon iconUrl={props.iconUrl} provider={props.driver} size={15} />
+        <ProviderIcon
+          iconUrl={props.iconUrl}
+          provider={props.driver}
+          instanceId={props.instanceId}
+          size={15}
+        />
       )}
       {props.detail ? (
         <View className="min-w-0 flex-1 py-1">
@@ -840,6 +846,7 @@ function ThreadSettingsProviderListHeader(props: {
       collapsible={props.provider.collapsible}
       collapsed={props.provider.collapsed}
       driver={props.provider.driver}
+      instanceId={props.provider.key}
       iconUrl={props.provider.iconUrl}
       label={props.provider.label}
       modelCount={props.provider.modelCount}

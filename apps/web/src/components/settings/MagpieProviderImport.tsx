@@ -1,5 +1,6 @@
 import {
   AuthProvidersManageScope,
+  ProviderDriverKind,
   type EnvironmentId,
   type MagpiePreview,
 } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import { T, useGT } from "gt-react";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -175,6 +177,11 @@ export function MagpieProviderImport({
                       )}
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
+                          <ProviderInstanceIcon
+                            driverKind={ProviderDriverKind.make("codex")}
+                            displayName={group.name}
+                            magpieKey={group.key}
+                          />
                           <p className="break-words text-sm font-medium">{group.name}</p>
                           {group.imported ? (
                             <Badge size="sm" variant="secondary">

@@ -64,6 +64,8 @@ const MAGPIE_SUPPLIER_BRANDS: Readonly<Record<string, ProviderIconBrand>> = {
   // Magpie also re-serves these upstreams; each keeps its own logo instead of the Codex carrier.
   codex: "openai",
   chatgpt: "openai",
+  grok: "grok",
+  xai: "grok",
   openai: "openai",
   claude: "claude",
   claudeagent: "claude",
@@ -96,8 +98,7 @@ const DRIVER_BRANDS: Readonly<Record<string, ProviderIconBrand>> = {
 export function magpieSupplierBrand(key: string | null | undefined): ProviderIconBrand | undefined {
   if (!key) return undefined;
   const slug = supplierSlug(key);
-  const exact = MAGPIE_SUPPLIER_BRANDS[slug];
-  if (exact) return exact;
+  if (Object.hasOwn(MAGPIE_SUPPLIER_BRANDS, slug)) return MAGPIE_SUPPLIER_BRANDS[slug];
   // Suffixed variants ("codearts-cli", "doubao-work", …) keep the same supplier brand.
   if (slug.startsWith("codearts")) return "codearts";
   if (slug.startsWith("doubao")) return "doubao";
@@ -115,6 +116,30 @@ function magpieSlugFromInstanceId(instanceId: string): string | null {
     .trim();
 }
 
+export function isMagpieIconIdentity(input: {
+  readonly instanceId?: string | null | undefined;
+  readonly magpieKey?: string | null | undefined;
+}): boolean {
+  return (
+    input.magpieKey != null || magpieSlugFromInstanceId(input.instanceId?.trim() ?? "") !== null
+  );
+}
+
+export function originalMagpieIconDriver(brand: IconBrand) {
+  switch (brand) {
+    case "openai":
+    case "gpt":
+      return "codex";
+    case "claude":
+      return "claudeAgent";
+    case "antigravity":
+      return "antigravity";
+    case "grok":
+      return "xai";
+  }
+  return undefined;
+}
+
 /**
  * Resolve the provider's own icon brand. A Magpie-imported instance is identified by its
  * supplier key (`config.magpie.key`) or its stable `magpie-<slug>` instance id, so it keeps the
@@ -125,21 +150,13 @@ export function resolveProviderBrand(input: {
   readonly instanceId?: string | null | undefined;
   readonly magpieKey?: string | null | undefined;
 }): ProviderIconBrand {
-  const fromKey = magpieSupplierBrand(input.magpieKey);
-  if (fromKey) return fromKey;
+  if (input.magpieKey != null) return magpieSupplierBrand(input.magpieKey) ?? "unknown";
 
-  const instanceId = input.instanceId?.trim() ?? "";
-  if (instanceId) {
-    const slug = magpieSlugFromInstanceId(instanceId);
-    if (slug) {
-      const fromSlug = magpieSupplierBrand(slug);
-      if (fromSlug) return fromSlug;
-      // A Magpie instance we cannot name is still a carrier-agnostic upstream, not Codex.
-      if (slug.length > 0) return "unknown";
-    }
-  }
+  const slug = magpieSlugFromInstanceId(input.instanceId?.trim() ?? "");
+  if (slug !== null) return magpieSupplierBrand(slug) ?? "unknown";
 
-  return DRIVER_BRANDS[supplierSlug(input.driver)] ?? "unknown";
+  const driver = supplierSlug(input.driver);
+  return Object.hasOwn(DRIVER_BRANDS, driver) ? (DRIVER_BRANDS[driver] ?? "unknown") : "unknown";
 }
 
 const MODEL_FAMILY_RULES: ReadonlyArray<readonly [ModelFamilyBrand, RegExp]> = [
@@ -159,45 +176,31 @@ const MODEL_FAMILY_RULES: ReadonlyArray<readonly [ModelFamilyBrand, RegExp]> = [
   ["mistral", /mistral|mixtral/iu],
 ];
 
-/** The model family a model id/name/owner names, if we can recognise it. */
+/** Match the model id without the supplier namespace or the editable label. */
 export function resolveModelFamily(input: {
   readonly slug?: string | null | undefined;
-  readonly name?: string | null | undefined;
-  readonly ownedBy?: string | null | undefined;
 }): ModelFamilyBrand | undefined {
-  const haystack = [input.slug, input.name]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .join(" ");
-  if (!haystack) return undefined;
+  const id = input.slug?.trim();
+  if (!id) return undefined;
+  if (/^doubao\/(?:pro$|seed[-_])/iu.test(id)) {
+    return "doubao";
+  }
+  const model = id.slice(id.lastIndexOf("/") + 1);
   for (const [brand, pattern] of MODEL_FAMILY_RULES) {
-    if (pattern.test(haystack)) return brand;
+    if (pattern.test(model)) return brand;
   }
   return undefined;
 }
 
-/**
- * The brand an icon should show: the model family when a model is named and recognised,
- * otherwise the upstream provider. Passing `modelSlug` for a provider header (no model) keeps
- * the provider brand.
- */
+/** Resolve Magpie model rows by family and provider rows by supplier. */
 export function resolveIconBrand(input: {
   readonly driver: string;
   readonly instanceId?: string | null | undefined;
   readonly magpieKey?: string | null | undefined;
   readonly modelSlug?: string | null | undefined;
-  readonly modelName?: string | null | undefined;
-  readonly ownedBy?: string | null | undefined;
 }): IconBrand {
-  if (input.modelSlug !== undefined && input.modelSlug !== null && input.modelSlug.length > 0) {
-    // A model row is a model first: unknown families stay neutral instead of borrowing the
-    // provider (or the Codex carrier) icon.
-    return (
-      resolveModelFamily({
-        slug: input.modelSlug,
-        name: input.modelName,
-        ownedBy: input.ownedBy,
-      }) ?? "unknown"
-    );
+  if (isMagpieIconIdentity(input) && input.modelSlug?.trim()) {
+    return resolveModelFamily({ slug: input.modelSlug }) ?? "unknown";
   }
   return resolveProviderBrand(input);
 }
