@@ -43,6 +43,9 @@ describe("ProviderInstanceIcon brand identity", () => {
   it.each([
     { driver: "claudeAgent" },
     { driver: "antigravity" },
+    { driver: "codex", instanceId: "codex" },
+    { driver: "codex", instanceId: "codex", modelSlug: "gpt-6.2-sol" },
+    { driver: "codex", instanceId: "codex_local" },
     { instanceId: "magpie-codex" },
     { instanceId: "magpie-codex", modelSlug: "codex/gpt-6.2-sol" },
     { instanceId: "magpie-codearts" },
@@ -62,7 +65,7 @@ describe("ProviderInstanceIcon brand identity", () => {
     expect(html).not.toContain("rounded-full");
   });
 
-  it("preserves the existing native Codex badge on provider and model icons", () => {
+  it("removes the native Codex badge from provider and model icons", () => {
     for (const modelSlug of [undefined, "gpt-6.2-sol"]) {
       const html = render({
         instanceId: "codex_62053a26-af9b-4ae4-a7d2-e6621ddb6e1e",
@@ -71,8 +74,9 @@ describe("ProviderInstanceIcon brand identity", () => {
         accentColor: "#123456",
         ...(modelSlug === undefined ? {} : { modelSlug }),
       });
-      expect(html).toContain(">NC</span>");
-      expect(html).toContain("--provider-accent:#123456");
+      expect(html).not.toContain(">NC</span>");
+      expect(html).not.toContain("rounded-full");
+      expect(html.replace(/<[^>]+>/g, "")).toBe("");
     }
   });
 

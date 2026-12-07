@@ -31,7 +31,8 @@ vi.mock("./BrandGlyph", () => ({
 import { ProviderInstanceIcon } from "./ProviderIcon";
 
 it.each([
-  [{ provider: "codex", instanceId: "codex_local" }, null, true],
+  [{ provider: "codex", instanceId: "codex_local" }, null, false],
+  [{ provider: "codex", instanceId: "codex", modelSlug: "gpt-6.2-sol" }, null, false],
   [{ provider: "codex", instanceId: "magpie-codex", modelSlug: "codex/gpt-6.2-sol" }, null, false],
   [{ provider: "codex", instanceId: "magpie-codearts" }, "codearts", false],
   [

@@ -125,15 +125,6 @@ export function isMagpieIconIdentity(input: {
   );
 }
 
-/* Phase one keeps the existing native ChatGPT/Codex icon presentation. */
-export function preserveNativeGptIconPresentation(input: {
-  readonly driver: string | null | undefined;
-  readonly instanceId?: string | null | undefined;
-  readonly magpieKey?: string | null | undefined;
-}): boolean {
-  return input.driver === "codex" && !isMagpieIconIdentity(input);
-}
-
 export function originalMagpieIconDriver(brand: IconBrand) {
   switch (brand) {
     case "openai":

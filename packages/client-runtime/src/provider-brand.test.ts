@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   magpieSupplierBrand,
-  preserveNativeGptIconPresentation,
   resolveIconBrand,
   resolveModelFamily,
   resolveProviderBrand,
@@ -134,16 +133,4 @@ describe("resolveIconBrand", () => {
     expect(resolveIconBrand({ driver: "codex", instanceId: "magpie-codearts" })).toBe("codearts");
     expect(resolveIconBrand({ driver: "codex", instanceId: "codex" })).toBe("openai");
   });
-});
-
-it.each([
-  [{ driver: "codex" }, true],
-  [{ driver: "codex", instanceId: "codex_local" }, true],
-  [{ driver: "codex", instanceId: "magpie-codex" }, false],
-  [{ driver: "codex", instanceId: "magpie" }, false],
-  [{ driver: "codex", magpieKey: "codex" }, false],
-  [{ driver: "claudeAgent" }, false],
-  [{ driver: "openaiCompatible" }, false],
-] as const)("preserves the old icon only for native GPT in phase one: %j", (identity, expected) => {
-  expect(preserveNativeGptIconPresentation(identity)).toBe(expected);
 });
