@@ -7,6 +7,7 @@ import { resolveServerBackedAppStageLabel } from "../branding.logic";
 import { primaryServerConfigAtom } from "../state/server";
 
 export type SidebarStageBackdropVariant = "nightly" | "dev";
+export type SidebarHeaderBackdropVariant = SidebarStageBackdropVariant | "brand";
 export type EnvironmentIdentificationPillLabel = "Dev" | "Nightly";
 
 const STAGE_BACKDROP_VIEW_BOX = "0 0 8192 96";
@@ -22,6 +23,13 @@ export function resolveSidebarStageBackdropVariant(
   if (normalized === "nightly") return "nightly";
   if (normalized === "dev") return "dev";
   return null;
+}
+
+export function resolveSidebarHeaderBackdropVariant(
+  stageLabel: string,
+  mode: EnvironmentIdentificationMode = "artwork",
+): SidebarHeaderBackdropVariant {
+  return resolveSidebarStageBackdropVariant(stageLabel, mode) ?? "brand";
 }
 
 export function resolveEnvironmentIdentificationPillLabel(
@@ -51,7 +59,13 @@ export function useSidebarStageBackdropVariant(
   return resolveSidebarStageBackdropVariant(useEnvironmentStageLabel(), mode);
 }
 
-export function SidebarStageBackdrop({ variant }: { variant: SidebarStageBackdropVariant }) {
+export function useSidebarHeaderBackdropVariant(
+  mode: EnvironmentIdentificationMode,
+): SidebarHeaderBackdropVariant {
+  return resolveSidebarHeaderBackdropVariant(useEnvironmentStageLabel(), mode);
+}
+
+export function SidebarStageBackdrop({ variant }: { variant: SidebarHeaderBackdropVariant }) {
   return (
     <div
       aria-hidden
@@ -62,7 +76,8 @@ export function SidebarStageBackdrop({ variant }: { variant: SidebarStageBackdro
   );
 }
 
-function StageBackdropArt({ variant }: { variant: SidebarStageBackdropVariant }) {
+function StageBackdropArt({ variant }: { variant: SidebarHeaderBackdropVariant }) {
+  // Stable builds share the same brand blueprint as Dev; only Nightly gets the sky.
   return variant === "nightly" ? <NightlySkyArt /> : <DevBlueprintArt />;
 }
 

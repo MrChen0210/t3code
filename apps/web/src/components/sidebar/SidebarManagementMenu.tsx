@@ -1,8 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- local Chinese chrome copy */
-import { BotIcon, Link2Icon, Wand2Icon } from "lucide-react";
+import { BlocksIcon, BotIcon, ChevronDownIcon, Link2Icon, Wand2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { openManagementPage, type ManagementPageKind } from "../../managementPageBus";
-import { Button } from "../ui/button";
 
 const OPTIONS: ReadonlyArray<{
   kind: ManagementPageKind;
@@ -29,27 +28,33 @@ export function SidebarManagementMenu() {
   }, [open]);
 
   return (
-    <div className="relative shrink-0" ref={rootRef}>
-      <Button
+    <div className="relative mt-1 shrink-0" ref={rootRef}>
+      <button
         type="button"
-        variant="ghost"
-        size="icon-sm"
         aria-label="专家·技能·连接器"
         aria-haspopup="menu"
         aria-expanded={open}
-        className="[-webkit-app-region:no-drag]"
+        className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-sidebar-foreground hover:bg-sidebar-row-hover focus-visible:bg-sidebar-row-hover focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
         onClick={() => setOpen((value) => !value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") setOpen(false);
         }}
       >
-        <BotIcon className="size-3.5" />
-      </Button>
+        <BlocksIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+        <span className="min-w-0 flex-1 truncate">专家·技能·连接器</span>
+        <ChevronDownIcon
+          className={
+            open
+              ? "size-3.5 shrink-0 rotate-180 text-muted-foreground transition-transform"
+              : "size-3.5 shrink-0 text-muted-foreground transition-transform"
+          }
+        />
+      </button>
       {open ? (
         <div
           role="menu"
           aria-label="专家·技能·连接器"
-          className="absolute top-full left-0 z-50 mt-1 w-36 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+          className="absolute top-full left-0 z-50 mt-1 w-full min-w-40 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
           onKeyDown={(event) => {
             if (event.key === "Escape") setOpen(false);
           }}
