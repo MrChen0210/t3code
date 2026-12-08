@@ -247,6 +247,23 @@ export function composeExpertContext(input: ComposeExpertContextInput): Composed
 }
 
 /** A task's expert team has conflicting exclusive scopes; sending must be blocked. */
+export interface ExpertSkillPromptEntry {
+  readonly name: string;
+  readonly instructions: string;
+}
+
+/** Append the expert's effective skills after its role instructions, in stable order. */
+export function composeExpertSkillsPrompt(
+  developerPrompt: string,
+  skills: ReadonlyArray<ExpertSkillPromptEntry>,
+): string {
+  if (skills.length === 0) return developerPrompt;
+  const sections = skills.map((skill) => `## ${skill.name}\n${skill.instructions.trim()}`);
+  return [developerPrompt, "# Effective skills", ...sections]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
+}
+
 export class ExpertSelectionConflictError extends Schema.TaggedError<ExpertSelectionConflictError>()(
   "ExpertSelectionConflictError",
   {

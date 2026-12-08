@@ -31,6 +31,20 @@ export async function readMagpieAuthorizedModels(path: string): Promise<Readonly
   }
 }
 
+function hasAuthorizedModelForSupplier(
+  key: string,
+  authorizedModels: ReadonlySet<string>,
+): boolean {
+  const supplier = key.trim().toLowerCase();
+  if (!supplier) return false;
+  const prefixes = supplier === "antigravity" ? ["antigravity/", "agy-cli/"] : [supplier + "/"];
+  for (const model of authorizedModels) {
+    const id = model.toLowerCase();
+    if (prefixes.some((prefix) => id.startsWith(prefix))) return true;
+  }
+  return false;
+}
+
 export function restrictMagpieInstances(
   settings: ServerSettings,
   authorizedModels: ReadonlySet<string>,
@@ -47,7 +61,11 @@ export function restrictMagpieInstances(
     }
     if (instance.driver !== "codex") continue;
     const config = instance.config as {
-      magpie?: { legacyAggregate?: boolean; models?: ReadonlyArray<{ id?: string }> };
+      magpie?: {
+        key?: string;
+        legacyAggregate?: boolean;
+        models?: ReadonlyArray<{ id?: string }>;
+      };
     } | null;
     const magpie = config?.magpie;
     if (magpie == null) continue;
@@ -55,7 +73,13 @@ export function restrictMagpieInstances(
     const models = cached.filter(
       (model) => model?.id !== undefined && authorizedModels.has(model.id),
     );
-    if (settings.removedProviderInstances[id] || magpie.legacyAggregate || models.length === 0) {
+    const key = typeof magpie.key === "string" ? magpie.key : undefined;
+    if (
+      settings.removedProviderInstances[id] ||
+      magpie.legacyAggregate ||
+      key === undefined ||
+      !hasAuthorizedModelForSupplier(key, authorizedModels)
+    ) {
       delete providerInstances[id];
       changed = true;
     } else if (models.length !== cached.length) {

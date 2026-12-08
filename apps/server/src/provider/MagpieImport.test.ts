@@ -161,6 +161,44 @@ describe("Magpie settings reconciliation", () => {
     expect(reconcileMagpieSettings(fixture, discoveryAll, allGranted)).toEqual(cleaned);
   });
 
+  it("drops the migrated offline Codex carrier even when Codex is granted", () => {
+    const stale = withInstances({
+      "magpie-codex": {
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Codex?Magpie?",
+        enabled: true,
+        config: {
+          launchArgs: String.raw`-c "model_provider=\"magpie\"" -c "model_providers.magpie.base_url=\"http://127.0.0.1:3425/v1\""`,
+          magpie: {
+            key: "codex",
+            port: 3425,
+            state: "offline",
+            autoSync: true,
+            models: [],
+            legacyAggregate: true,
+          },
+        },
+      },
+      "magpie-codearts": split("codearts", "CodeArts", codearts.models),
+    });
+    expect(
+      Object.keys(
+        reconcileMagpieSettings(stale, discoveryAll, allGranted).providerInstances,
+      ).sort(),
+    ).toEqual(["magpie-codearts"]);
+  });
+
+  it("keeps an authorized supplier while discarding stale cached model ids", () => {
+    const cached = split("codearts", "Work", [model("codearts/old")]);
+    const cleaned = reconcileMagpieSettings(
+      withInstances({ [codeartsId]: cached }),
+      null,
+      new Set(["codearts/new"]),
+    );
+    expect(cleaned.providerInstances[codeartsId]).toBeDefined();
+    expect(readMetadata(cleaned.providerInstances[codeartsId]?.config).models).toEqual([]);
+  });
+
   it("does not restore a manually removed split from rewritten settings", () => {
     const stored = withInstances({ "magpie-codex": split("codex", "Codex", codex.models) });
     const settings = { ...stored, removedProviderInstances: { [codexId]: true } };
@@ -187,6 +225,7 @@ describe("Magpie settings reconciliation", () => {
       reconcileMagpieSettings(partial, discoveryAll, new Set()).providerInstances[codeartsId],
     ).toBeUndefined();
   });
+
   it("honors a removal until explicitly reimported", () => {
     const imported = sync(DEFAULT_SERVER_SETTINGS, discoveryAll, {
       keys: ["codearts", "doubao"],
