@@ -413,55 +413,7 @@
         color: #f5f5f5;
       }
 
-      #boot-shell {
-        position: relative;
-        overflow: hidden;
-        display: flex;
-        min-height: 100%;
-        align-items: center;
-        justify-content: center;
-        background: inherit;
-        color: inherit;
-      }
-
-      html[data-theme-selected="true"] #boot-shell {
-        background: var(--boot-background);
-        color: var(--boot-foreground);
-      }
-
-      #boot-shell-card {
-        position: relative;
-        z-index: 1;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 96px;
-        height: 96px;
-      }
-
-      #boot-shell-logo {
-        width: 64px;
-        height: 64px;
-        object-fit: contain;
-      }
-
-      #boot-shell-name {
-        position: absolute;
-        top: calc(100% + 8px);
-        width: min(360px, 80vw);
-        text-align: center;
-        font: 600 16px/1.4 system-ui;
-        letter-spacing: 0.08em;
-      }
-
-      #boot-shell-progress {
-        position: absolute;
-        top: 100%;
-        width: min(360px, 80vw);
-        text-align: center;
-        font: 13px system-ui;
-        opacity: 0.7;
-      }
+      /* startup-splash-css */
 
       /* App CSS locks body and #root scrolling once main loads, so the error screen scrolls itself. */
       #boot-shell:has(> #boot-error) {
@@ -702,14 +654,9 @@
     <title>研伴</title>
   </head>
   <body>
-    <div id="root">
-      <div id="boot-shell">
-        <div id="boot-shell-card" aria-label="研伴启动页">
-          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="研伴" />
-          <p id="boot-shell-name">研伴</p>
-          <p id="boot-shell-progress" role="status" aria-live="polite"></p>
-        </div>
-      </div>
+    <div id="root"></div>
+    <div id="boot-shell">
+      <!-- startup-splash-markup -->
     </div>
     <script>
       const migrationLabel = document.getElementById("boot-shell-progress");
@@ -719,10 +666,13 @@
           if (!migrationLabel.isConnected) return;
           try {
             const progress = await readMigrationProgress();
-            migrationLabel.textContent = progress
-              ? `Upgrading database (${progress.current} of ${progress.total})`
+            const message = progress
+              ? `正在升级数据库（${progress.current}/${progress.total}）`
               : "";
+            if (migrationLabel.textContent !== message) migrationLabel.textContent = message;
+            migrationLabel.hidden = !message;
           } catch {
+            migrationLabel.hidden = true;
             migrationLabel.textContent = "";
           }
           if (migrationLabel.isConnected) setTimeout(updateMigrationProgress, 1000);

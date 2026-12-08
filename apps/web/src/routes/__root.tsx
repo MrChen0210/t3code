@@ -27,6 +27,7 @@ import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
+import { StartupReady } from "../components/StartupReady";
 import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
 import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
@@ -122,6 +123,7 @@ export const Route = createRootRoute({
 function RootRouteNotFoundView() {
   return (
     <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6">
+      <StartupReady />
       <div className="flex max-w-sm flex-col items-center gap-4 text-center">
         <h1 className="text-lg font-medium text-foreground">
           <T>Page not found</T>
@@ -169,25 +171,32 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
-  if (pathname === GUEST_PAGE_PATH) return <Outlet />;
-
   if (
+    pathname === GUEST_PAGE_PATH ||
     pathname === "/pair" ||
     pathname === "/connect" ||
     pathname === "/connect-agent" ||
     pathname === "/approve-agent"
   ) {
-    return <Outlet />;
+    return (
+      <StartupReady>
+        <Outlet />
+      </StartupReady>
+    );
   }
 
   // Handle links before onboarding redirects lose them.
   if (hostedPromptLinkLanding !== null) {
-    return hostedPromptLinkLanding;
+    return <StartupReady>{hostedPromptLinkLanding}</StartupReady>;
   }
 
   const isWelcome = pathname === "/welcome";
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
-    return <Outlet />;
+    return (
+      <StartupReady>
+        <Outlet />
+      </StartupReady>
+    );
   }
 
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
@@ -232,15 +241,16 @@ function RootRouteBranch() {
     <>
       <ChatGptWelcomeCoordinator />
       {isWelcome ? (
-        <>
+        <StartupReady>
           {appHosts}
           {appShell}
-        </>
+        </StartupReady>
       ) : (
         <FirstRunGate
           enabled={primaryEnvironmentAuthenticated}
           hostedStatic={authGateState.status === "hosted-static"}
         >
+          <StartupReady />
           {appHosts}
           {primaryEnvironmentAuthenticated ? (
             <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
@@ -264,6 +274,7 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
 
   return (
     <StandalonePage>
+      <StartupReady />
       <StandalonePageHeader title={gt`Something went wrong.`} description={message} />
 
       <div className="mt-5 flex flex-wrap gap-2">

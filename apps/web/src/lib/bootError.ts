@@ -261,6 +261,11 @@ export function showBootError(error: unknown) {
   console.error("T3 Code failed to start.", error);
   const bootShell = document.getElementById("boot-shell");
   if (!bootShell) return;
+  if (bootShell.hasAttribute("data-leaving")) {
+    bootShell.removeAttribute("data-leaving");
+    bootShell.removeAttribute("aria-hidden");
+    for (const animation of bootShell.getAnimations()) animation.cancel();
+  }
 
   const bridge = window.desktopBridge;
   const environment = readEnvironment(bridge);

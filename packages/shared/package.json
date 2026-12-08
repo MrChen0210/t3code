@@ -55,6 +55,10 @@
       "types": "./src/themeCss.ts",
       "import": "./src/themeCss.ts"
     },
+    "./startupSplash": {
+      "types": "./src/startupSplash.ts",
+      "import": "./src/startupSplash.ts"
+    },
     "./mobileTheme": {
       "types": "./src/mobileTheme.ts",
       "import": "./src/mobileTheme.ts"
