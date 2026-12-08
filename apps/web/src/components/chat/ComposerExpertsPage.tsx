@@ -322,6 +322,16 @@ export function ComposerExpertsPage({
         {isExpertSelected(expert.id) ? <span className="text-xs">已选</span> : null}
       </span>
       <span className="mt-2 line-clamp-2 text-xs text-muted-foreground">{expert.description}</span>
+      {expert.connectorRefs && expert.connectorRefs.length > 0 ? (
+        <span className="mt-1 text-2xs text-muted-foreground">
+          推荐连接器：{expert.connectorRefs.join("、")}（仅推荐，不自动授权）
+        </span>
+      ) : null}
+      {expert.skillRefs && expert.skillRefs.length > 0 ? (
+        <span className="text-2xs text-muted-foreground">
+          推荐技能：{expert.skillRefs.join("、")}
+        </span>
+      ) : null}
     </button>
   );
 

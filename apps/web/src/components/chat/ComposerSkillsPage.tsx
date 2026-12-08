@@ -115,8 +115,8 @@ export function ComposerSkillsPage({
   environmentId,
   projectId,
   threadId: _threadId,
-  threadOverrides: _threadOverrides,
-  onSetThreadToolOverrides: _onSetThreadToolOverrides,
+  threadOverrides,
+  onSetThreadToolOverrides,
   skills,
   pickFolder,
   pickSkillArchive,
@@ -446,6 +446,44 @@ export function ComposerSkillsPage({
           <DialogTitle>技能管理</DialogTitle>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="border-b border-border/60 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-medium">本会话有效技能</span>
+              <span className="text-muted-foreground">
+                已导入 {new Set(skills.map((skill) => skill.name)).size} · 本会话有效{" "}
+                {
+                  [...new Set(skills.map((skill) => skill.name))].filter(
+                    (name) => (threadOverrides?.skills?.[name] ?? true) !== false,
+                  ).length
+                }
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {[...new Set(skills.map((skill) => skill.name))].sort().map((name) => {
+                const enabled = (threadOverrides?.skills?.[name] ?? true) !== false;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={enabled}
+                    className="rounded border border-border px-2 py-0.5 text-2xs hover:bg-accent/40"
+                    disabled={onSetThreadToolOverrides === undefined}
+                    onClick={() =>
+                      void onSetThreadToolOverrides?.({
+                        ...threadOverrides,
+                        skills: { ...threadOverrides?.skills, [name]: !enabled },
+                      })
+                    }
+                  >
+                    {name} · {enabled ? "本会话启用" : "本会话停用"}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-2xs text-muted-foreground">
+              启停仅影响本会话，写入 ThreadToolOverrides；重开会话按该覆盖恢复，清除覆盖回到默认。
+            </p>
+          </div>
           {view === "install" ? (
             <SkillsInstallPage
               environmentId={environmentId}
