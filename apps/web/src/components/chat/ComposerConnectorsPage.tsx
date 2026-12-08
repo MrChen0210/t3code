@@ -155,6 +155,17 @@ export function ComposerConnectorsPage({
                     <dd>{statusLabel(selected)}</dd>
                     <dt className="text-muted-foreground">权限</dt>
                     <dd data-testid="muse-access">{accessLabel(selected)}</dd>
+                    {selected.access === "read-only" ? (
+                      <>
+                        <dt className="text-muted-foreground">只读工具</dt>
+                        <dd data-testid="muse-read-only-tools">
+                          {selected.readOnlyTools === undefined ||
+                          selected.readOnlyTools.length === 0
+                            ? "未声明（本会话无可用工具）"
+                            : selected.readOnlyTools.join("、")}
+                        </dd>
+                      </>
+                    ) : null}
                     <dt className="text-muted-foreground">作用域</dt>
                     <dd>{scopeLabel(selected)}</dd>
                     <dt className="text-muted-foreground">传输</dt>

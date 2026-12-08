@@ -8,6 +8,7 @@ import { ComposerConnectorsPage } from "./ComposerConnectorsPage";
 const connector: ConnectorView = {
   id: "readonly-example",
   access: "read-only",
+  readOnlyTools: ["lookup_docs"],
   name: "只读连接器",
   summary: "只读 MCP 服务器",
   category: "MCP",

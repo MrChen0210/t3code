@@ -55,19 +55,23 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
     );
   return {
     servers: Object.fromEntries(
-      Object.entries(servers).map(([name, { enabled, transport }]) => [
+      Object.entries(servers).map(([name, { enabled, access, readOnlyTools, transport }]) => [
         name,
         transport === undefined
-          ? { enabled }
+          ? { enabled, access, ...(readOnlyTools === undefined ? {} : { readOnlyTools }) }
           : transport.type === "stdio"
             ? {
                 enabled,
+                access,
+                ...(readOnlyTools === undefined ? {} : { readOnlyTools }),
                 command: transport.command,
                 args: transport.args,
                 env: values(transport.env),
               }
             : {
                 enabled,
+                access,
+                ...(readOnlyTools === undefined ? {} : { readOnlyTools }),
                 url: transport.url,
                 headers: values(transport.headers),
                 ...(transport.oauth === undefined
@@ -97,6 +101,7 @@ type McpValue =
 interface McpServerInput {
   readonly enabled?: boolean;
   readonly access?: "read-only" | "read-write";
+  readonly readOnlyTools?: ReadonlyArray<string>;
   readonly command?: string;
   readonly args?: ReadonlyArray<string>;
   readonly env?: { readonly [name: string]: McpValue };
@@ -204,6 +209,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   return {
     enabled: server.enabled ?? true,
     access: server.access ?? "read-write",
+    ...(server.readOnlyTools === undefined ? {} : { readOnlyTools: server.readOnlyTools }),
     transport:
       server.command === undefined
         ? { type: "http" as const, url: server.url!, headers: variables, ...oauth }
@@ -237,6 +243,7 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
   return {
     enabled: server.enabled ?? true,
     access: inherited.access,
+    ...(inherited.readOnlyTools === undefined ? {} : { readOnlyTools: inherited.readOnlyTools }),
   } satisfies McpServerProjectOverride;
 });
 

@@ -12,6 +12,7 @@ import { resolveAgentTools } from "./resolveAgentTools.ts";
 const readServer: McpServerConfig = {
   enabled: true,
   access: "read-only",
+  readOnlyTools: ["lookup"],
   transport: { type: "http", url: "https://example.com/mcp", headers: [] },
 };
 const writeServer: McpServerConfig = {
@@ -36,6 +37,12 @@ describe("resolved MCP access levels", () => {
     expect(access.get("read")).toBe("read-only");
     expect(access.get("write")).toBe("read-write");
     expect(access.get("unknown")).toBe("read-write");
+    const readOnlyTools = new Map(
+      tools.servers.map((server) => [server.name, server.readOnlyTools]),
+    );
+    expect(readOnlyTools.get("read")).toEqual(["lookup"]);
+    expect(readOnlyTools.get("write")).toBeUndefined();
+    expect(readOnlyTools.get("unknown")).toBeUndefined();
   });
 
   it("thread overrides can enable only the read-only server", () => {

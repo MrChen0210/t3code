@@ -24,6 +24,8 @@ export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
 export interface McpGatewayUpstream {
   readonly name: ResolvedMcpServer["name"];
   readonly access: ResolvedMcpServer["access"];
+  /** Tools a read-only session may run; absent or empty grants none. */
+  readonly readOnlyTools?: ReadonlyArray<string>;
   readonly transport: McpHttpTransport;
 }
 
@@ -103,7 +105,12 @@ export class McpGateway extends Context.Service<
 
 const asUpstream = (server: ResolvedMcpServer): McpGatewayUpstream | undefined =>
   server.transport.type === "http" && parseCredentialDestination(server.transport.url) !== undefined
-    ? { name: server.name, access: server.access, transport: server.transport }
+    ? {
+        name: server.name,
+        access: server.access,
+        ...(server.readOnlyTools === undefined ? {} : { readOnlyTools: server.readOnlyTools }),
+        transport: server.transport,
+      }
     : undefined;
 
 /**
@@ -118,6 +125,7 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
   return {
     name: server.name,
     access: server.access,
+    ...(server.readOnlyTools === undefined ? {} : { readOnlyTools: server.readOnlyTools }),
     transport: { ...server.transport, oauth: publicClient },
   };
 };
@@ -179,6 +187,7 @@ const make = Effect.gen(function* () {
       servers.push({
         name: server.name,
         access: server.access,
+        ...(server.readOnlyTools === undefined ? {} : { readOnlyTools: server.readOnlyTools }),
         transport: {
           type: "http",
           url: `${input.endpoint}/up/${server.name}`,

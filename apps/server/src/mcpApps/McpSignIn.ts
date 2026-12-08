@@ -432,6 +432,7 @@ const make = Effect.gen(function* () {
       .map(([name, config]) => ({
         name,
         access: config.access,
+        ...(config.readOnlyTools === undefined ? {} : { readOnlyTools: config.readOnlyTools }),
         transport: config.transport,
       }))
       .toSorted((left, right) => left.name.localeCompare(right.name));

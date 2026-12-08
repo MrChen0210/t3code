@@ -35,6 +35,9 @@ export function resolveAgentTools(
       name,
       transport: server.transport,
       access: server.access ?? "read-write",
+      ...(server.readOnlyTools === undefined || server.readOnlyTools.length === 0
+        ? {}
+        : { readOnlyTools: server.readOnlyTools }),
     }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   return agentTools(servers, effective.disabledSkills);
@@ -84,6 +87,9 @@ export function listAgentTools(input: {
         settingsEnabled: server.enabled,
         enabled: effective.mcpServers[name]!.enabled,
         access: server.access,
+        ...(server.readOnlyTools === undefined || server.readOnlyTools.length === 0
+          ? {}
+          : { readOnlyTools: server.readOnlyTools }),
       };
     })
     .toSorted(byName);

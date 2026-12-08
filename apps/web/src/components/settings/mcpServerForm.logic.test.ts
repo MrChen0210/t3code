@@ -34,6 +34,12 @@ describe("MCP server form", () => {
     });
   });
 
+  it("keeps read-only tools through an edit", () => {
+    const withTools: McpServerConfig = { ...saved, readOnlyTools: ["lookup", "search"] };
+    const draft = draftOf("tracker", withTools.transport, withTools.readOnlyTools);
+    expect(configOf(draft, withTools)).toEqual(withTools);
+  });
+
   it("keeps arguments exactly unless they're edited", () => {
     const args = ["--label", "", "two\nlines"];
     const draft = draftOf("notes", { type: "stdio", command: "notes-mcp", args, env: [] });

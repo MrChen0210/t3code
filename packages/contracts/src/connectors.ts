@@ -18,6 +18,8 @@ export const ConnectorView = Schema.Struct({
   transportType: Schema.NullOr(Schema.Literals(["stdio", "http"])),
   configScope: Schema.Literals(["global", "project"]),
   access: Schema.Literals(["read-only", "read-write"]),
+  /** Tools its read-only mode may run, as its manifest declares them. */
+  readOnlyTools: Schema.optionalKey(Schema.Array(Schema.String)),
   connectionStatus: ConnectorConnectionStatus,
   enabled: Schema.Boolean,
   effectiveSource: Schema.Literals(["global", "project", "task", "default"]),

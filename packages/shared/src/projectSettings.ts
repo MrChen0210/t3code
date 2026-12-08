@@ -217,6 +217,7 @@ function mergeProjectMcpServers(
       merged[name] = {
         enabled: entry.enabled,
         access: entry.access,
+        ...(entry.readOnlyTools === undefined ? {} : { readOnlyTools: entry.readOnlyTools }),
         transport: entry.transport,
       };
       continue;

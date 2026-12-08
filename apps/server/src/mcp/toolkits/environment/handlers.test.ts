@@ -137,6 +137,7 @@ it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it
       servers: {
         linear: {
           enabled: true,
+          access: "read-write",
           url: "https://mcp.linear.app/mcp",
           headers: { Authorization: { stored: true }, "X-Team": "${LINEAR_TEAM}" },
           oauth: { clientId: "lin-client", clientSecret: { stored: true } },
@@ -227,15 +228,16 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
       .handle("t3_mcp_server_update", { projectId, name: "docs", server: { enabled: false } })
       .pipe(Stream.unwrap, Stream.runCollect);
 
-    expect(saved).toEqual([projectId, "docs", { enabled: false }]);
+    expect(saved).toEqual([projectId, "docs", { enabled: false, access: "read-write" }]);
     expect(result.at(-1)?.result).toEqual({
       servers: {
         linear: {
           enabled: true,
+          access: "read-write",
           url: "https://mcp.linear.app/mcp",
           headers: { Authorization: { stored: true } },
         },
-        docs: { enabled: false },
+        docs: { enabled: false, access: "read-write" },
       },
     });
   }).pipe(

@@ -157,6 +157,10 @@ export function buildConnectorViews(input: ConnectorViewInput): ReadonlyArray<Co
       transportType: transport?.type ?? null,
       configScope: projectConfig?.transport !== undefined ? "project" : "global",
       access: projectConfig?.access ?? globalConfig?.access ?? "read-write",
+      ...(() => {
+        const readOnlyTools = projectConfig?.readOnlyTools ?? globalConfig?.readOnlyTools;
+        return readOnlyTools === undefined ? {} : { readOnlyTools };
+      })(),
       connectionStatus: unavailable
         ? "unavailable"
         : error

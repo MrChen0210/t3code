@@ -67,6 +67,17 @@ export const gatewayStillAllows = (
     (candidate) => candidate.name === upstream.name,
   );
   if (server?.transport.type !== "http") return false;
+  // Access and declared read-only tools guard what the relay lets through, so a change to either
+  // has to end the route rather than leave an old, wider policy in place.
+  if (server.access !== upstream.access) return false;
+  const beforeTools = server.readOnlyTools ?? [];
+  const afterTools = upstream.readOnlyTools ?? [];
+  if (
+    beforeTools.length !== afterTools.length ||
+    beforeTools.some((tool, index) => tool !== afterTools[index])
+  ) {
+    return false;
+  }
   // The whole effective configuration, secrets included: a rotated or removed header or client
   // secret ends the route just as a new address does, so a route never outlives its credentials.
   // Routes hold the expanded config sessions use; settings keep the `${NAME}` references.
@@ -88,6 +99,11 @@ export const gatewayCandidate = (
     (candidate) => candidate.name === name,
   );
   return server?.transport.type === "http"
-    ? { name: server.name, access: server.access, transport: server.transport }
+    ? {
+        name: server.name,
+        access: server.access,
+        ...(server.readOnlyTools === undefined ? {} : { readOnlyTools: server.readOnlyTools }),
+        transport: server.transport,
+      }
     : undefined;
 };

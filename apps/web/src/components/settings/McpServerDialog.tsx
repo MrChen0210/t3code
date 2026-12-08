@@ -85,7 +85,7 @@ function initialDraft(mode: Mode): McpServerDraft {
     case "add":
       return draftOf("");
     case "edit":
-      return draftOf(mode.name, mode.config.transport);
+      return draftOf(mode.name, mode.config.transport, mode.config.readOnlyTools);
     case "import":
       return draftOf(mode.name, mode.server.transport);
   }
