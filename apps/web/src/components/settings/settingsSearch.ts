@@ -1000,6 +1000,13 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "close-behavior",
+    title: msg("Close window behavior"),
+    to: "/settings/general",
+    searchTerms: [msg("close button quit tray minimize remember")],
+    desktopOnly: true,
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",

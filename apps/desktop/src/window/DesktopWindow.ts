@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The Windows close-button path must stop the resource monitor before quitting.
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -8,6 +9,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
+import * as NodeChildProcess from "node:child_process";
 
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
@@ -62,6 +64,35 @@ class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyE
 ) {
   override get message(): string {
     return "Could not copy the context-menu image.";
+  }
+}
+
+class MainWindowCloseDialogError extends Schema.TaggedError<MainWindowCloseDialogError>()(
+  "MainWindowCloseDialogError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not ask how to close the main window.";
+  }
+}
+
+function resolveAppForQuitListener(): Electron.App | null {
+  try {
+    return Electron.app ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveHasNativeCloseBehavior(): boolean {
+  try {
+    return (
+      typeof Electron.Tray === "function" &&
+      typeof Electron.dialog?.showMessageBox === "function" &&
+      typeof Electron.Menu?.buildFromTemplate === "function"
+    );
+  } catch {
+    return false;
   }
 }
 // Match --workspace-topbar-height in apps/web/src/index.css; native macOS buttons stay 14 points at any zoom.
@@ -469,6 +500,133 @@ export const make = Effect.gen(function* () {
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
+  let tray: Electron.Tray | null = null;
+  let mainWindowIconPath: string | null = null;
+  let allowMainWindowClose = false;
+  let closeDialogPending = false;
+
+  const destroyTray = () => {
+    if (tray === null) return;
+    tray.destroy();
+    tray = null;
+  };
+
+  const quitFromCloseBehavior = () => {
+    allowMainWindowClose = true;
+    destroyTray();
+    try {
+      const killer = NodeChildProcess.spawn("taskkill", ["/IM", "t3-resource-monitor.exe", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+      });
+      killer.on("error", () => undefined);
+      killer.unref();
+    } catch {}
+    void runPromise(electronApp.quit);
+  };
+
+  const showMainWindow = (window: Electron.BrowserWindow) => {
+    void runPromise(revealMain(window));
+  };
+
+  const ensureTray = (window: Electron.BrowserWindow) => {
+    if (tray !== null) return;
+    tray = new Electron.Tray(
+      mainWindowIconPath === null ? Electron.nativeImage.createEmpty() : mainWindowIconPath,
+    );
+    tray.setToolTip("研伴");
+    tray.setContextMenu(
+      Electron.Menu.buildFromTemplate([
+        { label: "打开研伴", click: () => showMainWindow(window) },
+        { type: "separator" },
+        { label: "退出研伴", click: () => quitFromCloseBehavior() },
+      ]),
+    );
+    tray.on("click", () => showMainWindow(window));
+    tray.on("double-click", () => showMainWindow(window));
+  };
+
+  const applyCloseBehavior = (window: Electron.BrowserWindow, behavior: "tray" | "exit") => {
+    if (behavior === "exit") {
+      quitFromCloseBehavior();
+      return;
+    }
+    ensureTray(window);
+    window.hide();
+  };
+
+  const handleMainWindowClose = Effect.fn("desktop.window.handleMainWindowClose")(function* (
+    window: Electron.BrowserWindow,
+  ) {
+    if (allowMainWindowClose || (yield* Ref.get(desktopState.quitting))) return;
+    const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+    const settings = Option.match(yield* clientSettings.get, {
+      onNone: () => DEFAULT_CLIENT_SETTINGS,
+      onSome: (value) => value,
+    });
+    const behavior = settings.closeBehavior;
+    if (behavior === "tray" || behavior === "exit") {
+      applyCloseBehavior(window, behavior);
+      return;
+    }
+    if (closeDialogPending) return;
+    closeDialogPending = true;
+    const result = yield* Effect.tryPromise({
+      try: () =>
+        Electron.dialog.showMessageBox(window, {
+          type: "question",
+          title: "关闭研伴",
+          message: "要退出研伴，还是最小化到系统托盘？",
+          detail: "最小化到系统托盘后，研伴、任务与 Muse 总控会继续运行。",
+          buttons: ["退出研伴", "最小化到系统托盘"],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+          checkboxLabel: "记住我的选择，下次不再询问",
+          checkboxChecked: false,
+        }),
+      catch: (cause) => new MainWindowCloseDialogError({ cause }),
+    }).pipe(
+      Effect.catch((error) =>
+        logWindowWarning("failed to show close behavior dialog", {
+          message: error.message,
+        }).pipe(Effect.as(null)),
+      ),
+    );
+    closeDialogPending = false;
+    if (result === null) {
+      applyCloseBehavior(window, "tray");
+      return;
+    }
+    const nextBehavior: "exit" | "tray" = result.response === 0 ? "exit" : "tray";
+    if (result.checkboxChecked) {
+      yield* clientSettings
+        .set({ ...settings, closeBehavior: nextBehavior })
+        .pipe(
+          Effect.catch((error) =>
+            logWindowWarning("failed to persist close behavior", { message: error.message }),
+          ),
+        );
+    }
+    applyCloseBehavior(window, nextBehavior);
+  });
+
+  const allowCloseOnAppQuit = () => {
+    allowMainWindowClose = true;
+  };
+
+  const hasNativeCloseBehavior = resolveHasNativeCloseBehavior();
+  const appForQuitListener = resolveAppForQuitListener();
+  if (appForQuitListener !== null && typeof appForQuitListener.on === "function") {
+    appForQuitListener.on("before-quit", allowCloseOnAppQuit);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (typeof appForQuitListener?.removeListener === "function") {
+          appForQuitListener.removeListener("before-quit", allowCloseOnAppQuit);
+        }
+      }),
+    );
+  }
 
   const dismissConnectingSplash = Effect.gen(function* () {
     const splash = yield* Ref.getAndSet(splashWindowRef, Option.none());
@@ -508,6 +666,7 @@ export const make = Effect.gen(function* () {
     yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
     const iconPaths = yield* assets.iconPaths;
+    mainWindowIconPath = Option.getOrNull(iconPaths.ico) ?? Option.getOrNull(iconPaths.png) ?? null;
     const iconOption = getIconOption(iconPaths, environment.platform);
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
@@ -939,8 +1098,12 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    window.on("close", () => {
+    window.on("close", (event: Electron.Event | undefined) => {
       runFork(flushBoundsPersist);
+      if (allowMainWindowClose) return;
+      if (!hasNativeCloseBehavior) return;
+      event?.preventDefault();
+      void runPromise(handleMainWindowClose(window));
     });
 
     if (environment.platform === "darwin") {
@@ -1142,7 +1305,12 @@ export const make = Effect.gen(function* () {
         remoteRequestHeaderOwner = null;
         detachRemoteRequestHeaders();
       }
+      destroyTray();
       void runPromise(electronWindow.clearMain(Option.some(window)));
+    });
+
+    window.on("session-end", () => {
+      allowMainWindowClose = true;
     });
 
     return Option.some(window);
