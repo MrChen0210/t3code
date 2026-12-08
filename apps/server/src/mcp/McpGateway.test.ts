@@ -12,6 +12,7 @@ import {
   ProviderThreadId,
   type ResolvedMcpServer,
   RunId,
+  type ThreadToolOverrides,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -246,13 +247,18 @@ const registry = Layer.succeed(
   }),
 );
 
+/** Per-thread switches a test can change while a routed session stays alive. */
+const threadToolOverrides = new Map<ThreadId, ThreadToolOverrides>();
+
 const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
-  getThreadShell: (threadId) =>
-    Effect.succeed(
-      threadId === threadA || threadId === threadB
-        ? ({ projectId: null, toolOverrides: undefined } as never)
-        : null,
-    ),
+  getThreadShell: (threadId) => {
+    if (threadId !== threadA && threadId !== threadB) return Effect.succeed(null);
+    const toolOverrides = threadToolOverrides.get(threadId);
+    return Effect.succeed({
+      projectId: null,
+      ...(toolOverrides === undefined ? {} : { toolOverrides }),
+    } as never);
+  },
   getThreadRecords: () =>
     Effect.succeed({
       runs: [
@@ -867,4 +873,120 @@ it.live("filters a read-only connector's tools by its manifest and refuses undec
     });
     assert.include(yield* Effect.promise(() => write.text()), '"text":"done"');
   }).pipe(Effect.scoped),
+);
+
+it.live(
+  "rejects stale tools/call after a thread disables its read-only connector, leaving other threads unaffected",
+  () =>
+    Effect.gen(function* () {
+      const { services, gateway, upstream, logs } = yield* setup;
+      const readOnlyLogs: ResolvedMcpServer = {
+        ...logs,
+        access: "read-only",
+        readOnlyTools: ["echo"],
+      };
+      threadToolOverrides.set(threadA, { mcpServers: { logs: true } });
+      threadToolOverrides.set(threadB, { mcpServers: { logs: true } });
+      const routeFor = (threadId: ThreadId, credentialId: string, bearer: string) =>
+        gateway.route({
+          enabled: true,
+          providerInstanceId: claude,
+          threadId,
+          credentialId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: `Bearer ${bearer}`,
+          tools: agentTools([readOnlyLogs], []),
+        });
+      yield* routeFor(threadA, "credential-a", "session-a");
+      yield* routeFor(threadB, "credential-b", "session-b");
+      const { handler } = yield* handlerFor(services, {
+        enabled: true,
+        servers: [readOnlyLogs],
+      });
+      yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+      yield* call(handler, "/mcp/up/logs", { bearer: "session-b" });
+
+      const listed = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-a",
+        body: rpc("tools/list", 2),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+      assert.strictEqual(listed.status, 200);
+      const listPayload = JSON.parse(yield* Effect.promise(() => listed.text())) as {
+        result: { tools: ReadonlyArray<{ name: string }> };
+      };
+      assert.deepStrictEqual(
+        listPayload.result.tools.map((tool) => tool.name),
+        ["echo"],
+      );
+
+      const allowed = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-a",
+        body: rpc("tools/call", 3, { name: "echo" }),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+      assert.include(yield* Effect.promise(() => allowed.text()), '"text":"done"');
+
+      // The thread's own switch is turned off, as the connector manager's revoke does. The
+      // agent still holds the old tools/list entry, but its next direct call must not reach the
+      // upstream. Thread B keeps its own switch and keeps working.
+      threadToolOverrides.set(threadA, { mcpServers: { logs: false } });
+      const hitsBeforeStaleCall = upstream.hits.length;
+      const stale = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-a",
+        body: rpc("tools/call", 4, { name: "echo" }),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+      assert.strictEqual(stale.status, 404);
+      assert.strictEqual(upstream.hits.length, hitsBeforeStaleCall);
+
+      const otherList = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-b",
+        body: rpc("tools/list", 5),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+      assert.strictEqual(otherList.status, 200);
+      const otherPayload = JSON.parse(yield* Effect.promise(() => otherList.text())) as {
+        result: { tools: ReadonlyArray<{ name: string }> };
+      };
+      assert.deepStrictEqual(
+        otherPayload.result.tools.map((tool) => tool.name),
+        ["echo"],
+      );
+      const otherCall = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-b",
+        body: rpc("tools/call", 6, { name: "echo" }),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+      assert.include(yield* Effect.promise(() => otherCall.text()), '"text":"done"');
+
+      // Re-enabling works, then revoking the session credential is also enforced before any
+      // upstream traffic, with thread B still unaffected.
+      threadToolOverrides.set(threadA, { mcpServers: { logs: true } });
+      const reenabled = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-a",
+        body: rpc("tools/call", 7, { name: "echo" }),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+      assert.include(yield* Effect.promise(() => reenabled.text()), '"text":"done"');
+
+      yield* gateway.revokeCredential("credential-a");
+      const hitsBeforeRevokedCall = upstream.hits.length;
+      const revoked = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-a",
+        body: rpc("tools/call", 8, { name: "echo" }),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+      assert.strictEqual(revoked.status, 404);
+      assert.strictEqual(upstream.hits.length, hitsBeforeRevokedCall);
+
+      const stillWorks = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-b",
+        body: rpc("tools/call", 9, { name: "echo" }),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+      assert.include(yield* Effect.promise(() => stillWorks.text()), '"text":"done"');
+      threadToolOverrides.delete(threadA);
+      threadToolOverrides.delete(threadB);
+    }).pipe(Effect.scoped),
 );
