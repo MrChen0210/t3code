@@ -10,6 +10,7 @@ import {
 } from "./MuseAuth.ts";
 import {
   handleMuseRequest,
+  MuseGatewayError,
   pickTailscaleAddress,
   type MuseGateway,
   type MuseThreadProgress,
@@ -69,10 +70,23 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
           usageLimits: "unavailable",
         },
       ],
+      commands: [],
     }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => progress,
     sendMessage: async () => undefined,
+    switchModel: async (input) => ({
+      threadId: input.threadId,
+      projectId: progress.projectId,
+      title: progress.title,
+      visible: true,
+      previousModelSelection: { instanceId: "codex", model: "gpt" } as never,
+      modelSelection: { instanceId: input.providerInstanceId, model: input.model } as never,
+      messageSent: input.message !== undefined,
+      run: progress.run,
+      messageCount: 2,
+      runCount: 1,
+    }),
     interrupt: async () => undefined,
     ...overrides,
   };
@@ -352,6 +366,173 @@ describe("Muse thread route ids", () => {
     });
     expect(interrupt.result.status).toBe(202);
     expect(interrupted).toEqual([realThreadId]);
+  });
+
+  it("switches an existing thread in place and returns JSON", async () => {
+    const switched: Array<unknown> = [];
+    const gate = gateway({
+      switchModel: async (input) => {
+        switched.push(input);
+        return {
+          threadId: input.threadId,
+          projectId: "project-1",
+          title: "Thread 1",
+          visible: true,
+          previousModelSelection: { instanceId: "codex", model: "gpt" } as never,
+          modelSelection: {
+            instanceId: input.providerInstanceId,
+            model: input.model,
+            options: input.modelOptions,
+          } as never,
+          messageSent: true,
+          run: { status: "queued", ordinal: 2 },
+          messageCount: 2,
+          runCount: 2,
+        };
+      },
+    });
+    const body = JSON.stringify({
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+      message: " Continue ",
+    });
+    const { result, audit } = await call({
+      request: signed({
+        method: "POST",
+        path: `/muse/v1/threads/${realThreadId}/switch-model`,
+        body,
+      }),
+      gate,
+    });
+
+    expect(result.status).toBe(202);
+    expect(switched[0]).toMatchObject({
+      threadId: realThreadId,
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+      message: "Continue",
+    });
+    expect(result.body).toMatchObject({
+      threadId: realThreadId,
+      messageSent: true,
+      run: { status: "queued", ordinal: 2 },
+      modelSelection: {
+        instanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        options: [{ id: "reasoningEffort", value: "max" }],
+      },
+    });
+    expect(audit.at(-1)).toMatchObject({
+      action: "thread.switch-model",
+      threadId: realThreadId,
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      result: "accepted",
+    });
+  });
+
+  it("supports switching the model without sending a message", async () => {
+    const gate = gateway({
+      switchModel: async (input) => ({
+        threadId: input.threadId,
+        projectId: "project-1",
+        title: "Thread 1",
+        visible: true,
+        previousModelSelection: { instanceId: "codex", model: "gpt" } as never,
+        modelSelection: { instanceId: input.providerInstanceId, model: input.model } as never,
+        messageSent: false,
+        run: { status: "completed", ordinal: 1 },
+        messageCount: 1,
+        runCount: 1,
+      }),
+    });
+    const body = JSON.stringify({
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      modelOptions: [],
+    });
+    const { result } = await call({
+      request: signed({
+        method: "POST",
+        path: `/muse/v1/threads/${realThreadId}/switch-model`,
+        body,
+      }),
+      gate,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ messageSent: false });
+  });
+
+  it("rejects malformed switch-model requests with JSON and no dispatch", async () => {
+    let calls = 0;
+    const gate = gateway({
+      switchModel: async () => {
+        calls += 1;
+        return progress as never;
+      },
+    });
+    for (const [body, code] of [
+      [JSON.stringify({ providerInstanceId: "codex" }), "invalidRequest"],
+      [
+        JSON.stringify({ providerInstanceId: "codex", model: "gpt", message: "  " }),
+        "invalidRequest",
+      ],
+      [
+        JSON.stringify({
+          providerInstanceId: "codex",
+          model: "gpt",
+          modelOptions: [{ id: "reasoningEffort", value: 3 }],
+        }),
+        "invalidModelOptions",
+      ],
+    ] as const) {
+      const { result } = await call({
+        request: signed({
+          method: "POST",
+          path: `/muse/v1/threads/${realThreadId}/switch-model`,
+          body,
+        }),
+        gate,
+      });
+      expect(result.status).toBe(400);
+      expect(result.body).toMatchObject({ error: { code } });
+    }
+    expect(calls).toBe(0);
+  });
+
+  it("returns the current run status in a JSON threadBusy response", async () => {
+    const gate = gateway({
+      switchModel: async () => {
+        throw new MuseGatewayError(
+          "threadBusy",
+          "Thread is running.",
+          "Wait for the run to finish.",
+          409,
+          { threadId: realThreadId, run: { status: "running", ordinal: 3 } },
+        );
+      },
+    });
+    const body = JSON.stringify({
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+    });
+    const { result } = await call({
+      request: signed({
+        method: "POST",
+        path: `/muse/v1/threads/${realThreadId}/switch-model`,
+        body,
+      }),
+      gate,
+    });
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({
+      error: {
+        code: "threadBusy",
+        details: { threadId: realThreadId, run: { status: "running", ordinal: 3 } },
+      },
+    });
   });
 
   it("decodes URL-encoded colons and rejects invalid encoding or unknown actions", async () => {

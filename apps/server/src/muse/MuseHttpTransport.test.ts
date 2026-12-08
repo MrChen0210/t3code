@@ -30,10 +30,22 @@ const progress: MuseThreadProgress = {
 
 function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
   return {
-    capabilities: async () => ({ projects: [], providers: [] }),
+    capabilities: async () => ({ projects: [], providers: [], commands: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => progress,
     sendMessage: async () => undefined,
+    switchModel: async (input) => ({
+      threadId: input.threadId,
+      projectId: progress.projectId,
+      title: progress.title,
+      visible: true,
+      previousModelSelection: { instanceId: "codex", model: "gpt" } as never,
+      modelSelection: { instanceId: input.providerInstanceId, model: input.model } as never,
+      messageSent: input.message !== undefined,
+      run: progress.run,
+      messageCount: 0,
+      runCount: 0,
+    }),
     interrupt: async () => undefined,
     ...overrides,
   };
@@ -160,7 +172,7 @@ describe("Muse raw HTTP transport", () => {
       headers: sign({ method: "GET", path: "/muse/v1/capabilities" }),
     });
     expect(capabilities.status).toBe(200);
-    expect(await capabilities.json()).toEqual({ projects: [], providers: [] });
+    expect(await capabilities.json()).toEqual({ projects: [], providers: [], commands: [] });
 
     const body = JSON.stringify({
       clientRequestId: "client-request-123",
@@ -182,6 +194,55 @@ describe("Muse raw HTTP transport", () => {
     expect(await created.json()).toEqual({ threadId: "thread-1" });
     expect(creates).toBe(1);
     expect(audits.some((line) => line.action === "http" && line.status === 202)).toBe(true);
+  });
+
+  it("switches an existing thread's model over signed HTTP", async () => {
+    const { origin, audits } = await startServer({
+      gateway: gateway({
+        switchModel: async (input) => ({
+          threadId: input.threadId,
+          projectId: "project-1",
+          title: "Thread 1",
+          visible: true,
+          previousModelSelection: { instanceId: "codex", model: "gpt" } as never,
+          modelSelection: {
+            instanceId: input.providerInstanceId,
+            model: input.model,
+            options: input.modelOptions,
+          } as never,
+          messageSent: input.message !== undefined,
+          run: { status: "queued", ordinal: 2 },
+          messageCount: 2,
+          runCount: 2,
+        }),
+      }),
+    });
+    const body = JSON.stringify({
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+      message: "Continue on the new model",
+    });
+    const response = await fetch(`${origin}/muse/v1/threads/thread-1/switch-model`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...sign({ method: "POST", path: "/muse/v1/threads/thread-1/switch-model", body }),
+      },
+      body,
+    });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({
+      threadId: "thread-1",
+      messageSent: true,
+      modelSelection: {
+        instanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        options: [{ id: "reasoningEffort", value: "max" }],
+      },
+      run: { status: "queued", ordinal: 2 },
+    });
+    expect(audits.some((line) => line.action === "thread.switch-model")).toBe(true);
   });
 
   it("returns a JSON 408 when a request body stalls", async () => {

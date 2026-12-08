@@ -20,6 +20,72 @@ export const MUSE_PATH_PREFIX = "/muse/v1";
 export const MUSE_MAX_BODY_BYTES = 256 * 1024;
 export const MUSE_MAX_CALLS_PER_MINUTE = 60;
 
+export interface MuseControllerCommand {
+  readonly name: string;
+  readonly method: "GET" | "POST";
+  readonly path: string;
+  readonly usage: string;
+  readonly description: string;
+}
+
+/**
+ * The controller's own command surface. A Muse client can render this list instead of guessing
+ * routes, and every entry is additionally protected by the same Ed25519 request signature.
+ */
+export const MUSE_COMMANDS: ReadonlyArray<MuseControllerCommand> = [
+  {
+    name: "capabilities",
+    method: "GET",
+    path: "/muse/v1/capabilities",
+    usage: "capabilities",
+    description: "List projects, provider instances, models, option descriptors and commands.",
+  },
+  {
+    name: "create-thread",
+    method: "POST",
+    path: "/muse/v1/threads",
+    usage:
+      "create-thread PROJECT --title TITLE --provider ID --model MODEL [--model-options JSON] [--message TEXT]",
+    description: "Create a new thread and optionally start its first message.",
+  },
+  {
+    name: "read",
+    method: "GET",
+    path: "/muse/v1/threads/THREAD",
+    usage: "read THREAD",
+    description: "Read thread progress, model selection, title, visibility and the latest message.",
+  },
+  {
+    name: "wait",
+    method: "GET",
+    path: "/muse/v1/threads/THREAD/wait",
+    usage: "wait THREAD [--timeout-ms N]",
+    description: "Wait for a run to settle, need input, fail or time out.",
+  },
+  {
+    name: "send",
+    method: "POST",
+    path: "/muse/v1/threads/THREAD/messages",
+    usage: "send THREAD --message TEXT",
+    description: "Send a message using the thread's current model selection.",
+  },
+  {
+    name: "switch-model",
+    method: "POST",
+    path: "/muse/v1/threads/THREAD/switch-model",
+    usage: "switch-model THREAD --provider ID --model MODEL --model-options JSON [--message TEXT]",
+    description:
+      "Switch an idle thread in place to a provider/model/options from capabilities, or switch and immediately send one continuation message on the new model. Options are used exactly as supplied; an omitted reasoning level means the provider default.",
+  },
+  {
+    name: "interrupt",
+    method: "POST",
+    path: "/muse/v1/threads/THREAD/interrupt",
+    usage: "interrupt THREAD",
+    description: "Interrupt the thread's current run.",
+  },
+];
+
 export interface MuseModelOption {
   readonly id: string;
   readonly value: string | boolean;
@@ -42,6 +108,7 @@ export interface MuseCapabilities {
     }>;
     readonly usageLimits: "available" | "unavailable";
   }>;
+  readonly commands: ReadonlyArray<MuseControllerCommand>;
 }
 
 export interface MuseThreadProgress {
@@ -57,6 +124,19 @@ export interface MuseThreadProgress {
   readonly waitingFor: "approval" | "input" | null;
   readonly error: string | null;
   readonly latestMessage: string | null;
+}
+
+export interface MuseSwitchModelResult {
+  readonly threadId: string;
+  readonly projectId: string;
+  readonly title: string;
+  readonly visible: boolean;
+  readonly previousModelSelection: ModelSelection | null;
+  readonly modelSelection: ModelSelection;
+  readonly messageSent: boolean;
+  readonly run: { readonly status: string; readonly ordinal: number } | null;
+  readonly messageCount: number;
+  readonly runCount: number;
 }
 
 export interface MuseGateway {
@@ -75,6 +155,13 @@ export interface MuseGateway {
   }) => Promise<{ readonly threadId: string }>;
   readonly readThread: (threadId: string) => Promise<MuseThreadProgress>;
   readonly sendMessage: (threadId: string, text: string) => Promise<void>;
+  readonly switchModel: (input: {
+    readonly threadId: string;
+    readonly providerInstanceId: string;
+    readonly model: string;
+    readonly modelOptions: ReadonlyArray<MuseModelOption>;
+    readonly message?: string | undefined;
+  }) => Promise<MuseSwitchModelResult>;
   readonly interrupt: (threadId: string) => Promise<void>;
 }
 
@@ -157,17 +244,24 @@ export class MuseGatewayError extends Error {
   readonly code: string;
   readonly hint: string | undefined;
   readonly status: number;
-  constructor(code: string, message: string, hint?: string, status = 409) {
+  readonly details: unknown;
+  constructor(code: string, message: string, hint?: string, status = 409, details?: unknown) {
     super(message);
     this.name = "MuseGatewayError";
     this.code = code;
     this.hint = hint;
     this.status = status;
+    this.details = details;
   }
 }
 
-const errorBody = (code: string, message: string, hint?: string) => ({
-  error: { code, message, ...(hint ? { hint } : {}) },
+const errorBody = (code: string, message: string, hint?: string, details?: unknown) => ({
+  error: {
+    code,
+    message,
+    ...(hint ? { hint } : {}),
+    ...(details === undefined ? {} : { details }),
+  },
 });
 
 function parseModelOptions(
@@ -295,7 +389,9 @@ export async function handleMuseRequest(input: {
       });
       return { status: 202, body: created };
     }
-    const match = /^\/threads\/([^/]+?)(\/wait|\/messages|\/interrupt)?$/u.exec(route);
+    const match = /^\/threads\/([^/]+?)(\/wait|\/messages|\/interrupt|\/switch-model)?$/u.exec(
+      route,
+    );
     if (match) {
       let threadId: string;
       try {
@@ -348,6 +444,56 @@ export async function handleMuseRequest(input: {
         await audit({ action: "thread.interrupt", threadId, result: "accepted" });
         return { status: 202, body: { threadId, accepted: true } };
       }
+      if (input.request.method === "POST" && action === "/switch-model") {
+        const body = JSON.parse(input.request.body) as Record<string, unknown>;
+        const providerInstanceId =
+          typeof body.providerInstanceId === "string" ? body.providerInstanceId.trim() : "";
+        const model = typeof body.model === "string" ? body.model.trim() : "";
+        const modelOptions = parseModelOptions(body.modelOptions);
+        if (!modelOptions.ok) {
+          return {
+            status: 400,
+            body: errorBody(
+              "invalidModelOptions",
+              "modelOptions must be an array of { id, value } entries with string/boolean values.",
+            ),
+          };
+        }
+        if (!providerInstanceId || !model) {
+          return {
+            status: 400,
+            body: errorBody("invalidRequest", "providerInstanceId and model are required."),
+          };
+        }
+        let message: string | undefined;
+        if (body.message !== undefined) {
+          if (typeof body.message !== "string" || body.message.trim().length === 0) {
+            return {
+              status: 400,
+              body: errorBody(
+                "invalidRequest",
+                "message must be a non-empty string when it is provided.",
+              ),
+            };
+          }
+          message = body.message.trim();
+        }
+        const switched = await input.gateway.switchModel({
+          threadId,
+          providerInstanceId,
+          model,
+          modelOptions: modelOptions.value,
+          ...(message === undefined ? {} : { message }),
+        });
+        await audit({
+          action: "thread.switch-model",
+          threadId,
+          providerInstanceId,
+          model,
+          result: "accepted",
+        });
+        return { status: message === undefined ? 200 : 202, body: switched };
+      }
     }
     return { status: 404, body: errorBody("notFound", "Unknown Muse controller route.") };
   } catch (cause) {
@@ -357,7 +503,10 @@ export async function handleMuseRequest(input: {
     }
     if (cause instanceof MuseGatewayError) {
       await audit({ action: "request", result: "failed", error: cause.code });
-      return { status: cause.status, body: errorBody(cause.code, cause.message, cause.hint) };
+      return {
+        status: cause.status,
+        body: errorBody(cause.code, cause.message, cause.hint, cause.details),
+      };
     }
     const message = cause instanceof Error ? cause.message : "The Muse controller request failed.";
     await audit({ action: "request", result: "failed", error: "requestFailed" });

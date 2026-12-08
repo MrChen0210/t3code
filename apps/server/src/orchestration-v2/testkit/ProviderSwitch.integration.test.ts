@@ -15,6 +15,7 @@ import {
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ThreadProjection,
   ProjectId,
+  type ServerProvider,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -62,6 +63,7 @@ import {
 } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { makeMuseGateway } from "../../muse/MuseController.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -4146,6 +4148,147 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
+  it.live("switches models in an isolated thread and runs the continuation on the new model", () =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const threadId = ThreadId.make("thread:muse-switch-real");
+      const projectId = ProjectId.make("project:muse-switch-real");
+      const registry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CODEX_MODEL_SELECTION.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: CODEX_MODEL_SELECTION,
+          responseByRunOrdinal: { 1: "First answer" },
+          capturedTurns,
+        }),
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          responseByRunOrdinal: { 2: "Second answer on Claude" },
+          capturedTurns,
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:muse-switch-real:create"),
+          threadId,
+          projectId,
+          title: "Muse switch",
+          modelSelection: CODEX_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:muse-switch-real:first"),
+          threadId,
+          messageId: MessageId.make("message:muse-switch-real:first"),
+          text: "First message",
+          attachments: [],
+          modelSelection: CODEX_MODEL_SELECTION,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+        const before = yield* waitForIdle(threadId);
+        assert.equal(before.runs.length, 1);
+        assert.equal(before.runs[0]?.status, "completed");
+        assert.deepEqual(before.thread.modelSelection, CODEX_MODEL_SELECTION);
+        const messageCountBefore = before.messages.length;
+
+        const context = yield* Effect.context<never>();
+        const museProviders = [
+          {
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            displayName: "Codex",
+            models: [{ slug: CODEX_MODEL_SELECTION.model, name: "GPT" }],
+            usageLimits: null,
+          },
+          {
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            displayName: "Claude",
+            models: [{ slug: CLAUDE_MODEL_SELECTION.model, name: "Claude" }],
+            usageLimits: null,
+          },
+        ] as unknown as ReadonlyArray<ServerProvider>;
+        const gateway = makeMuseGateway({
+          // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- makeMuseGateway is a Promise boundary over the test orchestrator
+          runEffect: Effect.runPromiseWith(context),
+          listProjects: () => Effect.succeed([]),
+          listProviders: Effect.succeed(museProviders),
+          launch: () => Effect.die("Muse switch test never creates a thread"),
+          getThreadProjection: (target) =>
+            orchestrator.getThreadProjection(target).pipe(Effect.orDie),
+          dispatch: (command) => orchestrator.dispatch(command).pipe(Effect.asVoid, Effect.orDie),
+          interrupt: () => Effect.void,
+        });
+
+        const switched = yield* Effect.promise(() =>
+          gateway.switchModel({
+            threadId: String(threadId),
+            providerInstanceId: String(CLAUDE_MODEL_SELECTION.instanceId),
+            model: CLAUDE_MODEL_SELECTION.model,
+            modelOptions: [],
+            message: "Continue on Claude",
+          }),
+        );
+        assert.isTrue(switched.messageSent);
+        assert.isTrue(switched.visible);
+        assert.equal(switched.threadId, String(threadId));
+        assert.equal(switched.projectId, String(projectId));
+        assert.equal(switched.title, "Muse switch");
+        assert.equal(switched.run?.ordinal, 2);
+        assert.deepEqual(switched.previousModelSelection, CODEX_MODEL_SELECTION);
+        assert.deepEqual(switched.modelSelection, CLAUDE_MODEL_SELECTION);
+
+        yield* worker.drain();
+        const after = yield* waitForIdle(threadId);
+        assert.equal(after.thread.id, threadId);
+        assert.equal(after.thread.projectId, projectId);
+        assert.equal(after.thread.title, "Muse switch");
+        assert.deepEqual(after.thread.modelSelection, CLAUDE_MODEL_SELECTION);
+        assert.deepEqual(
+          after.runs.map((run) => run.ordinal),
+          [1, 2],
+        );
+        assert.equal(after.messages.length, messageCountBefore + 1);
+        const texts = after.messages.map((message) => message.text);
+        assert.isTrue(texts.includes("First message"));
+        assert.isTrue(texts.includes("Continue on Claude"));
+
+        const reread = yield* Effect.promise(() => gateway.readThread(String(threadId)));
+        assert.deepEqual(reread.modelSelection, CLAUDE_MODEL_SELECTION);
+        assert.deepEqual(reread.run, { status: "completed", ordinal: 2 });
+
+        const turns = yield* Ref.get(capturedTurns);
+        assert.equal(turns.length, 2);
+        // A provider switch prepends the previous conversation as a context handoff, so the run
+        // still carries the earlier history and ends with the continuation message.
+        assert.isTrue(turns[1]?.text.includes("First message"));
+        assert.isTrue(turns[1]?.text.includes("First answer"));
+        assert.isTrue(turns[1]?.text.includes("Continue on Claude"));
+        assert.deepEqual(turns[1]?.modelSelection, CLAUDE_MODEL_SELECTION);
+        assert.equal(turns[1]?.driver, CLAUDE_DRIVER);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry({ name: "muse-switch-real" }, registry),
+        ),
+      );
+    }),
+  );
   it.live.each([
     "immediately",
     "behind a running turn",

@@ -17,8 +17,8 @@ import { Input } from "../ui/input";
 /**
  * The Muse controller is a private HTTP entrypoint the cloud Muse personal assistant drives.
  * It never appears as a model provider, so it lives beside the publishing channels, not in
- * the providers list. Full access here can launch, read, continue and interrupt threads; it
- * cannot run arbitrary shell, files or URLs.
+ * the providers list. Full access here can launch, read, continue, switch an idle thread's
+ * model in place and interrupt threads; it cannot run arbitrary shell, files or URLs.
  */
 export function MuseControllerCard({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
@@ -74,8 +74,9 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
         </h2>
         <p className="text-xs text-muted-foreground">
           <T>
-            A private Tailscale-only HTTP entrypoint for the cloud Muse personal assistant. It never
-            appears as a model provider.
+            A private Tailscale-only HTTP entrypoint for the cloud Muse personal assistant. It can
+            create, read, continue, switch an idle thread's model in place, and interrupt threads;
+            it never appears as a model provider.
           </T>
         </p>
       </div>

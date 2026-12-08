@@ -40,6 +40,7 @@ import {
   defaultMuseStatus,
   handleMuseRequest,
   type MuseCapabilities,
+  MUSE_COMMANDS,
   MUSE_DEFAULT_CONFIG,
   MUSE_DEFAULT_PORT,
   MUSE_MAX_BODY_BYTES,
@@ -49,6 +50,7 @@ import {
   type MuseGateway,
   MuseGatewayError,
   museFingerprint,
+  type MuseSwitchModelResult,
   type MuseThreadProgress,
   pickTailscaleAddress,
 } from "./MuseHttp.ts";
@@ -131,6 +133,7 @@ export function mapCapabilities(input: {
       // An honest availability flag: only providers that actually report limits say available.
       usageLimits: provider.usageLimits ? "available" : "unavailable",
     })),
+    commands: MUSE_COMMANDS,
   };
 }
 
@@ -341,6 +344,89 @@ function withDefaultReasoningOption(input: {
 const errorText = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
+const BUSY_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+function latestBusyRun(
+  projection: OrchestrationV2ThreadProjection,
+): { readonly status: string; readonly ordinal: number } | undefined {
+  const runs = projection.runs
+    .filter((run) => BUSY_RUN_STATUSES.has(run.status))
+    .toSorted((left, right) => right.ordinal - left.ordinal);
+  const run = runs[0];
+  return run === undefined ? undefined : { status: run.status, ordinal: run.ordinal };
+}
+
+function busyThreadError(
+  threadId: string,
+  run: { readonly status: string; readonly ordinal: number },
+  projection: OrchestrationV2ThreadProjection,
+): MuseGatewayError {
+  return new MuseGatewayError(
+    "threadBusy",
+    `Thread '${threadId}' has a queued or active run (status: ${run.status}, ordinal: ${run.ordinal}); switch models after it settles or interrupt it first.`,
+    "Wait for the run to finish, or POST /threads/THREAD/interrupt and confirm the run is terminal, then retry.",
+    409,
+    {
+      threadId,
+      projectId: String(projection.thread.projectId),
+      title: projection.thread.title,
+      run,
+    },
+  );
+}
+
+/** Restores a deleted thread, rejects an archived one, and returns the visible projection. */
+async function ensureMuseThreadVisible(
+  deps: MuseGatewayServices,
+  threadId: ThreadId,
+  projection: OrchestrationV2ThreadProjection,
+): Promise<OrchestrationV2ThreadProjection> {
+  if (projection.thread.archivedAt !== null) {
+    throw new MuseGatewayError(
+      "threadArchived",
+      `Thread '${String(threadId)}' is archived and cannot receive controller work.`,
+      "Restore it from Settings → Archived threads, then retry.",
+      409,
+    );
+  }
+  if (projection.thread.deletedAt === null) return projection;
+  const title =
+    projection.thread.title === "Deleted thread" || projection.thread.title.trim() === ""
+      ? "Muse 派发（已恢复）"
+      : projection.thread.title;
+  try {
+    await deps.runEffect(
+      deps.dispatch({
+        type: "thread.restore",
+        commandId: CommandIdSchema.make(`command:muse:restore:${NodeCrypto.randomUUID()}`),
+        threadId,
+        ...(title ? { title } : {}),
+      }),
+    );
+  } catch (cause) {
+    // A concurrent restore may have won; only report failure if it is still deleted.
+    const recheck = await deps.runEffect(deps.getThreadProjection(threadId));
+    if (recheck.thread.deletedAt !== null) {
+      throw new MuseGatewayError(
+        "threadRestoreFailed",
+        `Thread '${String(threadId)}' is deleted and could not be restored: ${errorText(cause)}`,
+        "Restore the deleted thread from the app, then retry.",
+        502,
+      );
+    }
+    return recheck;
+  }
+  // Dispatch success means the restore was accepted; the row may not be projected yet, so
+  // report it as visible and let the following command read the settled projection itself.
+  return { ...projection, thread: { ...projection.thread, deletedAt: null } };
+}
+
 export interface MuseGatewayServices {
   readonly runEffect: <A, E>(effect: Effect.Effect<A, E, never>) => Promise<A>;
   readonly listProjects: () => Effect.Effect<
@@ -428,41 +514,7 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
     sendMessage: async (threadId, text) => {
       const typedThreadId = ThreadIdSchema.make(threadId);
       const beforeSend = await deps.runEffect(deps.getThreadProjection(typedThreadId));
-      if (beforeSend.thread.archivedAt !== null) {
-        throw new MuseGatewayError(
-          "threadArchived",
-          `Thread '${threadId}' is archived and cannot receive messages.`,
-          "Restore it from Settings → Archived threads, then retry.",
-          409,
-        );
-      }
-      if (beforeSend.thread.deletedAt !== null) {
-        const title =
-          beforeSend.thread.title === "Deleted thread" || beforeSend.thread.title.trim() === ""
-            ? "Muse 派发（已恢复）"
-            : beforeSend.thread.title;
-        try {
-          await deps.runEffect(
-            deps.dispatch({
-              type: "thread.restore",
-              commandId: CommandIdSchema.make(`command:muse:restore:${NodeCrypto.randomUUID()}`),
-              threadId: typedThreadId,
-              ...(title ? { title } : {}),
-            }),
-          );
-        } catch (cause) {
-          // A concurrent restore may have won; only report failure if it is still deleted.
-          const recheck = await deps.runEffect(deps.getThreadProjection(typedThreadId));
-          if (recheck.thread.deletedAt !== null) {
-            throw new MuseGatewayError(
-              "threadRestoreFailed",
-              `Thread '${threadId}' is deleted and could not be restored: ${errorText(cause)}`,
-              "Restore the deleted thread from the app, then retry.",
-              502,
-            );
-          }
-        }
-      }
+      await ensureMuseThreadVisible(deps, typedThreadId, beforeSend);
       const command: OrchestrationV2Command = {
         type: "message.dispatch",
         commandId: CommandIdSchema.make(`command:muse:send:${NodeCrypto.randomUUID()}`),
@@ -491,6 +543,111 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
         if (cause instanceof MuseGatewayError) throw cause;
         throw new MuseGatewayError("sendFailed", errorText(cause), undefined, 502);
       }
+    },
+    switchModel: async (input) => {
+      const providers = await deps.runEffect(deps.listProviders);
+      const available = assertModelAvailable(providers, input.providerInstanceId, input.model);
+      if (!available.ok) throw available.error;
+      const optionsCheck = validateModelOptions({
+        providers,
+        providerInstanceId: input.providerInstanceId,
+        model: input.model,
+        options: input.modelOptions,
+      });
+      if (!optionsCheck.ok) throw optionsCheck.error;
+      const modelSelection: ModelSelection = {
+        instanceId: ProviderInstanceId.make(input.providerInstanceId),
+        model: input.model,
+        ...(input.modelOptions.length > 0 ? { options: input.modelOptions } : {}),
+      };
+      const typedThreadId = ThreadIdSchema.make(input.threadId);
+      const before = await deps.runEffect(deps.getThreadProjection(typedThreadId));
+      const visibleProjection = await ensureMuseThreadVisible(deps, typedThreadId, before);
+      const busy = latestBusyRun(visibleProjection);
+      if (busy !== undefined) throw busyThreadError(input.threadId, busy, visibleProjection);
+      const previousModelSelection = visibleProjection.thread.modelSelection;
+      const message = input.message;
+      try {
+        if (message === undefined) {
+          await deps.runEffect(
+            deps.dispatch({
+              type: "thread.model-selection.set",
+              commandId: CommandIdSchema.make(`command:muse:switch:${NodeCrypto.randomUUID()}`),
+              threadId: typedThreadId,
+              modelSelection,
+            }),
+          );
+        } else {
+          await deps.runEffect(
+            deps.dispatch({
+              type: "message.dispatch",
+              commandId: CommandIdSchema.make(`command:muse:switch:${NodeCrypto.randomUUID()}`),
+              threadId: typedThreadId,
+              messageId: MessageIdSchema.make(`message:muse:switch:${NodeCrypto.randomUUID()}`),
+              text: message,
+              attachments: [],
+              createdBy: "user",
+              creationSource: "mcp",
+              modelSelection,
+              dispatchMode: { type: "start_immediately" },
+            }),
+          );
+          // Keep the thread row's activity fresh, exactly like a control send.
+          await deps.runEffect(
+            deps
+              .dispatch({
+                type: "thread.metadata.update",
+                commandId: CommandIdSchema.make(
+                  `command:muse:switch-activity:${NodeCrypto.randomUUID()}`,
+                ),
+                threadId: typedThreadId,
+              })
+              .pipe(Effect.ignore),
+          );
+        }
+      } catch (cause) {
+        // A run may have started between the idle check and the dispatch. Report that race as busy
+        // instead of letting the caller guess whether a partial switch landed.
+        let after: OrchestrationV2ThreadProjection | null = null;
+        try {
+          after = await deps.runEffect(deps.getThreadProjection(typedThreadId));
+        } catch {
+          after = null;
+        }
+        const raced = after === null ? undefined : latestBusyRun(after);
+        if (raced !== undefined && after !== null) {
+          throw busyThreadError(input.threadId, raced, after);
+        }
+        if (cause instanceof MuseGatewayError) {
+          if (message === undefined && cause.code === "sendFailed") {
+            throw new MuseGatewayError("switchModelFailed", cause.message, cause.hint, 502);
+          }
+          throw cause;
+        }
+        throw new MuseGatewayError(
+          message === undefined ? "switchModelFailed" : "sendFailed",
+          errorText(cause),
+          undefined,
+          502,
+        );
+      }
+      const after = await deps.runEffect(deps.getThreadProjection(typedThreadId));
+      const progress = mapThreadProgress(input.threadId, after);
+      const result: MuseSwitchModelResult = {
+        threadId: input.threadId,
+        projectId: progress.projectId,
+        title: progress.title,
+        visible: progress.visible,
+        previousModelSelection,
+        // The dispatched command carries this selection into the new run. The thread projection
+        // catches up when the run starts, so return the requested value instead of a stale read.
+        modelSelection,
+        messageSent: message !== undefined,
+        run: progress.run,
+        messageCount: after.messages.length,
+        runCount: after.runs.length,
+      };
+      return result;
     },
     interrupt: async (threadId) => {
       const projection = await deps.runEffect(

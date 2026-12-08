@@ -17598,7 +17598,6 @@
   "78d5b1f98e51cd92": "New Ed25519 public key",
   "bd412dbc381c3818": "Base64url public key (x)",
   "7ea58b2d68c0e8ca": "Muse controller",
-  "11b700763d554ffd": "A private Tailscale-only HTTP entrypoint for the cloud Muse personal assistant. It never appears as a model provider.",
   "7b7997be83df03b7": "Muse personal assistant",
   "1c1ddbbd4567f2ab": "Disabled",
   "289fd2bb172a77ad": "Listening",
@@ -22544,5 +22543,6 @@
   "53c6289937c0f096": "The old app profile's settings are damaged. The app will use its defaults and will not overwrite the existing settings file.",
   "9d114bbd5d1eb570": "Saved settings were not migrated",
   "5979ce4b394c77eb": "Your saved settings are still in the old app profile. Check that the app data folder is writable, then restart the app.",
-  "c7b127ec3724d0af": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while the app is open."
+  "c7b127ec3724d0af": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while the app is open.",
+  "2dd32c4a425f95a7": "A private Tailscale-only HTTP entrypoint for the cloud Muse personal assistant. It can create, read, continue, switch an idle thread's model in place, and interrupt threads; it never appears as a model provider."
 }
