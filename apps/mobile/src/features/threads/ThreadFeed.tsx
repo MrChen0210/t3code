@@ -220,7 +220,6 @@ import {
   type MediaVideoPreviewSource,
 } from "../../lib/videoPreviewSource";
 import { CopyTextButton } from "./CopyTextButton";
-import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useBarInset, useContentTopInset } from "../../components/ui/useBarInset";
 import {
@@ -448,17 +447,12 @@ export interface ThreadFeedProps {
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
 
-const USER_MESSAGE_COPY_MENU_ACTIONS = [
-  { id: "copy-prompt-link", title: msg("Copy prompt link"), image: "link" },
-];
-
 function UserMessageCopyButton(props: {
   readonly text: string;
   readonly onCopy: (() => Promise<void>) | undefined;
   readonly tintColor: ColorValue;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const button = (
     <CopyTextButton
       accessibilityLabel={gt`Copy message`}

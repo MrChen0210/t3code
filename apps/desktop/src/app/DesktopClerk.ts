@@ -220,8 +220,7 @@ export const make = Effect.gen(function* () {
         return true;
       };
       const openAppLink = (value: string | undefined) => {
-        if (!value || readPairingAppLink(value) === null)
-          return false;
+        if (!value || readPairingAppLink(value) === null) return false;
         void runPromise(webLinks.receive(value));
         return true;
       };

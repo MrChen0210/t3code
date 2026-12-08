@@ -325,17 +325,6 @@ function threadParams(environmentId: string, threadId: string) {
 const routeParams = (route: { readonly params?: object }) =>
   (route.params ?? {}) as Readonly<Record<string, unknown>>;
 
-function isThreadOnActiveStack(ref: ScopedThreadRef): boolean {
-  const chats = stackOf("Chats");
-  if (!chats) return false;
-  return chats.routes.some(
-    (route) =>
-      route.name === "Thread" &&
-      routeParams(route).environmentId === ref.environmentId &&
-      routeParams(route).threadId === ref.threadId,
-  );
-}
-
 function resolveScheduledTaskEnvironmentId(preferred?: string): EnvironmentId | null {
   const presentations = [
     ...appAtomRegistry.get(environmentPresentations.presentationsAtom).values(),
@@ -577,7 +566,7 @@ export function openAppLink(link: AppLink): void {
   }
 }
 
-/** App's NavigationContainer `onStateChange`: suppresses foreground banners, tracks split selection & resolves prompt links. */
+/** App's NavigationContainer `onStateChange`: suppresses foreground banners, tracks split selection & resolves app links. */
 export function recordRootNavigationState(): void {
   const route = container?.getCurrentRoute();
   const params = route ? routeParams(route) : {};
@@ -625,7 +614,6 @@ export function recordRootNavigationState(): void {
       ? `/threads/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
       : undefined;
   t3Platform().setForegroundSuppressedDeepLink(onScreen);
-
 }
 
 let installed = false;

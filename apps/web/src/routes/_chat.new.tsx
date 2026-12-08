@@ -1,11 +1,11 @@
 ﻿import { createFileRoute } from "@tanstack/react-router";
 
-// The prompt-link landing route was removed with the prompt-link feature.
+// The old new-thread landing route was removed.
 // Keep the route as a safe no-op so old links do not crash the router.
-function NewThreadLinkRoute() {
+function SafeNewChatRoute() {
   return null;
 }
 
 export const Route = createFileRoute("/_chat/new")({
-  component: NewThreadLinkRoute,
+  component: SafeNewChatRoute,
 });
