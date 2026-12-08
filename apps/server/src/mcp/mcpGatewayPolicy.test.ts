@@ -9,6 +9,7 @@ const settingsWith = (url: string, authorization: string) => ({
   mcpServers: {
     [McpServerName.make("notes")]: {
       enabled: true,
+      access: "read-write" as const,
       transport: {
         type: "http" as const,
         url,
@@ -20,6 +21,7 @@ const settingsWith = (url: string, authorization: string) => ({
 
 const routed = {
   name: McpServerName.make("notes"),
+  access: "read-write" as const,
   transport: {
     type: "http" as const,
     url: "https://notes.example/mcp",

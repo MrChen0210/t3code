@@ -104,9 +104,14 @@ export type McpHttpTransport = typeof McpHttpTransport.Type;
 export const McpServerTransport = Schema.Union([McpStdioTransport, McpHttpTransport]);
 export type McpServerTransport = typeof McpServerTransport.Type;
 
+export const McpServerAccess = Schema.Literals(["read-only", "read-write"]);
+export type McpServerAccess = typeof McpServerAccess.Type;
+
 export const McpServerConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: McpServerTransport,
+  /** Unknown is treated as read-write; read-only must be explicit. */
+  access: McpServerAccess.pipe(Schema.withDecodingDefault(Effect.succeed("read-write" as const))),
 });
 export type McpServerConfig = typeof McpServerConfig.Type;
 
@@ -118,6 +123,7 @@ export type McpServerConfig = typeof McpServerConfig.Type;
 export const McpServerProjectOverride = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: Schema.optionalKey(McpServerTransport),
+  access: McpServerAccess.pipe(Schema.withDecodingDefault(Effect.succeed("read-write" as const))),
 });
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
 
@@ -160,6 +166,7 @@ export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 export interface ResolvedMcpServer {
   readonly name: McpServerName;
   readonly transport: McpServerTransport;
+  readonly access: McpServerAccess;
 }
 
 /** Variables as a provider needs them; a redacted value that never materialized is dropped. */
@@ -200,6 +207,7 @@ export const AgentToolsMcpServer = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
+  access: McpServerAccess,
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 

@@ -157,6 +157,7 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server: ResolvedMcpServer = {
       name: "logs",
+      access: "read-write",
       transport: { type: "http", url: mock.url, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(server), "signedOut");
@@ -196,6 +197,7 @@ it.effect("refuses a sign-in whose token endpoint is plain HTTP off this machine
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server: ResolvedMcpServer = {
       name: "leaky",
+      access: "read-write",
       transport: { type: "http", url: mock.url, headers: [] },
     };
     const error = yield* Effect.flip(oauth.start(server));
@@ -210,6 +212,7 @@ it.effect("sends a configured client secret only to the sign-in server settings 
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const confidential = (issuer?: string): ResolvedMcpServer => ({
       name: "mail",
+      access: "read-write",
       transport: {
         type: "http",
         url: mock.url,
@@ -248,6 +251,7 @@ it.effect("ignores metadata that names another issuer", () =>
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server: ResolvedMcpServer = {
       name: "spoofed",
+      access: "read-write",
       transport: { type: "http", url: mock.url, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(server), "noSignIn");
@@ -261,6 +265,7 @@ it.effect("refreshes a Basic-only client with Basic, and a new client ID needs a
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server = (clientId: string): ResolvedMcpServer => ({
       name: "basic",
+      access: "read-write",
       transport: {
         type: "http",
         url: mock.url,
@@ -288,6 +293,7 @@ it.effect("shows only standard OAuth error codes from a token endpoint", () =>
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server: ResolvedMcpServer = {
       name: "noisy",
+      access: "read-write",
       transport: { type: "http", url: mock.url, headers: [] },
     };
     const callback = approve((yield* oauth.start(server)).authorizationUrl);
@@ -304,6 +310,7 @@ it.effect("refuses a token endpoint off the trusted issuer's origin unless setti
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server = (tokenEndpoint?: string): ResolvedMcpServer => ({
       name: "split",
+      access: "read-write",
       transport: {
         type: "http",
         url: mock.url,
@@ -341,6 +348,7 @@ it.effect("signs a registered client in where the issuer's metadata puts its end
     const mock = yield* oauthServer({ tokenEndpointBase: elsewhere.base });
     const server: ResolvedMcpServer = {
       name: "split",
+      access: "read-write",
       transport: { type: "http", url: mock.url, headers: [] },
     };
     const oauth = yield* signedIn(server);
@@ -362,6 +370,7 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
     const mock = yield* oauthServer();
     const server: ResolvedMcpServer = {
       name: "flaky",
+      access: "read-write",
       transport: { type: "http", url: mock.url, headers: [] },
     };
     const oauth = yield* signedIn(server);
@@ -394,6 +403,7 @@ it.effect("keeps one grant per server address, even when two share a name", () =
     const second = yield* oauthServer();
     const named = (url: string): ResolvedMcpServer => ({
       name: "notes",
+      access: "read-write",
       transport: { type: "http", url, headers: [] },
     });
     const oauth = yield* signedIn(named(first.url));
@@ -410,6 +420,7 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       const oauth = yield* McpClientOAuth.McpClientOAuth;
       const server: ResolvedMcpServer = {
         name: `found-${discovery}`,
+        access: "read-write",
         transport: { type: "http", url: mock.url, headers: [] },
       };
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
@@ -423,6 +434,7 @@ it.effect("reads no metadata past its size limit", () =>
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server: ResolvedMcpServer = {
       name: "huge",
+      access: "read-write",
       transport: { type: "http", url: mock.url, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(server), "noSignIn");
@@ -437,6 +449,7 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     const mock = yield* oauthServer();
     const server: ResolvedMcpServer = {
       name: "default-basic",
+      access: "read-write",
       transport: {
         type: "http",
         url: mock.url,

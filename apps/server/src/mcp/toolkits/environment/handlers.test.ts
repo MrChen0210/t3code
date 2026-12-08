@@ -191,6 +191,7 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
               mcpServers: {
                 linear: {
                   enabled: true,
+                  access: "read-write",
                   transport: {
                     type: "http",
                     url: "https://mcp.linear.app/mcp",
@@ -212,6 +213,7 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
 it.effect("t3_mcp_server_update with projectId switches the environment's server there", () => {
   const linear = {
     enabled: true,
+    access: "read-write" as const,
     transport: {
       type: "http" as const,
       url: "https://mcp.linear.app/mcp",
@@ -247,6 +249,7 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
               mcpServers: {
                 docs: {
                   enabled: true,
+                  access: "read-write" as const,
                   transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
                 },
               },

@@ -1334,6 +1334,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const projectId = ProjectId.make("project-mcp");
         const stdio = (token: string) => ({
           enabled: true,
+          access: "read-write" as const,
           transport: {
             type: "stdio" as const,
             command: "npx",
@@ -1405,6 +1406,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         valueRedacted?: boolean;
       }) => ({
         enabled: true,
+        access: "read-write" as const,
         transport: {
           type: "http" as const,
           url: "https://gmailmcp.googleapis.com/mcp/v1",
@@ -1442,6 +1444,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         mcpServers: {
           supabase: {
             enabled: true,
+            access: "read-write" as const,
             transport: {
               type: "stdio",
               command: "npx",
@@ -1458,6 +1461,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           supabase: null,
           db: {
             enabled: true,
+            access: "read-write" as const,
             transport: {
               type: "stdio",
               command: "npx",
@@ -1497,6 +1501,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const project = ProjectId.make("project-app");
       const linear = {
         enabled: true,
+        access: "read-write" as const,
         transport: {
           type: "http" as const,
           url: "https://mcp.linear.app/mcp",
@@ -1511,6 +1516,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       const saved = yield* serverSettings.updateProjectMcpServer(project, "docs", {
         enabled: false,
+        access: "read-write",
       });
 
       assert.deepStrictEqual(saved.projectSettingsOverrides[project], {
@@ -1524,7 +1530,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               headers: [{ ...linear.transport.headers[0]!, valueRedacted: true }],
             },
           },
-          docs: { enabled: false },
+          docs: { enabled: false, access: "read-write" },
         },
       });
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
@@ -1568,6 +1574,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepEqual(settings.mcpServers, {
           linear: {
             enabled: true,
+            access: "read-write" as const,
             transport: {
               type: "http",
               url: "https://mcp.linear.app/mcp",
@@ -1576,6 +1583,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           },
           gmail: {
             enabled: true,
+            access: "read-write" as const,
             transport: {
               type: "http",
               url: "https://gmailmcp.googleapis.com/mcp/v1",
@@ -1588,6 +1596,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           },
           docs: {
             enabled: true,
+            access: "read-write" as const,
             transport: {
               type: "stdio",
               command: "npx",
@@ -1601,6 +1610,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           settings.projectSettingsOverrides[ProjectId.make("project-a")]?.mcpServers?.tracker,
           {
             enabled: true,
+            access: "read-write" as const,
             transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] },
           },
         );

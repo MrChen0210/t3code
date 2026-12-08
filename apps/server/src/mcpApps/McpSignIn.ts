@@ -429,7 +429,11 @@ const make = Effect.gen(function* () {
       resolveAgentTools(current, null).servers.map((server) => server.name),
     );
     const saved = Object.entries(current.mcpServers)
-      .map(([name, config]) => ({ name, transport: config.transport }))
+      .map(([name, config]) => ({
+        name,
+        access: config.access,
+        transport: config.transport,
+      }))
       .toSorted((left, right) => left.name.localeCompare(right.name));
     const servers = yield* expanded(saved);
     // Summaries come from the saved config: an expanded one can hold a variable's secret value.
@@ -655,11 +659,16 @@ const make = Effect.gen(function* () {
     transport: McpServerTransport,
   ) {
     const projects = Object.values(current.projectSettingsOverrides).flatMap((overrides) => {
-      const own = overrides.mcpServers?.[name]?.transport;
-      return own?.type === "http" ? [{ name, transport: own }] : [];
+      const entry = overrides.mcpServers?.[name];
+      return entry?.transport?.type === "http"
+        ? [{ name, access: entry.access, transport: entry.transport }]
+        : [];
     });
     if (projects.length === 0 || transport.type !== "http") return false;
-    const [target, ...theirs] = yield* expanded([{ name, transport }, ...projects]);
+    const [target, ...theirs] = yield* expanded([
+      { name, access: "read-write", transport },
+      ...projects,
+    ]);
     const url = target?.transport.type === "http" ? target.transport.url : undefined;
     // Only one that can use the grant: the same client and registration mode, not just the address.
     for (const server of theirs) {
@@ -678,8 +687,8 @@ const make = Effect.gen(function* () {
     if (left.type !== "http" || right.type !== "http") return false;
     if (left.url === right.url) return true;
     const [a, b] = yield* expanded([
-      { name, transport: left },
-      { name, transport: right },
+      { name, access: "read-write", transport: left },
+      { name, access: "read-write", transport: right },
     ]);
     return (
       a?.transport.type === "http" &&
@@ -710,7 +719,7 @@ const make = Effect.gen(function* () {
     if (before !== undefined && (yield* sameAddress(input.name, before, after))) return;
     // A project's own server there shares the grant, which is then in use, not left over.
     if (yield* projectUses(input.current, input.name, after)) return;
-    const [added] = yield* expanded([{ name: input.name, transport: after }]);
+    const [added] = yield* expanded([{ name: input.name, access: "read-write", transport: after }]);
     if (added === undefined || !(yield* oauth.value.holdsToken(added))) return;
     yield* oauth.value.signOut(added).pipe(
       Effect.tapError((error) => signOutFailed(input.name, "before-save", error)),
@@ -734,7 +743,9 @@ const make = Effect.gen(function* () {
       before?.type === "http" &&
       (after === undefined || !(yield* sameAddress(input.name, before, after)))
     ) {
-      const [previous] = yield* expanded([{ name: input.name, transport: before }]);
+      const [previous] = yield* expanded([
+        { name: input.name, access: "read-write", transport: before },
+      ]);
       // A project's own server at the old address still uses the grant.
       if (previous !== undefined && !(yield* projectUses(input.current, input.name, before))) {
         yield* oauth.value.signOut(previous).pipe(

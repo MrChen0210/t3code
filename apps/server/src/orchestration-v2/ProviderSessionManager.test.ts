@@ -2577,6 +2577,7 @@ it.effect(
         mcpServers: {
           linear: {
             enabled: true,
+            access: "read-write" as const,
             transport: {
               type: "http",
               url: "https://mcp.linear.app/${LINEAR_PATH:-mcp}",
@@ -2587,6 +2588,7 @@ it.effect(
           },
           tracker: {
             enabled: true,
+            access: "read-write" as const,
             transport: {
               type: "stdio",
               command: "tracker-mcp",
@@ -2603,6 +2605,7 @@ it.effect(
       assert.deepEqual(captured?.tools?.servers, [
         {
           name: "linear",
+          access: "read-write" as const,
           transport: {
             type: "http",
             url: "https://mcp.linear.app/mcp",

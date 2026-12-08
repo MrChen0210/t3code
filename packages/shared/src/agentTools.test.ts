@@ -18,10 +18,12 @@ const projectId = ProjectId.make("project-a");
 
 const linear: McpServerConfig = {
   enabled: true,
+  access: "read-write",
   transport: { type: "http", url: "https://mcp.linear.app/mcp", headers: [] },
 };
 const supabase: McpServerConfig = {
   enabled: true,
+  access: "read-write",
   transport: {
     type: "stdio",
     command: "npx",
@@ -34,6 +36,7 @@ describe("project tools overrides", () => {
   it("merges servers per name so environment servers still reach the project", () => {
     const projectSupabase: McpServerConfig = {
       enabled: true,
+      access: "read-write",
       transport: { ...supabase.transport, args: ["--project-ref", "project-db"] } as never,
     };
     const settings = {
@@ -45,13 +48,14 @@ describe("project tools overrides", () => {
             // Replaces the environment's server of the same name.
             supabase: projectSupabase,
             // Switches an inherited server off without restating it.
-            sentry: { enabled: false },
+            sentry: { enabled: false, access: "read-write" },
             // A switch for a server the environment no longer has is ignored,
             // including names an object inherits.
-            removed: { enabled: true },
-            constructor: { enabled: true },
+            removed: { enabled: true, access: "read-write" },
+            constructor: { enabled: true, access: "read-write" as const },
             playwright: {
               enabled: true,
+              access: "read-write",
               transport: { type: "stdio", command: "npx", args: ["@playwright/mcp"], env: [] },
             },
           },
@@ -68,6 +72,7 @@ describe("project tools overrides", () => {
       sentry: { ...linear, enabled: false },
       playwright: {
         enabled: true,
+        access: "read-write",
         transport: { type: "stdio", command: "npx", args: ["@playwright/mcp"], env: [] },
       },
     });
@@ -171,6 +176,7 @@ describe("mcpServers patches", () => {
     const current = { ...DEFAULT_SERVER_SETTINGS, mcpServers: { linear, supabase } };
     const switched: McpServerConfig = {
       enabled: true,
+      access: "read-write",
       transport: { type: "http", url: "https://example.com/mcp", headers: [] },
     };
 
@@ -193,7 +199,9 @@ describe("mcpServers patches", () => {
     ).toEqual([AuthSettingsWriteScope, AuthProvidersManageScope]);
     expect(
       requiredScopesForServerSettingsPatch({
-        projectSettingsOverrides: { [projectId]: { mcpServers: { linear: { enabled: false } } } },
+        projectSettingsOverrides: {
+          [projectId]: { mcpServers: { linear: { enabled: false, access: "read-write" } } },
+        },
       }),
     ).toEqual([AuthSettingsWriteScope]);
     expect(requiredScopesForServerSettingsPatch({ disabledSkills: ["grill-me"] })).toEqual([

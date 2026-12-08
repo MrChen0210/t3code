@@ -23,6 +23,7 @@ export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
 
 export interface McpGatewayUpstream {
   readonly name: ResolvedMcpServer["name"];
+  readonly access: ResolvedMcpServer["access"];
   readonly transport: McpHttpTransport;
 }
 
@@ -102,7 +103,7 @@ export class McpGateway extends Context.Service<
 
 const asUpstream = (server: ResolvedMcpServer): McpGatewayUpstream | undefined =>
   server.transport.type === "http" && parseCredentialDestination(server.transport.url) !== undefined
-    ? { name: server.name, transport: server.transport }
+    ? { name: server.name, access: server.access, transport: server.transport }
     : undefined;
 
 /**
@@ -114,7 +115,11 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
     return server;
   }
   const { clientSecret: _secret, ...publicClient } = server.transport.oauth;
-  return { name: server.name, transport: { ...server.transport, oauth: publicClient } };
+  return {
+    name: server.name,
+    access: server.access,
+    transport: { ...server.transport, oauth: publicClient },
+  };
 };
 
 const make = Effect.gen(function* () {
@@ -173,6 +178,7 @@ const make = Effect.gen(function* () {
       routed.add(server.name);
       servers.push({
         name: server.name,
+        access: server.access,
         transport: {
           type: "http",
           url: `${input.endpoint}/up/${server.name}`,

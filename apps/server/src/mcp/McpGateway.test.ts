@@ -331,6 +331,7 @@ const setup = Effect.gen(function* () {
   const services = yield* Layer.build(shared);
   const logs: ResolvedMcpServer = {
     name: "logs",
+    access: "read-write",
     transport: {
       type: "http",
       url: `${upstream.base}/mcp`,
@@ -340,10 +341,12 @@ const setup = Effect.gen(function* () {
   };
   const unsigned: ResolvedMcpServer = {
     name: "docs",
+    access: "read-write",
     transport: { type: "http", url: `${upstream.base}/mcp`, headers: [] },
   };
   const local: ResolvedMcpServer = {
     name: "files",
+    access: "read-write",
     transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
   };
   yield* signIn(logs).pipe(Effect.provide(services));
@@ -442,6 +445,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
         [
           {
             name: "mail",
+            access: "read-write",
             transport: {
               type: "http",
               url: `${upstream.base}/mcp`,
@@ -466,6 +470,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
         [
           {
             name: "plain",
+            access: "read-write",
             transport: {
               type: "http",
               url: "http://mcp.example/mcp",
@@ -660,6 +665,7 @@ it.live("never follows an upstream redirect with the token", () =>
     const { services, gateway, upstream } = yield* setup;
     const moved: ResolvedMcpServer = {
       name: "moved",
+      access: "read-write",
       transport: { type: "http", url: `${upstream.base}/moved`, headers: [] },
     };
     yield* signIn(moved).pipe(Effect.provide(services));

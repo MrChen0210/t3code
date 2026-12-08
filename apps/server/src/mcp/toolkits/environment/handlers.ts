@@ -96,6 +96,7 @@ type McpValue =
   | { readonly stored: true };
 interface McpServerInput {
   readonly enabled?: boolean;
+  readonly access?: "read-only" | "read-write";
   readonly command?: string;
   readonly args?: ReadonlyArray<string>;
   readonly env?: { readonly [name: string]: McpValue };
@@ -202,6 +203,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
         };
   return {
     enabled: server.enabled ?? true,
+    access: server.access ?? "read-write",
     transport:
       server.command === undefined
         ? { type: "http" as const, url: server.url!, headers: variables, ...oauth }
@@ -232,7 +234,10 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
   if (inherited === undefined) {
     return yield* invalid("The environment has no server by that name to switch.");
   }
-  return { enabled: server.enabled ?? true } satisfies McpServerProjectOverride;
+  return {
+    enabled: server.enabled ?? true,
+    access: inherited.access,
+  } satisfies McpServerProjectOverride;
 });
 
 const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* (

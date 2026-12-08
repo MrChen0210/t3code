@@ -31,7 +31,11 @@ export function resolveAgentTools(
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
-    .map(([name, server]) => ({ name, transport: server.transport }))
+    .map(([name, server]) => ({
+      name,
+      transport: server.transport,
+      access: server.access ?? "read-write",
+    }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   return agentTools(servers, effective.disabledSkills);
 }
@@ -79,6 +83,7 @@ export function listAgentTools(input: {
         definedBy: own && projectEntries[name]!.transport !== undefined ? "project" : "settings",
         settingsEnabled: server.enabled,
         enabled: effective.mcpServers[name]!.enabled,
+        access: server.access,
       };
     })
     .toSorted(byName);

@@ -564,6 +564,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
         servers: [
           {
             name: "supabase",
+            access: "read-write" as const,
             transport: {
               type: "stdio",
               command: "npx",
@@ -573,6 +574,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
           },
           {
             name: "gmail",
+            access: "read-write" as const,
             transport: {
               type: "http",
               url: "https://gmailmcp.googleapis.com/mcp/v1",
@@ -1490,6 +1492,7 @@ describe("ClaudeAdapterV2 user tools", () => {
             servers: [
               {
                 name: "docs",
+                access: "read-write" as const,
                 transport: { type: "stdio", command: "npx", args: ["docs-mcp"], env: [] },
               },
             ],

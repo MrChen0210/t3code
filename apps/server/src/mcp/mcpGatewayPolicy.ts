@@ -88,6 +88,6 @@ export const gatewayCandidate = (
     (candidate) => candidate.name === name,
   );
   return server?.transport.type === "http"
-    ? { name: server.name, transport: server.transport }
+    ? { name: server.name, access: server.access, transport: server.transport }
     : undefined;
 };

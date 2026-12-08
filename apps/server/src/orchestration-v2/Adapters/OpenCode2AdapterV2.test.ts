@@ -3619,6 +3619,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         tools: {
           servers: servers.map((name) => ({
             name,
+            access: "read-write" as const,
             transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
           })),
           disabledSkills,

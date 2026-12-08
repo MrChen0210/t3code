@@ -5,6 +5,7 @@ import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
 
 const saved: McpServerConfig = {
   enabled: false,
+  access: "read-write",
   transport: {
     type: "http",
     url: "https://tracker.example/mcp",
@@ -45,6 +46,7 @@ describe("MCP server form", () => {
   it("saves a registered OAuth client, keeping its saved secret", () => {
     const withClient: McpServerConfig = {
       enabled: true,
+      access: "read-write",
       transport: {
         type: "http",
         url: "https://gmailmcp.googleapis.com/mcp/v1",

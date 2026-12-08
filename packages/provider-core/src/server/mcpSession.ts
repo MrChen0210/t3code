@@ -61,6 +61,8 @@ export interface McpProviderSessionConfig {
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
+  /** True when a read-only connector authorization withheld write-capable user servers. */
+  readonly userMcpReadOnly?: boolean;
   /**
    * Labs MCP gateway: whether T3 must sign this routed server in again before it can serve it.
    * Its failed startup then gets a Sign in card, which a plain gateway refusal never shows.

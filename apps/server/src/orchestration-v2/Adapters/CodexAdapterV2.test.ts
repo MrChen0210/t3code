@@ -2829,6 +2829,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           servers: [
             {
               name: "linear",
+              access: "read-write" as const,
               transport: {
                 type: "http",
                 url: "https://mcp.linear.app/mcp",
@@ -2837,6 +2838,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
             {
               name: "gmail",
+              access: "read-write" as const,
               transport: {
                 type: "http",
                 url: "https://gmailmcp.googleapis.com/mcp/v1",
