@@ -1,6 +1,6 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useGT, useMessages, plural, part as gtPart } from "gt-react";
+import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -36,6 +36,9 @@ import {
   reconcileOptimisticUserMessages,
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
+import { useMessageRewrite } from "./chat/useMessageRewrite";
+import { MessageRewindDialog } from "./chat/MessageRewindDialog";
+import { MessageEditRetryBar } from "./chat/MessageEditRetryBar";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
@@ -1901,6 +1904,59 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
   );
   const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadDetailRef);
+  const [editingMessageId, setEditingMessageId] = useState<MessageId | null>(null);
+  const [messageEditError, setMessageEditError] = useState<string | null>(null);
+  const messageRewrite = useMessageRewrite({
+    environmentId,
+    routeThreadRef,
+    activeThread,
+    projection: serverProjection,
+    messages: timelineMessages,
+    turnDiffSummaries,
+    isSendBusy,
+    isRevertingCheckpoint,
+    supportsConversationRollback,
+    canOperateThread,
+    setThreadError,
+  });
+  const beginEditMessage = useStableCallback((message: ChatMessage) => {
+    const reason = messageRewrite.disabledReasonFor(message);
+    if (reason !== null) {
+      if (activeThread) setThreadError(activeThread.id, reason);
+      return;
+    }
+    setMessageEditError(null);
+    setEditingMessageId(message.id);
+  });
+  const cancelEditMessage = useStableCallback(() => {
+    setEditingMessageId(null);
+    setMessageEditError(null);
+  });
+  const submitEditMessage = useStableCallback(async (message: ChatMessage, text: string) => {
+    setMessageEditError(null);
+    const preview = messageRewrite.previewFor(message);
+    const result = await messageRewrite.onSubmitEditMessage(message, text);
+    if (!result.ok) {
+      setMessageEditError(result.error ?? m(msg("编辑发送失败。")));
+      if ("rewindSucceeded" in result && result.rewindSucceeded === true) {
+        setEditingMessageId(null);
+      }
+      return result;
+    }
+    if (!preview.hasFileImpact) setEditingMessageId(null);
+    return result;
+  });
+  const chooseMessageRewindOption = useStableCallback(async (choice: "keep" | "restore") => {
+    const kind = messageRewrite.dialog?.kind;
+    const result = await messageRewrite.confirmDialog(choice);
+    if (kind === "edit" && result !== null && !result.ok) {
+      setMessageEditError(result.error ?? m(msg("编辑发送失败。")));
+    }
+    if (kind === "edit" && result?.ok === true) {
+      setEditingMessageId(null);
+      setMessageEditError(null);
+    }
+  });
   const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(serverProjection);
   // A paged history window cannot identify the first loaded run as the thread start.
   const threadStartCheckpointAvailable =
@@ -3894,6 +3950,14 @@ export default function ChatView(props: ChatViewProps) {
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
+              {messageRewrite.retryDraft !== null ? (
+                <MessageEditRetryBar
+                  draft={messageRewrite.retryDraft}
+                  submitting={messageRewrite.isSubmitting}
+                  onRetry={() => void messageRewrite.retryEdit()}
+                  onCancel={messageRewrite.clearRetry}
+                />
+              ) : null}
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
                   pendingApprovals={pendingApprovals}
@@ -3982,6 +4046,14 @@ export default function ChatView(props: ChatViewProps) {
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
+                  onRewindMessage={messageRewrite.onRewindMessage}
+                  onBeginEditMessage={beginEditMessage}
+                  messageRewindDisabledReason={messageRewrite.disabledReasonFor}
+                  editingMessageId={editingMessageId}
+                  onCancelEditMessage={cancelEditMessage}
+                  onSubmitEditMessage={submitEditMessage}
+                  messageEditSubmitting={messageRewrite.isSubmitting}
+                  messageEditError={messageEditError}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   isRevertingCheckpoint={isRevertingCheckpoint}
@@ -4568,6 +4640,14 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
       />
+      {messageRewrite.dialog !== null ? (
+        <MessageRewindDialog
+          state={messageRewrite.dialog}
+          submitting={messageRewrite.isSubmitting}
+          onCancel={messageRewrite.closeDialog}
+          onChoose={(choice) => void chooseMessageRewindOption(choice)}
+        />
+      ) : null}
       {embedded ? null : <LinkPullRequestDialogHost />}
       {embedded || backgroundThread ? null : <ThreadHandoffFollower shell={activeThreadShell} />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />

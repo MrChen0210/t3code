@@ -3922,6 +3922,10 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     scopeId: CheckpointScopeId,
     checkpointId: CheckpointId,
+    /** When set, rewinds to before this user message instead of the checkpoint ordinal alone. */
+    messageId: Schema.optional(MessageId),
+    /** Optimistic concurrency: reject when the thread's latest run ordinal no longer matches. */
+    expectedHeadRunOrdinal: Schema.optional(NonNegativeInt),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.fork"),

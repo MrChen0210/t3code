@@ -584,12 +584,22 @@ export const layerExecutor: Layer.Layer<
               .execute({
                 threadId: effect.threadId,
                 providerThreadId: effect.request.providerThreadId,
-                checkpointId: effect.request.checkpointId,
-                scopeId: effect.request.scopeId,
+                ...(effect.request.checkpointId === undefined
+                  ? {}
+                  : { checkpointId: effect.request.checkpointId }),
+                ...(effect.request.scopeId === undefined
+                  ? {}
+                  : { scopeId: effect.request.scopeId }),
                 requestId: effect.commandId,
                 ...(effect.request.restoreFiles === undefined
                   ? {}
                   : { restoreFiles: effect.request.restoreFiles }),
+                ...(effect.request.appRollbackFromOrdinal === undefined
+                  ? {}
+                  : { appRollbackFromOrdinal: effect.request.appRollbackFromOrdinal }),
+                ...(effect.request.providerTargetOrdinal === undefined
+                  ? {}
+                  : { providerTargetOrdinal: effect.request.providerTargetOrdinal }),
               })
               .pipe(
                 Effect.tapCause((cause) =>
