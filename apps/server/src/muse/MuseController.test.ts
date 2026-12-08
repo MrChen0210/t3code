@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
+import packageJson from "../../package.json" with { type: "json" };
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import { DateTime } from "effect";
@@ -20,9 +21,14 @@ import {
   isTailscaleIpv4,
   makeMuseControllerCore,
   makeMuseGateway,
+  makeMuseScreenshotStore,
   mapCapabilities,
   mapThreadProgress,
+  museScreenshotFolderName,
+  museScreenshotRoot,
   redactAuditLine,
+  resolveMuseScreenshotFolder,
+  resolveMuseScreenshotPath,
 } from "./MuseController.ts";
 import { MuseGatewayError, type MuseGateway } from "./MuseHttp.ts";
 
@@ -295,6 +301,105 @@ describe("MuseController pure mapping", () => {
   });
 });
 
+describe("Muse screenshot folders and retention", () => {
+  const tempRoot = () => NodePath.join(NodeOS.tmpdir(), `muse-shots-${NodeCrypto.randomUUID()}`);
+  const png = Buffer.from("89504e470d0a1a0a", "hex");
+
+  it("derives one dated folder per released development version", () => {
+    expect(museScreenshotRoot("C:\\Users\\demo")).toBe("C:\\Users\\demo\\Desktop\\Muse\\截图");
+    expect(museScreenshotFolderName("0.1.14-custom.20261207.73", "2026-12-08")).toBe(
+      "2026-12-08-v73",
+    );
+    expect(museScreenshotFolderName("0.1.14-custom.20261207.72", "2026-12-08")).toBe(
+      "2026-12-08-v72",
+    );
+  });
+
+  it("saves, lists, and reads only inside the controlled version folder", async () => {
+    const root = tempRoot();
+    const store = makeMuseScreenshotStore({ root, version: "0.1.14-custom.20261207.73" });
+    const path = await store.save("20261208T101010Z-verify.png", png);
+    expect(NodePath.basename(NodePath.dirname(path))).toBe("2026-12-08-v73");
+    const listing = await store.list();
+    expect(listing).toMatchObject({
+      root,
+      folders: [
+        {
+          name: "2026-12-08-v73",
+          version: "73",
+          screenshots: [
+            {
+              fileName: "20261208T101010Z-verify.png",
+              sizeBytes: png.byteLength,
+            },
+          ],
+        },
+      ],
+    });
+    const read = await store.read("2026-12-08-v73", "20261208T101010Z-verify.png");
+    expect(read.imageBase64).toBe(png.toString("base64"));
+    expect(read.version).toBe("73");
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("rejects traversal, drive-relative names, and non-version folders", () => {
+    const root = tempRoot();
+    expect(
+      resolveMuseScreenshotPath({
+        root,
+        folder: "2026-12-08-v73",
+        fileName: "..\\..\\secret.png",
+      }),
+    ).toBeNull();
+    expect(
+      resolveMuseScreenshotPath({ root, folder: "2026-12-08-v73", fileName: "C:evil.png" }),
+    ).toBeNull();
+    expect(
+      resolveMuseScreenshotPath({ root, folder: "2026-12-08-v73", fileName: "not png.txt" }),
+    ).toBeNull();
+    expect(resolveMuseScreenshotFolder({ root, folder: "other" })).toBeNull();
+    expect(resolveMuseScreenshotFolder({ root, folder: "..\\2026-12-08-v73" })).toBeNull();
+  });
+
+  it("keeps only the latest folder when the dedicated retention executor runs", async () => {
+    const root = tempRoot();
+    NodeFS.mkdirSync(NodePath.join(root, "2026-12-07-v72"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(root, "2026-12-07-v72", "20261207T090000Z-old.png"), png);
+    const current = makeMuseScreenshotStore({ root, version: "0.1.14-custom.20261207.73" });
+    await current.save("20261208T101010Z-verify.png", png);
+    const core = makeMuseControllerCore({
+      stateDir: NodePath.join(root, "state"),
+      gateway: unusedGateway(),
+      pickAddress: () => undefined,
+      screenshotRoot: () => root,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- retention runs outside Effect
+    await Effect.runPromise(core.configure({ enabled: false }));
+    const after = await core.deletePreviousScreenshots("2026-12-07-v72");
+    expect(after.folders.map((folder) => folder.name)).toEqual(["2026-12-08-v73"]);
+    expect(NodeFS.existsSync(NodePath.join(root, "2026-12-07-v72"))).toBe(false);
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("refuses to delete the current version or anything outside the screenshot root", async () => {
+    const root = tempRoot();
+    const core = makeMuseControllerCore({
+      stateDir: NodePath.join(root, "state"),
+      gateway: unusedGateway(),
+      pickAddress: () => undefined,
+      screenshotRoot: () => root,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- retention refusal is plain control flow
+    await Effect.runPromise(core.configure({ enabled: false }));
+    await expect(core.deletePreviousScreenshots("../2026-12-07-v72")).rejects.toThrow(
+      /outside the controlled screenshot folders/u,
+    );
+    await expect(
+      core.deletePreviousScreenshots(museScreenshotFolderName(packageJson.version)),
+    ).rejects.toThrow(/current version/u);
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  });
+});
 describe("MuseController listener binding", () => {
   const tempDir = () => NodePath.join(NodeOS.tmpdir(), `muse-${NodeCrypto.randomUUID()}`);
 
@@ -1131,5 +1236,30 @@ function unusedGateway(): MuseGateway {
       runCount: 0,
     }),
     interrupt: async () => undefined,
+    takeScreenshot: async () => ({
+      version: "73",
+      label: null,
+      fileName: "20261208T101010Z-page.png",
+      path: "C:\\screenshots\\2026-12-08-v73\\20261208T101010Z-page.png",
+      sizeBytes: 8,
+      createdAt: "2026-12-08T10:10:10.000Z",
+      source: "thread",
+      threadId: null,
+      pageUrl: null,
+      imageBase64: "cG5n",
+    }),
+    listScreenshots: async () => ({ root: "C:\\screenshots", folders: [] }),
+    readScreenshot: async (input) => ({
+      version: input.version,
+      label: "page",
+      fileName: input.fileName,
+      path: "C:\\screenshots\\2026-12-08-v" + input.version + "\\" + input.fileName,
+      sizeBytes: 8,
+      createdAt: "2026-12-08T10:10:10.000Z",
+      source: "thread",
+      threadId: null,
+      pageUrl: null,
+      imageBase64: "cG5n",
+    }),
   };
 }

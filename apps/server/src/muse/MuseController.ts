@@ -1,8 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off - a controller-owned HTTP listener and its state files.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
@@ -29,6 +31,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as NodeUtil from "node:util";
+import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -50,6 +54,8 @@ import {
   type MuseGateway,
   MuseGatewayError,
   museFingerprint,
+  type MuseScreenshot,
+  type MuseScreenshotListing,
   type MuseSwitchModelResult,
   type MuseThreadProgress,
   pickTailscaleAddress,
@@ -446,6 +452,17 @@ export interface MuseGatewayServices {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
   }) => Effect.Effect<void, MuseGatewayError>;
+  /** Captures a thread page (optionally after navigating to a URL) and saves the PNG. */
+  readonly screenshot?: (input: {
+    readonly threadId: string | undefined;
+    readonly url: string | undefined;
+    readonly label: string | undefined;
+  }) => Effect.Effect<MuseScreenshot, MuseGatewayError>;
+  readonly listScreenshots?: () => Effect.Effect<MuseScreenshotListing, MuseGatewayError>;
+  readonly readScreenshot?: (
+    version: string,
+    fileName: string,
+  ) => Effect.Effect<MuseScreenshot, MuseGatewayError>;
 }
 
 /** Wraps the real orchestration services in the plain-Promise gateway the HTTP layer consumes. */
@@ -666,12 +683,483 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
         throw new MuseGatewayError("interruptFailed", errorText(cause), undefined, 502);
       }
     },
+    takeScreenshot: async (input) => {
+      if (deps.screenshot === undefined) {
+        throw new MuseGatewayError(
+          "screenshotUnsupported",
+          "Screenshot capture is not configured for this controller.",
+          undefined,
+          501,
+        );
+      }
+      return await deps.runEffect(
+        deps.screenshot({
+          threadId: input.threadId,
+          url: input.url,
+          label: input.label,
+        }),
+      );
+    },
+    listScreenshots: async () => {
+      if (deps.listScreenshots === undefined) {
+        throw new MuseGatewayError(
+          "screenshotUnsupported",
+          "Screenshot listing is not configured.",
+          undefined,
+          501,
+        );
+      }
+      return await deps.runEffect(deps.listScreenshots());
+    },
+    readScreenshot: async (input) => {
+      if (deps.readScreenshot === undefined) {
+        throw new MuseGatewayError(
+          "screenshotUnsupported",
+          "Screenshot reading is not configured.",
+          undefined,
+          501,
+        );
+      }
+      return await deps.runEffect(deps.readScreenshot(input.version, input.fileName));
+    },
   };
 }
 
+const MUSE_SCREENSHOT_ROOT_NAME = "截图";
+const MUSE_SCREENSHOT_FOLDER_DATE = /^(\d{4}-\d{2}-\d{2})-v(\d+)$/u;
+const MUSE_SCREENSHOT_FILE = /^[A-Za-z0-9._-]{1,128}\.png$/u;
+const MUSE_SCREENSHOT_MAX_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The controlled screenshot root is fixed to the user's desktop: Desktop/Muse/截图.
+ * The controller never exposes or accepts any other path for screenshot reads or writes.
+ */
+export function museScreenshotRoot(home = NodeOS.homedir()): string {
+  return NodePath.join(home, "Desktop", "Muse", MUSE_SCREENSHOT_ROOT_NAME);
+}
+
+/**
+ * One folder per released development version: YYYY-MM-DD-vNN. A version is released by the
+ * GitHub commit that increments it, so the folder name is deterministic from package.json.
+ */
+export function museScreenshotFolderName(
+  version: string,
+  // @effect-diagnostics-next-line globalDate:off - a plain path helper, not Effect runtime state.
+  isoDate = new Date().toISOString().slice(0, 10),
+): string {
+  const clean = version.trim();
+  const match = /\.(\d+)$/u.exec(clean);
+  const build = match?.[1] ?? "0";
+  return `${isoDate}-v${build}`;
+}
+
+/**
+ * Resolves a screenshot filename without accepting separators, traversal, alternate streams,
+ * or any parent outside the controlled screenshot root.
+ */
+export function resolveMuseScreenshotPath(input: {
+  readonly root: string;
+  readonly folder: string;
+  readonly fileName: string;
+}): string | null {
+  if (
+    !MUSE_SCREENSHOT_FOLDER_DATE.test(input.folder) ||
+    !MUSE_SCREENSHOT_FILE.test(input.fileName)
+  ) {
+    return null;
+  }
+  if (NodePath.sep === "\\" && /[:\u0000]/u.test(input.fileName)) return null;
+  const candidate = NodePath.resolve(input.root, input.folder, input.fileName);
+  const root = NodePath.resolve(input.root);
+  if (NodePath.dirname(NodePath.dirname(candidate)) !== root) return null;
+  return candidate;
+}
+
+/** Guards the retention seam: only whole version folders directly inside the root. */
+export function resolveMuseScreenshotFolder(input: {
+  readonly root: string;
+  readonly folder: string;
+}): string | null {
+  if (!MUSE_SCREENSHOT_FOLDER_DATE.test(input.folder)) return null;
+  const candidate = NodePath.resolve(input.root, input.folder);
+  const root = NodePath.resolve(input.root);
+  if (NodePath.dirname(candidate) !== root) return null;
+  return candidate;
+}
+
+interface MuseScreenshotStore {
+  readonly root: string;
+  readonly version: string;
+  readonly folder: string;
+  readonly save: (fileName: string, data: Uint8Array) => Promise<string>;
+  readonly list: () => Promise<MuseScreenshotListing>;
+  readonly read: (folder: string, fileName: string) => Promise<MuseScreenshot>;
+}
+
+/**
+ * Filesystem-backed screenshot storage. The folder is derived from the running version, so one
+ * GitHub release never mixes with another, and reads/listings never leave the controlled root.
+ */
+export function makeMuseScreenshotStore(input: {
+  readonly root: string;
+  readonly version: string;
+}): MuseScreenshotStore {
+  const folder = museScreenshotFolderName(input.version);
+  const folderPath = resolveMuseScreenshotFolder({ root: input.root, folder });
+  if (folderPath === null) throw new Error("Invalid Muse screenshot folder.");
+  const buildVersion = /\.([0-9]+)$/u.exec(input.version.trim())?.[1] ?? input.version.trim();
+  const labelFromName = (fileName: string) => {
+    const match = /^(?:\d{8}T\d{6}Z)-([A-Za-z0-9_-]{1,64})\.png$/u.exec(fileName);
+    return match?.[1] ?? null;
+  };
+  const metadata = (record: {
+    readonly path: string;
+    readonly sizeBytes: number;
+    readonly createdAt: string;
+    readonly folder: string;
+    readonly fileName: string;
+    readonly label: string | null;
+    readonly source: "thread" | "url";
+    readonly threadId: string | null;
+    readonly pageUrl: string | null;
+    readonly imageBase64: string;
+  }): MuseScreenshot => ({
+    version: record.folder.replace(/^\d{4}-\d{2}-\d{2}-v/u, ""),
+    label: record.label,
+    fileName: record.fileName,
+    path: record.path,
+    sizeBytes: record.sizeBytes,
+    createdAt: record.createdAt,
+    source: record.source,
+    threadId: record.threadId,
+    pageUrl: record.pageUrl,
+    imageBase64: record.imageBase64,
+  });
+  const statRecord = (fileName: string, path: string) => {
+    const stat = NodeFS.statSync(path);
+    return {
+      fileName,
+      path,
+      sizeBytes: stat.size,
+      // @effect-diagnostics-next-line globalDate:off - renders file metadata, not runtime state.
+      createdAt: new Date(stat.mtimeMs).toISOString(),
+    };
+  };
+  return {
+    root: input.root,
+    version: buildVersion,
+    folder,
+    save: async (fileName, data) => {
+      if (!MUSE_SCREENSHOT_FILE.test(fileName)) {
+        throw new MuseGatewayError("invalidScreenshotName", "The screenshot file name is invalid.");
+      }
+      if (data.byteLength === 0 || data.byteLength > MUSE_SCREENSHOT_MAX_BYTES) {
+        throw new MuseGatewayError(
+          "screenshotTooLarge",
+          "The screenshot is empty or exceeds the 32 MiB transfer limit.",
+        );
+      }
+      await NodeFSP.mkdir(folderPath, { recursive: true });
+      const path = NodePath.join(folderPath, fileName);
+      await NodeFSP.writeFile(path, data);
+      return path;
+    },
+    list: async () => {
+      const folders: Array<MuseScreenshotListing["folders"][number]> = [];
+      let entries: Array<NodeFS.Dirent> = [];
+      try {
+        entries = await NodeFSP.readdir(input.root, { withFileTypes: true });
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+        return { root: input.root, folders };
+      }
+      for (const entry of entries.toSorted((left, right) => left.name.localeCompare(right.name))) {
+        if (!entry.isDirectory()) continue;
+        const folderMatch = MUSE_SCREENSHOT_FOLDER_DATE.exec(entry.name);
+        if (!folderMatch) continue;
+        const path = resolveMuseScreenshotFolder({ root: input.root, folder: entry.name });
+        if (path === null) continue;
+        const screenshots: Array<MuseScreenshotListing["folders"][number]["screenshots"][number]> =
+          [];
+        try {
+          for (const file of (await NodeFSP.readdir(path)).toSorted((left, right) =>
+            left.localeCompare(right),
+          )) {
+            if (!MUSE_SCREENSHOT_FILE.test(file)) continue;
+            const filePath = resolveMuseScreenshotPath({
+              root: input.root,
+              folder: entry.name,
+              fileName: file,
+            });
+            if (filePath === null) continue;
+            const stat = await NodeFSP.stat(filePath).catch(() => null);
+            if (stat === null || !stat.isFile() || stat.size > MUSE_SCREENSHOT_MAX_BYTES) continue;
+            screenshots.push(statRecord(file, filePath));
+          }
+        } catch {
+          // An unreadable or concurrently removed folder is skipped, not fatal to the listing.
+        }
+        folders.push({
+          name: entry.name,
+          version: folderMatch[2]!,
+          createdAt: screenshots[0]?.createdAt ?? null,
+          screenshots,
+        });
+      }
+      return { root: input.root, folders };
+    },
+    read: async (requestedFolder, fileName) => {
+      let folder = requestedFolder;
+      if (!MUSE_SCREENSHOT_FOLDER_DATE.test(folder)) {
+        const requestedVersion = /^\d+$/u.test(requestedFolder)
+          ? requestedFolder
+          : (/^(?:\d{4}-\d{2}-\d{2}-)?v(\d+)$/u.exec(requestedFolder)?.[1] ?? "");
+        folder = "";
+        if (requestedVersion.length > 0) {
+          try {
+            folder =
+              (await NodeFSP.readdir(input.root)).find((name) => {
+                const match = MUSE_SCREENSHOT_FOLDER_DATE.exec(name);
+                return match?.[2] === requestedVersion;
+              }) ?? "";
+          } catch {
+            folder = "";
+          }
+        }
+      }
+      const path = resolveMuseScreenshotPath({ root: input.root, folder, fileName });
+      if (path === null) {
+        throw new MuseGatewayError(
+          "screenshotNotFound",
+          "The requested screenshot is outside the controlled screenshot folders.",
+          undefined,
+          404,
+        );
+      }
+      const data = await NodeFSP.readFile(path).catch((cause: unknown) => {
+        if ((cause as NodeJS.ErrnoException).code === "ENOENT") {
+          throw new MuseGatewayError(
+            "screenshotNotFound",
+            "The screenshot does not exist.",
+            undefined,
+            404,
+          );
+        }
+        throw cause;
+      });
+      if (data.byteLength > MUSE_SCREENSHOT_MAX_BYTES) {
+        throw new MuseGatewayError(
+          "screenshotTooLarge",
+          "The screenshot exceeds the 32 MiB transfer limit.",
+        );
+      }
+      const stat = await NodeFSP.stat(path);
+      return metadata({
+        path,
+        sizeBytes: stat.size,
+        // @effect-diagnostics-next-line globalDate:off - renders file metadata, not runtime state.
+        createdAt: new Date(stat.mtimeMs).toISOString(),
+        folder: requestedFolder,
+        fileName,
+        label: labelFromName(fileName),
+        source: "thread",
+        threadId: null,
+        pageUrl: null,
+        imageBase64: data.toString("base64"),
+      });
+    },
+  };
+}
+
+const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
+
+/**
+ * Captures the 研伴 window on Windows with PrintWindow (the same native approach as the existing
+ * WorkBuddy bridge), so the screenshot is the real application page rather than a reconstructed
+ * shell. The PNG goes into a temporary file and is read back, never returned over stdout.
+ */
+const MUSE_WINDOW_CAPTURE_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class MuseWin32Capture {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool altTab);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  public static bool SetPerMonitorDpiAware() { return SetProcessDpiAwarenessContext(new IntPtr(-4)); }
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+}
+"@
+try { [void][MuseWin32Capture]::SetPerMonitorDpiAware() } catch {}
+$handle = [IntPtr]::Zero
+$selected = $null
+$bestArea = 0
+foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.ProcessName -like '*研伴*' -or $_.MainWindowTitle -like '*研伴*' -or $_.MainWindowTitle -like '*T3 Code*' -or $_.ProcessName -like '*t3code*' } catch { $false } } | Where-Object { $_.MainWindowHandle -ne 0 })) {
+  $candidateRect = New-Object MuseWin32Capture+RECT
+  if ([MuseWin32Capture]::GetWindowRect($proc.MainWindowHandle, [ref]$candidateRect)) {
+    $area = ($candidateRect.Right - $candidateRect.Left) * ($candidateRect.Bottom - $candidateRect.Top)
+    if ($area -gt $bestArea) { $bestArea = $area; $handle = $proc.MainWindowHandle; $selected = $proc }
+  }
+}
+if ($handle -eq [IntPtr]::Zero) { throw 'Companion window not found' }
+[void][MuseWin32Capture]::ShowWindow($handle, 9)
+Start-Sleep -Milliseconds 300
+$rect = New-Object MuseWin32Capture+RECT
+if (-not [MuseWin32Capture]::GetWindowRect($handle, [ref]$rect)) { throw 'Could not read window bounds' }
+$width = $rect.Right - $rect.Left
+$height = $rect.Bottom - $rect.Top
+if ($width -le 0 -or $height -le 0) { throw 'Window has no visible area' }
+$bitmap = New-Object System.Drawing.Bitmap($width, $height)
+$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+$stream = New-Object System.IO.MemoryStream
+try {
+  $hdc = $graphics.GetHdc()
+  try { $printed = [MuseWin32Capture]::PrintWindow($handle, $hdc, 2) } finally { $graphics.ReleaseHdc($hdc) }
+  if (-not $printed) {
+    [void][MuseWin32Capture]::BringWindowToTop($handle)
+    [void][MuseWin32Capture]::SetForegroundWindow($handle)
+    [MuseWin32Capture]::SwitchToThisWindow($handle, $true)
+    Start-Sleep -Milliseconds 700
+    $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size($width, $height)))
+  }
+  $bitmap.Save($env:MUSE_CAPTURE_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
+  [ordered]@{ width = $width; height = $height; title = if ($selected) { $selected.MainWindowTitle } else { $null }; printed = [bool]$printed } | ConvertTo-Json -Compress
+} finally {
+  $stream.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
+}
+`;
+
+async function captureCompanionWindow(): Promise<{
+  readonly png: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+  readonly title: string | null;
+}> {
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- capture runs outside Effect services.
+  if (NodeOS.platform() !== "win32") {
+    throw new MuseGatewayError(
+      "screenshotUnsupported",
+      "Window capture is only available on Windows; pass a url to capture a page instead.",
+      undefined,
+      501,
+    );
+  }
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "muse-window-shot-"));
+  const output = NodePath.join(directory, "window.png");
+  try {
+    const encoded = Buffer.from(MUSE_WINDOW_CAPTURE_SCRIPT, "utf16le").toString("base64");
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-STA", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+      {
+        timeout: 30_000,
+        windowsHide: true,
+        maxBuffer: 4 * 1024 * 1024,
+        env: { ...process.env, MUSE_CAPTURE_OUT: output },
+      },
+    );
+    const png = await NodeFSP.readFile(output);
+    if (png.byteLength === 0) throw new Error("empty capture");
+    let width = 0;
+    let height = 0;
+    let title: string | null = null;
+    try {
+      const parsed = JSON.parse(stdout.trim()) as {
+        width?: number;
+        height?: number;
+        title?: string;
+      };
+      width = parsed.width ?? 0;
+      height = parsed.height ?? 0;
+      title = parsed.title ?? null;
+    } catch {
+      // Metadata is informative only; the PNG is the deliverable.
+    }
+    return { png: new Uint8Array(png), width, height, title };
+  } finally {
+    await NodeFSP.rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+async function captureUrlPage(url: string): Promise<Uint8Array> {
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch(
+    // oxlint-disable-next-line t3code/no-global-process-runtime -- capture runs outside Effect services.
+    NodeOS.platform() === "win32" ? { channel: "msedge", headless: true } : { headless: true },
+  );
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 });
+    await page.waitForTimeout(1_000);
+    return new Uint8Array(await page.screenshot({ type: "png" }));
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+}
+
+/**
+ * Captures the research assistant's current window, or a page Muse names by URL, and saves the
+ * PNG only to the versioned Muse screenshot folder. The same signed Tailscale-only controller
+ * boundary covers this path; there is no unauthenticated file or browser surface.
+ */
+export async function captureMuseScreenshot(input: {
+  readonly store: MuseScreenshotStore;
+  readonly url: string | undefined;
+  readonly threadId: string | undefined;
+  readonly label: string | undefined;
+}): Promise<MuseScreenshot> {
+  const captured = await (async () => {
+    try {
+      if (input.url !== undefined) {
+        const png = await captureUrlPage(input.url);
+        return { png, width: 1280, height: 800, pageUrl: input.url };
+      }
+      const window = await captureCompanionWindow();
+      return {
+        png: window.png,
+        width: window.width,
+        height: window.height,
+        pageUrl: window.title,
+      };
+    } catch (cause) {
+      if (cause instanceof MuseGatewayError) throw cause;
+      throw new MuseGatewayError("screenshotCaptureFailed", errorText(cause), undefined, 502);
+    }
+  })();
+  // @effect-diagnostics-next-line globalDate:off - names the screenshot file from the wall clock.
+  const stamp = new Date().toISOString();
+  const fileName =
+    stamp.slice(0, 19).replace(/[-:]/g, "") + "Z-" + (input.label ?? "page") + ".png";
+  const path = await input.store.save(fileName, captured.png).catch((cause: unknown) => {
+    if (cause instanceof MuseGatewayError) throw cause;
+    throw new MuseGatewayError("screenshotSaveFailed", errorText(cause), undefined, 502);
+  });
+  const stat = await NodeFSP.stat(path);
+  return {
+    version: input.store.version,
+    label: input.label ?? null,
+    fileName,
+    path,
+    sizeBytes: stat.size,
+    // @effect-diagnostics-next-line globalDate:off - renders file metadata, not runtime state.
+    createdAt: new Date(stat.mtimeMs).toISOString(),
+    source: input.url !== undefined ? "url" : "thread",
+    threadId: input.threadId ?? null,
+    pageUrl: captured.pageUrl,
+    imageBase64: Buffer.from(captured.png).toString("base64"),
+  };
+}
 export interface MuseControllerCoreDeps {
   readonly stateDir: string;
   readonly gateway: MuseGateway;
+  /** Test seam: the controlled screenshot root (defaults to Desktop/Muse/Screenshots). */
+  readonly screenshotRoot?: () => string;
   /** Test seam: shorten the HTTP body-read deadline. */
   readonly bodyReadTimeoutMs?: number;
   readonly pickAddress?: () => string | undefined;
@@ -683,6 +1171,11 @@ export interface MuseControllerCoreDeps {
 
 export interface MuseControllerRuntime extends MuseControllerService {
   readonly shutdown: () => Promise<void>;
+  /**
+   * Retention executor for the dedicated cleanup window. Deletes one previous version folder
+   * after acceptance/user review and returns the listing proving only the latest version remains.
+   */
+  readonly deletePreviousScreenshots: (folder: string) => Promise<MuseScreenshotListing>;
 }
 
 interface PersistedConfig {
@@ -958,11 +1451,34 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     });
   }
 
+  /**
+   * The only deletion path for Muse screenshots. It is never exposed through the signed HTTP
+   * controller surface and must be invoked from the dedicated cleanup controller/window after
+   * acceptance and user review. It refuses anything except a whole folder directly in the root.
+   */
+  const deletePreviousScreenshots = async (folder: string): Promise<MuseScreenshotListing> => {
+    const root = deps.screenshotRoot?.() ?? museScreenshotRoot();
+    const target = resolveMuseScreenshotFolder({ root, folder });
+    if (target === null) {
+      throw new Error("Refusing to delete outside the controlled screenshot folders.");
+    }
+    const current = resolveMuseScreenshotFolder({
+      root,
+      folder: museScreenshotFolderName(packageJson.version),
+    });
+    if (current === null || target === current) {
+      throw new Error("Refusing to delete the current version's screenshot folder.");
+    }
+    await NodeFSP.rm(target, { recursive: true, force: true });
+    return await makeMuseScreenshotStore({ root, version: packageJson.version }).list();
+  };
+
   return {
     status: () => Effect.sync(buildStatus),
     configure: (input) => Effect.promise(() => applyConfigure(input)),
     reload: () => Effect.promise(applyReload),
     shutdown: () => stop(),
+    deletePreviousScreenshots,
   };
 }
 
@@ -1234,7 +1750,11 @@ export const layer = Layer.effect(
     const threads = yield* ThreadManagementService.ThreadManagementService;
     // Capture the full service context once so the Promise-based gateway can re-enter it.
     const runEffect = Effect.runPromiseWith(yield* Effect.context<never>());
-    const gateway = makeMuseGateway({
+    const screenshotStore = makeMuseScreenshotStore({
+      root: museScreenshotRoot(),
+      version: packageJson.version,
+    });
+    const screenshotGateway = makeMuseGateway({
       runEffect,
       listProjects: () =>
         projects
@@ -1275,8 +1795,42 @@ export const layer = Layer.effect(
           ),
           Effect.asVoid,
         ),
+      screenshot: (input) =>
+        Effect.tryPromise({
+          try: () =>
+            captureMuseScreenshot({
+              store: screenshotStore,
+              threadId: input.threadId,
+              url: input.url,
+              label: input.label,
+            }),
+          catch: (cause) =>
+            cause instanceof MuseGatewayError
+              ? cause
+              : new MuseGatewayError("screenshotCaptureFailed", errorText(cause), undefined, 502),
+        }),
+      listScreenshots: () =>
+        Effect.tryPromise({
+          try: () => screenshotStore.list(),
+          catch: (cause) =>
+            new MuseGatewayError("screenshotListFailed", errorText(cause), undefined, 502),
+        }),
+      readScreenshot: (version, fileName) =>
+        Effect.tryPromise({
+          try: async (): Promise<MuseScreenshot> => {
+            const shot = await screenshotStore.read(version, fileName);
+            return { ...shot, source: "thread", threadId: null, pageUrl: null };
+          },
+          catch: (cause) =>
+            cause instanceof MuseGatewayError
+              ? cause
+              : new MuseGatewayError("screenshotReadFailed", errorText(cause), undefined, 502),
+        }),
     });
-    const runtime = makeMuseControllerCore({ stateDir: config.stateDir, gateway });
+    const runtime = makeMuseControllerCore({
+      stateDir: config.stateDir,
+      gateway: screenshotGateway,
+    });
     yield* Effect.addFinalizer(() => Effect.promise(() => runtime.shutdown()).pipe(Effect.ignore));
     return MuseController.of(runtime);
   }),

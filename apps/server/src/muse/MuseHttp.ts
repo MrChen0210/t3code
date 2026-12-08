@@ -84,6 +84,30 @@ export const MUSE_COMMANDS: ReadonlyArray<MuseControllerCommand> = [
     usage: "interrupt THREAD",
     description: "Interrupt the thread's current run.",
   },
+  {
+    name: "screenshot",
+    method: "POST",
+    path: "/muse/v1/screenshots",
+    usage: "screenshot [--thread THREAD] [--url URL] [--label LABEL]",
+    description:
+      "Capture the research assistant's current thread page, or open a URL for the thread, and save the PNG under Desktop/Muse/截图/YYYY-MM-DD-v<version>. The response carries metadata and the base64 PNG; screenshots are listed with the screenshot-list command.",
+  },
+  {
+    name: "screenshot-list",
+    method: "GET",
+    path: "/muse/v1/screenshots",
+    usage: "screenshot-list",
+    description:
+      "List the versioned Muse screenshot folders on this machine. Only the latest completed development version is kept; Muse's retention window removes an older folder only after the user confirms the next-version instruction.",
+  },
+  {
+    name: "screenshot-read",
+    method: "GET",
+    path: "/muse/v1/screenshots/VERSION?file=NAME",
+    usage: "screenshot-read VERSION --file NAME",
+    description:
+      "Read one saved PNG from a versioned Muse screenshot folder, as base64 JSON. The path is constrained to the controlled screenshot root.",
+  },
 ];
 
 export interface MuseModelOption {
@@ -139,6 +163,34 @@ export interface MuseSwitchModelResult {
   readonly runCount: number;
 }
 
+export interface MuseScreenshot {
+  readonly version: string;
+  readonly label: string | null;
+  readonly fileName: string;
+  readonly path: string;
+  readonly sizeBytes: number;
+  readonly createdAt: string;
+  readonly source: "thread" | "url";
+  readonly threadId: string | null;
+  readonly pageUrl: string | null;
+  readonly imageBase64: string;
+}
+
+export interface MuseScreenshotListing {
+  readonly root: string;
+  readonly folders: ReadonlyArray<{
+    readonly name: string;
+    readonly version: string;
+    readonly createdAt: string | null;
+    readonly screenshots: ReadonlyArray<{
+      readonly fileName: string;
+      readonly path: string;
+      readonly sizeBytes: number;
+      readonly createdAt: string;
+    }>;
+  }>;
+}
+
 export interface MuseGateway {
   readonly capabilities: () => Promise<MuseCapabilities>;
   readonly createThread: (input: {
@@ -163,6 +215,16 @@ export interface MuseGateway {
     readonly message?: string | undefined;
   }) => Promise<MuseSwitchModelResult>;
   readonly interrupt: (threadId: string) => Promise<void>;
+  readonly takeScreenshot: (input: {
+    readonly threadId: string | undefined;
+    readonly url: string | undefined;
+    readonly label: string | undefined;
+  }) => Promise<MuseScreenshot>;
+  readonly listScreenshots: () => Promise<MuseScreenshotListing>;
+  readonly readScreenshot: (input: {
+    readonly version: string;
+    readonly fileName: string;
+  }) => Promise<MuseScreenshot>;
 }
 
 export interface MuseControllerConfig {
@@ -388,6 +450,115 @@ export async function handleMuseRequest(input: {
         result: "accepted",
       });
       return { status: 202, body: created };
+    }
+    if (route === "/screenshots") {
+      if (input.request.method === "GET") {
+        const listing = await input.gateway.listScreenshots();
+        await audit({ action: "screenshot.list", result: "ok" });
+        return { status: 200, body: listing };
+      }
+      if (input.request.method === "POST") {
+        const body = JSON.parse(input.request.body) as Record<string, unknown>;
+        const threadIdRaw = typeof body.threadId === "string" ? body.threadId.trim() : "";
+        const url = typeof body.url === "string" ? body.url.trim() : "";
+        const label = typeof body.label === "string" ? body.label.trim() : "";
+        if (
+          threadIdRaw.length > 0 &&
+          (threadIdRaw.length > 256 || !/^[A-Za-z0-9:_-]+$/u.test(threadIdRaw))
+        ) {
+          return {
+            status: 400,
+            body: errorBody("invalidThreadId", "threadId format is invalid."),
+          };
+        }
+        if (url.length > 0) {
+          let parsed: URL;
+          try {
+            parsed = new URL(url);
+          } catch {
+            return {
+              status: 400,
+              body: errorBody("invalidRequest", "url must be an absolute http(s) URL."),
+            };
+          }
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            return {
+              status: 400,
+              body: errorBody("invalidRequest", "url must be an absolute http(s) URL."),
+            };
+          }
+          const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+          const octets = host.split(".").map(Number);
+          const loopback =
+            host === "localhost" ||
+            host.endsWith(".localhost") ||
+            host === "::1" ||
+            host === "127.0.0.1";
+          const tailscale =
+            octets.length === 4 &&
+            octets[0] === 100 &&
+            octets[1] !== undefined &&
+            octets[1] >= 64 &&
+            octets[1] <= 127;
+          if (!loopback && !tailscale) {
+            return {
+              status: 400,
+              body: errorBody(
+                "invalidRequest",
+                "url must target this machine (localhost/127.0.0.1) or the Tailscale 100.64.0.0/10 network.",
+              ),
+            };
+          }
+        }
+        if (label.length > 64 || !/^[A-Za-z0-9_-]*$/u.test(label)) {
+          return {
+            status: 400,
+            body: errorBody(
+              "invalidRequest",
+              "label must be 0-64 letters, digits, hyphens, or underscores.",
+            ),
+          };
+        }
+        const shot = await input.gateway.takeScreenshot({
+          threadId: threadIdRaw.length > 0 ? threadIdRaw : undefined,
+          url: url.length > 0 ? url : undefined,
+          label: label.length > 0 ? label : undefined,
+        });
+        await audit({
+          action: "screenshot.take",
+          threadId: shot.threadId === null ? undefined : shot.threadId,
+          result: shot.fileName,
+        });
+        return { status: 202, body: shot };
+      }
+    }
+    const screenshotRead = /^\/screenshots\/([^/]+)$/u.exec(route);
+    if (screenshotRead && input.request.method === "GET") {
+      let version: string;
+      try {
+        version = decodeURIComponent(screenshotRead[1]!);
+      } catch {
+        return {
+          status: 400,
+          body: errorBody("invalidRequest", "version contains invalid percent encoding."),
+        };
+      }
+      const fileName = input.request.query.get("file") ?? "";
+      if (!/^[A-Za-z0-9._-]{1,128}$/u.test(fileName) || !/\.png$/iu.test(fileName)) {
+        return {
+          status: 400,
+          body: errorBody(
+            "invalidRequest",
+            "file is required and must be a PNG-safe file name (letters, digits, dot, hyphen, underscore).",
+          ),
+        };
+      }
+      const shot = await input.gateway.readScreenshot({
+        version,
+        fileName,
+      });
+      await audit({ action: "screenshot.read", result: fileName });
+      return { status: 200, body: shot };
     }
     const match = /^\/threads\/([^/]+?)(\/wait|\/messages|\/interrupt|\/switch-model)?$/u.exec(
       route,
