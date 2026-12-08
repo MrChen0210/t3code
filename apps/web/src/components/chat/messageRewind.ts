@@ -19,9 +19,7 @@ export interface MessageRewindPreview {
   readonly hasFileImpact: boolean;
 }
 
-function isMessageRewindEligible(
-  message: Pick<ChatMessage, "role" | "inputIntent">,
-): boolean {
+function isMessageRewindEligible(message: Pick<ChatMessage, "role" | "inputIntent">): boolean {
   return (
     message.role === "user" &&
     (message.inputIntent === undefined ||
