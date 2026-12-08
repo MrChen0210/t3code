@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - temp directories hold the controller's state files.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -349,6 +350,95 @@ describe("MuseController listener binding", () => {
     expect(unbind).toHaveBeenCalledTimes(1);
     expect(disabled).toMatchObject({ enabled: false, listening: false });
     expect(disabled.address).toBeUndefined();
+  });
+});
+
+describe("MuseController persisted enabled preference", () => {
+  const tempDir = () => NodePath.join(NodeOS.tmpdir(), `muse-persist-${NodeCrypto.randomUUID()}`);
+  const writePersisted = (dir: string, record: object) => {
+    NodeFS.mkdirSync(NodePath.join(dir, "muse"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "muse", "muse-controller.json"),
+      `${JSON.stringify(record, null, 2)}\n`,
+      "utf8",
+    );
+  };
+
+  it("auto-starts a previously enabled controller on creation", async () => {
+    const dir = tempDir();
+    writePersisted(dir, { enabled: true });
+    const bound: Array<{ address: string; port: number }> = [];
+    let resolveBound!: () => void;
+    const boundPromise = new Promise<void>((resolve) => {
+      resolveBound = resolve;
+    });
+    const core = makeMuseControllerCore({
+      stateDir: dir,
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind: async (address, port) => {
+        bound.push({ address, port });
+        resolveBound();
+      },
+      unbind: async () => undefined,
+    });
+    await boundPromise;
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.status());
+    expect(bound).toEqual([{ address: "100.101.2.3", port: 3426 }]);
+    expect(status).toMatchObject({
+      enabled: true,
+      listening: true,
+      address: "100.101.2.3",
+      port: 3426,
+    });
+    await core.shutdown();
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("persists a manual disable so the next launch stays disabled", async () => {
+    const dir = tempDir();
+    const first = makeMuseControllerCore({
+      stateDir: dir,
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind: async () => undefined,
+      unbind: async () => undefined,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    await Effect.runPromise(first.configure({ enabled: true }));
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    await Effect.runPromise(first.configure({ enabled: false }));
+    const bind = vi.fn(async () => undefined);
+    const second = makeMuseControllerCore({
+      stateDir: dir,
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind,
+    });
+    await Promise.resolve();
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(second.status());
+    expect(bind).not.toHaveBeenCalled();
+    expect(status).toMatchObject({ enabled: false, listening: false });
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("surfaces an auto-start failure in status without crashing", async () => {
+    const dir = tempDir();
+    writePersisted(dir, { enabled: true });
+    const core = makeMuseControllerCore({
+      stateDir: dir,
+      gateway: unusedGateway(),
+      pickAddress: () => undefined,
+      bind: async () => undefined,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.status());
+    expect(status.enabled).toBe(true);
+    expect(status.listening).toBe(false);
+    expect(status.error).toContain("Tailscale");
+    NodeFS.rmSync(dir, { recursive: true, force: true });
   });
 });
 
