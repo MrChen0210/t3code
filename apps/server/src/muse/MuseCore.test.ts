@@ -88,6 +88,34 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
       runCount: 1,
     }),
     interrupt: async () => undefined,
+    takeScreenshot: async (input) => ({
+      version: "73",
+      label: input.label ?? null,
+      fileName: "20261208T101010Z-page.png",
+      path: "C:\\Users\\demo\\Desktop\\Muse\\Screenshots\\2026-12-08-v73\\20261208T101010Z-page.png",
+      sizeBytes: 8,
+      createdAt: "2026-12-08T10:10:10.000Z",
+      source: input.url !== undefined ? "url" : "thread",
+      threadId: input.threadId ?? null,
+      pageUrl: input.url ?? "http://127.0.0.1:3427/",
+      imageBase64: Buffer.from("png").toString("base64"),
+    }),
+    listScreenshots: async () => ({
+      root: "C:\\Users\\demo\\Desktop\\Muse\\Screenshots",
+      folders: [],
+    }),
+    readScreenshot: async (input) => ({
+      version: input.version,
+      label: "page",
+      fileName: input.fileName,
+      path: `C:\\Users\\demo\\Desktop\\Muse\\Screenshots\\2026-12-08-v${input.version}\\${input.fileName}`,
+      sizeBytes: 8,
+      createdAt: "2026-12-08T10:10:10.000Z",
+      source: "thread",
+      threadId: null,
+      pageUrl: null,
+      imageBase64: Buffer.from("png").toString("base64"),
+    }),
     ...overrides,
   };
 }
@@ -287,6 +315,126 @@ describe("Muse auth and controller core", () => {
     });
   });
 
+  it("takes a signed screenshot for the current thread page", async () => {
+    const shots: Array<unknown> = [];
+    const gate = gateway({
+      takeScreenshot: async (input) => {
+        shots.push(input);
+        return {
+          version: "73",
+          label: input.label ?? null,
+          fileName: "20261208T101010Z-verify.png",
+          path: "C:\\screenshots\\2026-12-08-v73\\20261208T101010Z-verify.png",
+          sizeBytes: 12,
+          createdAt: "2026-12-08T10:10:10.000Z",
+          source: "thread",
+          threadId: realThreadId,
+          pageUrl: "http://127.0.0.1:3427/threads/" + realThreadId,
+          imageBase64: "cG5n",
+        };
+      },
+    });
+    const body = JSON.stringify({ threadId: realThreadId, label: "verify" });
+    const { result, audit } = await call({
+      request: signed({ method: "POST", path: "/muse/v1/screenshots", body }),
+      gate,
+    });
+    expect(result.status).toBe(202);
+    expect(shots).toEqual([{ threadId: realThreadId, url: undefined, label: "verify" }]);
+    expect(result.body).toMatchObject({
+      version: "73",
+      label: "verify",
+      fileName: "20261208T101010Z-verify.png",
+      source: "thread",
+      threadId: realThreadId,
+      imageBase64: "cG5n",
+    });
+    expect(audit.at(-1)).toMatchObject({
+      action: "screenshot.take",
+      threadId: realThreadId,
+      result: "20261208T101010Z-verify.png",
+    });
+  });
+
+  it("rejects malformed screenshot requests and non-http URLs before capture", async () => {
+    let captures = 0;
+    const gate = gateway({
+      takeScreenshot: async () => {
+        captures += 1;
+        throw new Error("must not capture");
+      },
+    });
+    for (const body of [
+      JSON.stringify({ threadId: "bad id" }),
+      JSON.stringify({ url: "file:///C:/Windows/win.ini" }),
+      JSON.stringify({ url: "https://example.com/" }),
+      JSON.stringify({ label: "not a label!" }),
+    ]) {
+      const { result } = await call({
+        request: signed({ method: "POST", path: "/muse/v1/screenshots", body }),
+        gate,
+      });
+      expect(result.status).toBe(400);
+      expect(result.body).toMatchObject({ error: { code: expect.any(String) } });
+    }
+    expect(captures).toBe(0);
+  });
+
+  it("lists and reads screenshots through the signed controller", async () => {
+    const root = "C:\\Users\\demo\\Desktop\\Muse\\Screenshots";
+    const listing = {
+      root,
+      folders: [
+        {
+          name: "2026-12-07-v72",
+          version: "72",
+          createdAt: "2026-12-07T09:00:00.000Z",
+          screenshots: [
+            {
+              fileName: "20261207T090000Z-old.png",
+              path: root + "\\2026-12-07-v72\\20261207T090000Z-old.png",
+              sizeBytes: 8,
+              createdAt: "2026-12-07T09:00:00.000Z",
+            },
+          ],
+        },
+      ],
+    };
+    const reads: Array<unknown> = [];
+    const gate = gateway({
+      listScreenshots: async () => listing,
+      readScreenshot: async (input) => {
+        reads.push(input);
+        return {
+          version: input.version,
+          label: "verify",
+          fileName: input.fileName,
+          path: root + "\\2026-12-07-v72\\" + input.fileName,
+          sizeBytes: 8,
+          createdAt: "2026-12-07T09:00:00.000Z",
+          source: "thread",
+          threadId: null,
+          pageUrl: null,
+          imageBase64: "cG5n",
+        };
+      },
+    });
+    const list = await call({ request: signed({ path: "/muse/v1/screenshots" }), gate });
+    expect(list.result.status).toBe(200);
+    expect(list.result.body).toEqual(listing);
+    const read = await call({
+      request: signed({ path: "/muse/v1/screenshots/72" }),
+      gate,
+      query: new URLSearchParams({ file: "20261207T090000Z-old.png" }),
+    });
+    expect(read.result.status).toBe(200);
+    expect(reads).toEqual([{ version: "72", fileName: "20261207T090000Z-old.png" }]);
+    expect(read.result.body).toMatchObject({
+      version: "72",
+      fileName: "20261207T090000Z-old.png",
+      imageBase64: "cG5n",
+    });
+  });
   it("only ever picks a Tailscale 100.64/10 address", () => {
     expect(
       pickTailscaleAddress({

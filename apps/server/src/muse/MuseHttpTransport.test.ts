@@ -34,6 +34,34 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => progress,
     sendMessage: async () => undefined,
+    takeScreenshot: async () => ({
+      version: "73",
+      label: null,
+      fileName: "20261208T101010Z-page.png",
+      path: "C:\\screenshots\\2026-12-08-v73\\20261208T101010Z-page.png",
+      sizeBytes: 8,
+      createdAt: "2026-12-08T10:10:10.000Z",
+      source: "thread",
+      threadId: null,
+      pageUrl: "http://127.0.0.1:3427/",
+      imageBase64: "cG5n",
+    }),
+    listScreenshots: async () => ({
+      root: "C:\\screenshots",
+      folders: [],
+    }),
+    readScreenshot: async (input) => ({
+      version: input.version,
+      label: "page",
+      fileName: input.fileName,
+      path: `C:\\screenshots\\2026-12-08-v${input.version}\\${input.fileName}`,
+      sizeBytes: 8,
+      createdAt: "2026-12-08T10:10:10.000Z",
+      source: "thread",
+      threadId: null,
+      pageUrl: null,
+      imageBase64: "cG5n",
+    }),
     switchModel: async (input) => ({
       threadId: input.threadId,
       projectId: progress.projectId,
@@ -245,6 +273,67 @@ describe("Muse raw HTTP transport", () => {
     expect(audits.some((line) => line.action === "thread.switch-model")).toBe(true);
   });
 
+  it("serves a signed screenshot request and read over the real HTTP listener", async () => {
+    const { origin, audits } = await startServer({
+      gateway: gateway({
+        takeScreenshot: async () => ({
+          version: "73",
+          label: "verify",
+          fileName: "20261208T101010Z-verify.png",
+          path: "C:\\screenshots\\2026-12-08-v73\\20261208T101010Z-verify.png",
+          sizeBytes: 12,
+          createdAt: "2026-12-08T10:10:10.000Z",
+          source: "thread",
+          threadId: "thread-1",
+          pageUrl: "http://127.0.0.1:3427/threads/thread-1",
+          imageBase64: "cG5n",
+        }),
+        readScreenshot: async (input) => ({
+          version: input.version,
+          label: "verify",
+          fileName: input.fileName,
+          path: `C:\\screenshots\\2026-12-08-v${input.version}\\${input.fileName}`,
+          sizeBytes: 12,
+          createdAt: "2026-12-08T10:10:10.000Z",
+          source: "thread",
+          threadId: null,
+          pageUrl: null,
+          imageBase64: "cG5n",
+        }),
+      }),
+    });
+    const body = JSON.stringify({ threadId: "thread-1", label: "verify" });
+    const captured = await fetch(`${origin}/muse/v1/screenshots`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...sign({ method: "POST", path: "/muse/v1/screenshots", body }),
+      },
+      body,
+    });
+    expect(captured.status).toBe(202);
+    expect(await captured.json()).toMatchObject({
+      version: "73",
+      label: "verify",
+      fileName: "20261208T101010Z-verify.png",
+      imageBase64: "cG5n",
+    });
+    expect(audits.some((line) => line.action === "screenshot.take")).toBe(true);
+
+    const read = await fetch(`${origin}/muse/v1/screenshots/73?file=20261208T101010Z-verify.png`, {
+      headers: sign({
+        method: "GET",
+        path: "/muse/v1/screenshots/73",
+      }),
+    });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      version: "73",
+      fileName: "20261208T101010Z-verify.png",
+      imageBase64: "cG5n",
+    });
+    expect(audits.some((line) => line.action === "screenshot.read")).toBe(true);
+  });
   it("returns a JSON 408 when a request body stalls", async () => {
     const { port } = await startServer({ bodyReadTimeoutMs: 100 });
     const response = await rawRequest(
