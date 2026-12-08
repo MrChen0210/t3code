@@ -76,3 +76,31 @@ it("keeps draft and selected model when the connector page closes", async () => 
   await expect.element(page.getByLabelText("草稿")).toHaveValue("保留的草稿");
   await expect.element(page.getByLabelText("模型")).toHaveValue("claude");
 });
+
+it("enables and revokes a connector for the current session only", async () => {
+  const onSet = vi.fn(async () => true);
+  await using _disabledScreen = await render(
+    <ComposerConnectorsPage
+      open
+      onOpenChange={vi.fn()}
+      connectors={[{ ...connector, taskEnabled: null }]}
+      onSetTaskEnabled={onSet}
+    />,
+  );
+  (page.getByRole("button", { name: "本会话启用" }).element() as HTMLElement).click();
+  expect(onSet).toHaveBeenLastCalledWith(connector.name, true);
+});
+
+it("revokes a connector session authorization", async () => {
+  const onSet = vi.fn(async () => true);
+  await using _enabledScreen = await render(
+    <ComposerConnectorsPage
+      open
+      onOpenChange={vi.fn()}
+      connectors={[{ ...connector, taskEnabled: true, effectiveSource: "task" }]}
+      onSetTaskEnabled={onSet}
+    />,
+  );
+  (page.getByRole("button", { name: "撤销会话授权" }).element() as HTMLElement).click();
+  expect(onSet).toHaveBeenLastCalledWith(connector.name, false);
+});

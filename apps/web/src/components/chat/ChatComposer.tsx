@@ -1190,6 +1190,83 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return result._tag === "Success";
     },
   );
+
+  const connectorServerSettings = useAtomValue(
+    serverEnvironment.settingsValueAtom(environmentId),
+  ) as
+    | {
+        readonly mcpServers?: Readonly<
+          Record<string, { readonly transport?: { readonly type?: "stdio" | "http" } } | null>
+        >;
+        readonly projectSettingsOverrides?: Readonly<
+          Record<
+            string,
+            {
+              readonly mcpServers?: Readonly<
+                Record<string, { readonly transport?: { readonly type?: "stdio" | "http" } } | null>
+              >;
+            }
+          >
+        >;
+      }
+    | undefined;
+  const connectorViews = (() => {
+    const globalServers = connectorServerSettings?.mcpServers ?? {};
+    const projectServers = activeProjectId
+      ? (connectorServerSettings?.projectSettingsOverrides?.[activeProjectId]?.mcpServers ?? {})
+      : {};
+    const threadOverrides = activeThreadDetail?.projection.thread.toolOverrides;
+    const taskServers = threadOverrides?.mcpServers ?? {};
+    const names = new Set([
+      ...Object.keys(globalServers),
+      ...Object.keys(projectServers),
+      ...Object.keys(taskServers),
+    ]);
+    return [...names].sort().map((name) => {
+      const globalEnabled = Object.hasOwn(globalServers, name)
+        ? globalServers[name] !== null
+        : null;
+      const projectEnabled = Object.hasOwn(projectServers, name)
+        ? projectServers[name] !== null
+        : null;
+      const taskEnabled = Object.hasOwn(taskServers, name) ? taskServers[name] === true : null;
+      const enabled = taskEnabled ?? projectEnabled ?? globalEnabled ?? false;
+      const effectiveSource =
+        taskEnabled !== null
+          ? "task"
+          : projectEnabled !== null
+            ? "project"
+            : globalEnabled !== null
+              ? "global"
+              : "default";
+      const config = projectServers[name] ?? globalServers[name] ?? null;
+      return {
+        id: name,
+        name,
+        summary: name,
+        category: "MCP",
+        source: "mcp",
+        transportType: config?.transport?.type ?? null,
+        configScope: Object.hasOwn(projectServers, name) ? "project" : "global",
+        connectionStatus: enabled ? "disconnected" : config === null ? "unconfigured" : "disabled",
+        enabled,
+        effectiveSource,
+        globalEnabled,
+        projectEnabled,
+        taskEnabled,
+        tools: [],
+        toolsDiscovery: "not-checked",
+        recentUsedAt: null,
+      } as const;
+    });
+  })();
+  const setConnectorSessionEnabled = async (name: string, enabled: boolean) => {
+    const current = activeThreadDetail?.projection.thread.toolOverrides ?? {};
+    return setSkillTaskOverridesStable({
+      ...current,
+      mcpServers: { ...current.mcpServers, [name]: enabled },
+    });
+  };
   const { refresh: refreshWorkspaceSnapshotOnTyping, scanning: workspaceSkillsScanning } =
     useProviderWorkspaceSnapshotRefresh({
       environmentId,
@@ -4659,7 +4736,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         taskId={activeThreadId}
         expertState={expertState}
       />
-      <ComposerConnectorsPage open={connectorPageOpen} onOpenChange={setConnectorPageOpen} />
+      <ComposerConnectorsPage
+        open={connectorPageOpen}
+        onOpenChange={setConnectorPageOpen}
+        connectors={
+          connectorViews as unknown as Parameters<typeof ComposerConnectorsPage>[0]["connectors"]
+        }
+        onSetTaskEnabled={setConnectorSessionEnabled}
+      />
       <ComposerSkillsPage
         open={skillManagerOpen}
         onOpenChange={setSkillManagerOpen}

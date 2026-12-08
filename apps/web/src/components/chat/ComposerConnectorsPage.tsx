@@ -40,14 +40,16 @@ export function ComposerConnectorsPage({
   open,
   onOpenChange,
   connectors = [],
+  onSetTaskEnabled,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly connectors?: ReadonlyArray<ConnectorView> | undefined;
+  readonly onSetTaskEnabled?: ((name: string, enabled: boolean) => Promise<boolean>) | undefined;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ConnectorFilter>("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(connectors[0]?.id ?? null);
   const normalized = query.trim().toLowerCase();
   const visible = connectors.filter((connector) => {
     if (
@@ -161,16 +163,37 @@ export function ComposerConnectorsPage({
                     </p>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1">
-                    <Button type="button" size="xs" variant="ghost" disabled>
-                      连接（后续接入）
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="default"
+                      disabled={selected.taskEnabled === true || onSetTaskEnabled === undefined}
+                      onClick={() => void onSetTaskEnabled?.(selected.name, true)}
+                    >
+                      本会话启用
                     </Button>
-                    <Button type="button" size="xs" variant="ghost" disabled>
-                      断开（后续接入）
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={selected.taskEnabled !== true || onSetTaskEnabled === undefined}
+                      onClick={() => void onSetTaskEnabled?.(selected.name, false)}
+                    >
+                      本会话停用
                     </Button>
-                    <Button type="button" size="xs" variant="ghost" disabled>
-                      启用/停用（后续接入）
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="destructive"
+                      disabled={selected.taskEnabled !== true || onSetTaskEnabled === undefined}
+                      onClick={() => void onSetTaskEnabled?.(selected.name, false)}
+                    >
+                      撤销会话授权
                     </Button>
                   </div>
+                  <p className="mt-1 text-2xs text-muted-foreground">
+                    推荐与已连接不等于授权；只有本会话启用后才向当前会话的工具列表发放授权。
+                  </p>
                 </>
               )}
             </div>
