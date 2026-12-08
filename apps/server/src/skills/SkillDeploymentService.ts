@@ -116,7 +116,7 @@ export function createSkillDeploymentService(
   const findRecord = async (record: SkillDeploymentRecord): Promise<boolean> => {
     try {
       const stat = await NodeFSP.lstat(record.targetPath);
-      if (stat.isSymbolicLink()) {
+      if (stat.isSymbolicLink() && record.method === "junction") {
         const [targetReal, sourceReal] = await Promise.all([
           NodeFSP.realpath(record.targetPath),
           NodeFSP.realpath(NodePath.join(baseDir, record.managedPath)),
@@ -133,7 +133,7 @@ export function createSkillDeploymentService(
   const inspectRecord = async (record: SkillDeploymentRecord): Promise<SkillDeploymentRecord> => {
     try {
       const stat = await NodeFSP.lstat(record.targetPath);
-      if (stat.isSymbolicLink()) {
+      if (stat.isSymbolicLink() && record.method === "junction") {
         try {
           const [targetReal, sourceReal] = await Promise.all([
             NodeFSP.realpath(record.targetPath),
@@ -146,7 +146,14 @@ export function createSkillDeploymentService(
           return { ...record, status: "conflict", detail: "链接无法校验" };
         }
       }
-      if (!stat.isDirectory()) return { ...record, status: "conflict", detail: "目标不是目录" };
+      // Imported skills commonly live in a junctioned Agent directory. A link that resolves to
+      // a directory is still a real adopted folder; only non-directory targets are conflicts.
+      const targetStat = stat.isSymbolicLink()
+        ? await NodeFSP.stat(record.targetPath).catch(() => undefined)
+        : stat;
+      if (targetStat?.isDirectory() !== true) {
+        return { ...record, status: "conflict", detail: "目标不是目录" };
+      }
       const scan = await scanSkillFolder(record.targetPath);
       return scan.contentHash === record.contentHash
         ? { ...record, status: "synced" }
@@ -174,6 +181,15 @@ export function createSkillDeploymentService(
         continue;
       }
       try {
+        if (record.method === "adopted") {
+          const scan = await scanSkillFolder(record.targetPath);
+          if (scan.contentHash !== libraryRecord.contentHash) {
+            throw new Error("原 Agent 技能已被修改，未覆盖");
+          }
+          next.push(record);
+          results.push({ deploymentId: record.id, ok: true });
+          continue;
+        }
         if (record.method === "junction") {
           const [targetReal, sourceReal] = await Promise.all([
             NodeFSP.realpath(record.targetPath),
@@ -214,6 +230,78 @@ export function createSkillDeploymentService(
     }
     await writeDeployments(recordsFile, next);
     return results;
+  };
+
+  const adopt = async (input: {
+    readonly libraryRecordId: string;
+    readonly source: {
+      readonly provider: string;
+      readonly scope: "global" | "project";
+      readonly targetId: string;
+      readonly targetRoot: string;
+      readonly path: string;
+    };
+  }): Promise<SkillDeploymentResult> => {
+    try {
+      const catalog = await library.list();
+      const libraryRecord = catalog.records.find((record) => record.id === input.libraryRecordId);
+      if (!libraryRecord) return { ok: false, error: "中央库记录不存在" };
+      const sourcePath = NodePath.resolve(input.source.path);
+      const targetRoot = NodePath.resolve(input.source.targetRoot);
+      if (!pathInside(targetRoot, sourcePath)) {
+        return { ok: false, error: "原技能路径不在目标根内，已拒绝登记" };
+      }
+      let stat;
+      try {
+        stat = await NodeFSP.lstat(sourcePath);
+      } catch {
+        return { ok: false, error: "原技能目录已不存在" };
+      }
+      if (!stat.isDirectory() && !stat.isSymbolicLink()) {
+        return { ok: false, error: "原技能不是目录，已拒绝登记" };
+      }
+      const scan = await scanSkillFolder(sourcePath);
+      const expectedHash = libraryRecord.contentHash;
+      if (scan.contentHash !== expectedHash) {
+        return { ok: false, error: "原技能内容与中央库记录不一致，未自动覆盖" };
+      }
+      const store = await readDeployments(recordsFile);
+      const existing = store.records.find(
+        (record) =>
+          record.libraryRecordId === input.libraryRecordId &&
+          record.provider === input.source.provider &&
+          (record.targetId === input.source.targetId ||
+            NodePath.normalize(record.targetPath) === NodePath.normalize(sourcePath)),
+      );
+      if (existing) {
+        return (await findRecord(existing))
+          ? { ok: true, record: existing }
+          : { ok: false, error: "既有登记与原技能现状不一致" };
+      }
+      const record: SkillDeploymentRecord = {
+        id: `adopt.${libraryRecord.contentHash.slice(0, 12)}.${input.source.targetId}`,
+        libraryRecordId: input.libraryRecordId,
+        skillName: libraryRecord.name,
+        contentHash: scan.contentHash,
+        targetId: input.source.targetId,
+        provider: input.source.provider,
+        scope: input.source.scope,
+        targetRoot,
+        targetPath: sourcePath,
+        managedPath: libraryRecord.libraryPath,
+        method: "adopted",
+        // @effect-diagnostics-next-line globalDate:off - persisted adoption timestamp.
+        deployedAt: new Date().toISOString(),
+      };
+      await options.onBeforeRecordWrite?.();
+      await writeDeployments(recordsFile, [...store.records, record]);
+      return { ok: true, record };
+    } catch (error) {
+      return {
+        ok: false as const,
+        error: error instanceof Error ? `登记原技能失败：${error.message}` : "登记原技能失败",
+      };
+    }
   };
 
   const deploy = async (
@@ -286,8 +374,37 @@ export function createSkillDeploymentService(
           error: "既有部署记录与目标现状不一致，未自动修复；请先处理该部署",
         };
       }
+      // An imported skill may already live in this Agent's root. Register that exact folder
+      // instead of replacing the user's own files, so the assignment remains truthful.
+      const importedSource = NodePath.resolve(libraryRecord.sourcePath);
+      const adoptExisting = async (path: string) => {
+        try {
+          const info = await NodeFSP.lstat(path);
+          if (!info.isDirectory() && !info.isSymbolicLink()) return undefined;
+          const scan = await scanSkillFolder(path);
+          if (scan.contentHash !== libraryRecord.contentHash) return undefined;
+          return await adopt({
+            libraryRecordId,
+            source: {
+              provider: target.provider,
+              scope: target.scope,
+              targetId: target.id,
+              targetRoot: target.rootPath,
+              path,
+            },
+          });
+        } catch {
+          return undefined;
+        }
+      };
+      if (pathInside(target.rootPath, importedSource)) {
+        const imported = await adoptExisting(importedSource);
+        if (imported) return imported;
+      }
       try {
         await NodeFSP.lstat(targetPath);
+        const existing = await adoptExisting(targetPath);
+        if (existing) return existing;
         return {
           ok: false as const,
           error: "目标已存在且没有本应用部署记录，已拒绝覆盖",
@@ -383,6 +500,13 @@ export function createSkillDeploymentService(
       const store = await readDeployments(recordsFile);
       const record = store.records.find((candidate) => candidate.id === deploymentId);
       if (!record) return { ok: false as const, error: "部署记录不存在" };
+      if (record.method === "adopted") {
+        await writeDeployments(
+          recordsFile,
+          store.records.filter((candidate) => candidate.id !== deploymentId),
+        );
+        return { ok: true };
+      }
       const target = targets.find((candidate) => candidate.id === record.targetId);
       if (!target || target.provider !== record.provider || target.scope !== record.scope) {
         return { ok: false as const, error: "部署目标与记录不一致，已拒绝取消部署" };
@@ -480,6 +604,7 @@ export function createSkillDeploymentService(
 
   return {
     deploy,
+    adopt,
     undeploy,
     async list(): Promise<ReadonlyArray<SkillDeploymentRecord>> {
       const records = (await readDeployments(recordsFile)).records;

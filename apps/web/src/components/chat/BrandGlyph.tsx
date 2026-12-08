@@ -7,7 +7,7 @@ import type { IconBrand } from "@t3tools/client-runtime/provider-brand";
 import type { Icon } from "../Icons";
 
 /** A neutral mark for a Magpie upstream or model family we cannot identify. */
-const UnknownIcon: Icon = (props) => (
+export const UnknownBrandGlyph: Icon = (props) => (
   <svg viewBox="0 0 24 24" fill="none" aria-hidden {...props}>
     <rect
       x="3"
@@ -32,7 +32,7 @@ const UnknownIcon: Icon = (props) => (
 
 function assetGlyph(brand: keyof typeof BRAND_ASSETS): Icon {
   const asset = BRAND_ASSETS[brand];
-  if (asset === undefined) return UnknownIcon;
+  if (asset === undefined) return UnknownBrandGlyph;
   return function BrandGlyph(props: SVGProps<SVGSVGElement>) {
     const rawId = useId().replaceAll(/[^a-zA-Z0-9_-]/gu, "");
     const prefix = `brand-${rawId}`;
@@ -90,8 +90,8 @@ const BRAND_GLYPHS: Partial<Record<IconBrand, Icon>> = {
   stepfun: assetGlyph("stepfun"),
   gemini: assetGlyph("gemini"),
   // No verified official Amazon Quick mark yet: stay neutral rather than borrow AWS/Codex.
-  awsquick: UnknownIcon,
-  unknown: UnknownIcon,
+  awsquick: UnknownBrandGlyph,
+  unknown: UnknownBrandGlyph,
 };
 
 export function brandGlyphFor(brand: IconBrand | null | undefined): Icon | undefined {

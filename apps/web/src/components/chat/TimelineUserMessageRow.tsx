@@ -7,7 +7,6 @@ import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
   isThreadMoveMessage,
-  type MessageId,
   type ScheduledTaskId,
   type ServerProviderSkill,
   ThreadId,
@@ -29,6 +28,7 @@ import {
 } from "../../session-logic";
 import {
   type ChatFileAttachment,
+  type ChatMessage,
   isFileAttachment,
   isImageAttachment,
   isVideoAttachment,
@@ -45,7 +45,7 @@ import {
   MonitorUpIcon,
   Redo2Icon,
   PencilIcon,
-  LinkIcon,
+  Undo2Icon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -64,7 +64,6 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
-import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
 import {
@@ -101,6 +100,7 @@ import {
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { MessageEditInline } from "./MessageEditInline";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -282,6 +282,25 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
 
 function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
+  if (
+    ctx.editingMessageId === row.message.id &&
+    ctx.onSubmitEditMessage !== undefined &&
+    ctx.onCancelEditMessage !== undefined
+  ) {
+    return (
+      <div className="flex w-full justify-end">
+        <div className="w-full max-w-[80%]">
+          <MessageEditInline
+            message={row.message}
+            submitting={ctx.messageEditSubmitting === true}
+            error={ctx.messageEditError ?? null}
+            onCancel={ctx.onCancelEditMessage}
+            onSubmit={(text) => ctx.onSubmitEditMessage!(row.message, text)}
+          />
+        </div>
+      </div>
+    );
+  }
   return ctx.workflowOpening?.messageId === row.message.id ? (
     <WorkflowOpeningBlock
       opening={ctx.workflowOpening}
@@ -357,8 +376,6 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
     text.trim().split(/\r?\n/, 1)[0] ??
     "";
 
-  const revertTurnCount = row.revertTurnCount;
-  const promptLink = promptLinkFor(text);
   // Find reads the DOM, so a folded prompt stays mounted but hidden while find is open.
   const bodyMounted = expanded || ctx.findActive;
 
@@ -419,18 +436,13 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
               alwaysVisible
             />
             <div className="flex items-center gap-0.5">
-              {typeof revertTurnCount === "number" && (
-                <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
-              )}
               <MessageCopyButton text={text} variant="ghost" />
-              {promptLink !== null && (
-                <MessageCopyButton
-                  text={promptLink}
-                  label={gt`Copy prompt link`}
-                  icon={LinkIcon}
-                  variant="ghost"
-                />
-              )}
+              {ctx.onRewindMessage !== undefined ? (
+                <RewindUserMessageButton message={row.message} />
+              ) : null}
+              {ctx.onBeginEditMessage !== undefined ? (
+                <EditUserMessageButton message={row.message} />
+              ) : null}
             </div>
           </div>
         </div>
@@ -575,7 +587,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   const isAnnotationScreenshot = (image: { readonly id: string }) =>
     annotationScreenshotIds.has(image.id);
-  const revertTurnCount = row.revertTurnCount;
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
     (occurrence) => {
       const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
@@ -658,7 +669,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     resolvedContext.text,
     (reference) => reference.label,
   );
-  const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
         plainText
@@ -931,9 +941,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         )}
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
-        {typeof revertTurnCount === "number" && (
-          <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
-        )}
         {copyText && (
           <MessageCopyButton
             text={contextClipboardFragment ? copyText : plainText}
@@ -947,14 +954,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             variant="ghost"
           />
         )}
-        {promptLink !== null && (
-          <MessageCopyButton
-            text={promptLink}
-            label={gt`Copy prompt link`}
-            icon={LinkIcon}
-            variant="ghost"
-          />
-        )}
+        {ctx.onRewindMessage !== undefined ? (
+          <RewindUserMessageButton message={row.message} />
+        ) : null}
+        {ctx.onBeginEditMessage !== undefined ? (
+          <EditUserMessageButton message={row.message} />
+        ) : null}
       </div>
     </div>
   );
@@ -1228,17 +1233,15 @@ function UserMessageIntentMarker({
   );
 }
 
-function RevertUserMessageButton({
-  turnCount,
-  messageId,
-}: {
-  turnCount: number;
-  messageId: MessageId;
-}) {
+function RewindUserMessageButton({ message }: { message: ChatMessage }) {
   const ctx = use(TimelineRowCtx);
   const activity = use(TimelineRowActivityCtx);
-  const gt = useGT();
-
+  const disabledReason =
+    ctx.messageRewindDisabledReason?.(message) ??
+    (activity.isRevertingCheckpoint || activity.isWorking
+      ? "请先中断当前运行，再回退消息。"
+      : null);
+  const label = disabledReason ?? "回退到这条消息之前";
   return (
     <SharedTooltipTrigger
       render={
@@ -1246,16 +1249,40 @@ function RevertUserMessageButton({
           type="button"
           size="xs"
           variant="ghost"
-          disabled={activity.isRevertingCheckpoint || activity.isWorking}
-          onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
-          aria-label={gt`Edit from here`}
+          disabled={disabledReason !== null}
+          onClick={() => ctx.onRewindMessage?.(message)}
+          aria-label={label}
         />
       }
-      label={
-        <>
-          <T>Edit from here</T>
-        </>
+      label={<span>{label}</span>}
+    >
+      <Undo2Icon className="size-3" />
+    </SharedTooltipTrigger>
+  );
+}
+
+function EditUserMessageButton({ message }: { message: ChatMessage }) {
+  const ctx = use(TimelineRowCtx);
+  const activity = use(TimelineRowActivityCtx);
+  const disabledReason =
+    ctx.messageRewindDisabledReason?.(message) ??
+    (activity.isRevertingCheckpoint || activity.isWorking
+      ? "请先中断当前运行，再编辑消息。"
+      : null);
+  const label = disabledReason ?? "编辑这条消息";
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={disabledReason !== null}
+          onClick={() => ctx.onBeginEditMessage?.(message)}
+          aria-label={label}
+        />
       }
+      label={<span>{label}</span>}
     >
       <PencilIcon className="size-3" />
     </SharedTooltipTrigger>

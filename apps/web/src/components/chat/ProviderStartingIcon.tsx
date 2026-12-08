@@ -57,6 +57,7 @@ export function ProviderStartingIcon(props: {
   return (
     <ProviderInstanceIcon
       driverKind={props.driver}
+      instanceId={props.instanceId}
       displayName={presentation?.displayName ?? PROVIDER_DISPLAY_NAMES[props.driver] ?? ""}
       acpRegistryAgentId={presentation?.acpRegistryAgentId}
       acpRegistryIconUrl={presentation?.acpRegistryIconUrl}

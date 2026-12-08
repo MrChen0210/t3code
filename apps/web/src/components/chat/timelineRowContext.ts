@@ -25,7 +25,7 @@ import { createContext, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import type { PendingApproval } from "../../session-logic";
-import { type ChatFileAttachment } from "../../types";
+import { type ChatFileAttachment, type ChatMessage } from "../../types";
 import { type ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { type AssistantCitationTarget } from "./AssistantCitationSource";
 import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
@@ -67,6 +67,20 @@ export interface TimelineRowSharedState {
   runs: ReadonlyArray<HandoffTimelineRun>;
   activeThreadEnvironmentId: EnvironmentId;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
+  /** Message-level rewind and in-place editing; absent in read-only/guest views. */
+  onRewindMessage?: ((message: ChatMessage) => void) | undefined;
+  onBeginEditMessage?: ((message: ChatMessage) => void) | undefined;
+  messageRewindDisabledReason?: ((message: ChatMessage) => string | null) | undefined;
+  editingMessageId?: MessageId | null | undefined;
+  onCancelEditMessage?: (() => void) | undefined;
+  onSubmitEditMessage?:
+    | ((
+        message: ChatMessage,
+        text: string,
+      ) => Promise<{ readonly ok: boolean; readonly error?: string }>)
+    | undefined;
+  messageEditSubmitting?: boolean | undefined;
+  messageEditError?: string | null | undefined;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;

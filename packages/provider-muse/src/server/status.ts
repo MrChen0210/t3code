@@ -29,6 +29,8 @@ import {
 
 const MUSE_PRESENTATION = {
   displayName: "Muse Code",
+  // Muse Code cannot truncate a native conversation; expose that truth to the client.
+  supportsConversationRollback: false,
   showInteractionModeToggle: false,
   reportsContextWindow: true,
   // Muse has no accept-edits mode; map only :ask-me and :unrestricted.

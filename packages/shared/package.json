@@ -55,6 +55,10 @@
       "types": "./src/themeCss.ts",
       "import": "./src/themeCss.ts"
     },
+    "./startupSplash": {
+      "types": "./src/startupSplash.ts",
+      "import": "./src/startupSplash.ts"
+    },
     "./mobileTheme": {
       "types": "./src/mobileTheme.ts",
       "import": "./src/mobileTheme.ts"
@@ -346,10 +350,6 @@
     "./assistantCitations": {
       "types": "./src/assistantCitations.ts",
       "import": "./src/assistantCitations.ts"
-    },
-    "./promptLinks": {
-      "types": "./src/promptLinks.ts",
-      "import": "./src/promptLinks.ts"
     },
     "./threadLinks": {
       "types": "./src/threadLinks.ts",
@@ -710,10 +710,6 @@
     "./toolActivityCopy": {
       "types": "./src/toolActivityCopy.ts",
       "import": "./src/toolActivityCopy.ts"
-    },
-    "./promptLinksCopy": {
-      "types": "./src/promptLinksCopy.ts",
-      "import": "./src/promptLinksCopy.ts"
     },
     "./paletteSearchCopy": {
       "types": "./src/paletteSearchCopy.ts",

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
@@ -207,5 +208,92 @@ describe("DesktopClientSettings", () => {
           );
         }),
       ),
+  );
+
+  it.effect(
+    "migrates legacy settings once, backs up the source, and keeps durable settings durable",
+    () =>
+      withClientSettings(
+        Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const settings = yield* DesktopClientSettings.DesktopClientSettings;
+          const legacySettings: ClientSettings = {
+            ...clientSettings,
+            notificationMode: "notifications-and-sound",
+            inAppNotificationsEnabled: true,
+          };
+          const listBackups = () =>
+            fileSystem
+              .readDirectory(environment.stateDir)
+              .pipe(
+                Effect.map((names) =>
+                  names.filter((name) => name.startsWith("client-settings.json.legacy-backup-")),
+                ),
+              );
+
+          const migrated = yield* settings.migrateLegacy(legacySettings);
+          assert.deepEqual(migrated, legacySettings);
+          assert.deepEqual(yield* settings.get, Option.some(legacySettings));
+
+          const backups = yield* listBackups();
+          assert.equal(backups.length, 1);
+          const backup = yield* fileSystem.readFileString(
+            path.join(environment.stateDir, backups[0]!),
+          );
+          const backupSettings = JSON.parse(backup) as ClientSettings;
+          assert.equal(backupSettings.notificationMode, "notifications-and-sound");
+          assert.isTrue(backupSettings.inAppNotificationsEnabled);
+
+          const second = yield* settings.migrateLegacy({
+            ...clientSettings,
+            notificationMode: "off",
+            inAppNotificationsEnabled: false,
+          });
+          assert.deepEqual(second, legacySettings);
+          assert.deepEqual(yield* settings.get, Option.some(legacySettings));
+          assert.equal((yield* listBackups()).length, 1);
+        }),
+      ),
+  );
+
+  it.effect("keeps an existing durable settings file when migrating", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        const saved: ClientSettings = {
+          ...clientSettings,
+          notificationMode: "notifications-and-sound",
+          inAppNotificationsEnabled: true,
+        };
+        yield* settings.set(saved);
+
+        const migrated = yield* settings.migrateLegacy({
+          ...clientSettings,
+          notificationMode: "off",
+          inAppNotificationsEnabled: false,
+        });
+        assert.deepEqual(migrated, saved);
+        assert.deepEqual(yield* settings.get, Option.some(saved));
+      }),
+    ),
+  );
+
+  it.effect("leaves a damaged durable settings file untouched and reports the read failure", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(environment.clientSettingsPath, "{not-json");
+
+        const error = yield* settings.migrateLegacy(clientSettings).pipe(Effect.flip);
+        assert.instanceOf(error, DesktopClientSettings.DesktopClientSettingsReadError);
+        assert.equal(error.operation, "decode-document");
+        assert.equal(yield* fileSystem.readFileString(environment.clientSettingsPath), "{not-json");
+      }),
+    ),
   );
 });

@@ -12,11 +12,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
+import { type DesktopSnapShotEvent, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import {
-  type DatabaseMigrationProgress,
-  type DesktopSnapShotEvent,
-  DEFAULT_CLIENT_SETTINGS,
-} from "@t3tools/contracts";
+  startupSplashBackground,
+  startupSplashCss,
+  startupSplashMarkup,
+} from "@t3tools/shared/startupSplash";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopClerk from "../app/DesktopClerk.ts";
@@ -270,20 +271,65 @@ export function resolveInitialMainWindowBounds(
   return DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
 }
 
-function buildConnectingSplashDataUrl(
-  shouldUseDarkColors: boolean,
-  progress: DatabaseMigrationProgress | null,
-): string {
-  const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
-  const label = shouldUseDarkColors ? "#9ca3af" : "#6b7280";
-  const accent = shouldUseDarkColors ? "#f8fafc" : "#1f2937";
-  const track = shouldUseDarkColors ? "rgba(248,250,252,0.18)" : "rgba(31,41,55,0.18)";
-  const message = progress
-    ? `Upgrading database (${progress.current} of ${progress.total})`
-    : "Connecting to WSL…";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.spinner{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%;animation:spin .8s linear infinite}.label{font-size:13px}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div class="spinner"></div><div class="label">${message}</div></body></html>`;
+function buildConnectingSplashDataUrl(shouldUseDarkColors: boolean): string {
+  const html = `<!doctype html>
+<html class="${shouldUseDarkColors ? "dark" : "light"}">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <style>
+      ${startupSplashCss}
+      #boot-shell { -webkit-app-region: drag; user-select: none; }
+    </style>
+  </head>
+  <body>
+    <div id="boot-shell">${startupSplashMarkup}</div>
+  </body>
+</html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
+
+function updateConnectingSplashProgress(window: Electron.BrowserWindow, message: string) {
+  return window.webContents
+    .executeJavaScript(`{
+      const label = document.getElementById("boot-shell-progress");
+      label.textContent = ${JSON.stringify(message)};
+      label.hidden = !label.textContent;
+    }`)
+    .then(
+      () => true,
+      () => false,
+    );
+}
+
+const fadeConnectingSplash = Effect.fn("desktop.window.fadeConnectingSplash")(function* (
+  window: Electron.BrowserWindow,
+  platform: NodeJS.Platform,
+) {
+  if (window.isDestroyed()) return;
+  if (!window.isVisible() || (platform !== "win32" && platform !== "darwin")) {
+    window.close();
+    return;
+  }
+  const { prefersReducedMotion, shouldRenderRichAnimation } =
+    Electron.systemPreferences.getAnimationSettings();
+  if (prefersReducedMotion || !shouldRenderRichAnimation) {
+    window.close();
+    return;
+  }
+
+  const start = yield* Clock.currentTimeMillis;
+  while (!window.isDestroyed()) {
+    const now = yield* Clock.currentTimeMillis;
+    const remaining = 1 - (now - start) / 160;
+    if (remaining <= 0) {
+      window.close();
+      return;
+    }
+    window.setOpacity(Math.min(1, remaining) ** 2);
+    yield* Effect.sleep("16 millis");
+  }
+});
 
 export function isSameOriginRendererNavigation(input: {
   readonly applicationUrl: string;
@@ -426,9 +472,7 @@ export const make = Effect.gen(function* () {
 
   const dismissConnectingSplash = Effect.gen(function* () {
     const splash = yield* Ref.getAndSet(splashWindowRef, Option.none());
-    if (Option.isSome(splash) && !splash.value.isDestroyed()) {
-      splash.value.close();
-    }
+    if (Option.isSome(splash)) runFork(fadeConnectingSplash(splash.value, environment.platform));
   });
 
   // Electron's first-window fallback can select the unregistered connecting splash; exclude it so main creation retries.
@@ -1155,8 +1199,8 @@ export const make = Effect.gen(function* () {
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     if (yield* Ref.get(desktopState.quitting)) return;
     const splash = yield* electronWindow.create({
-      width: 360,
-      height: 220,
+      width: 440,
+      height: 270,
       resizable: false,
       minimizable: false,
       maximizable: false,
@@ -1165,7 +1209,7 @@ export const make = Effect.gen(function* () {
       center: true,
       show: false,
       skipTaskbar: false,
-      backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+      backgroundColor: startupSplashBackground[shouldUseDarkColors ? "dark" : "light"],
       title: environment.displayName,
       webPreferences: {
         contextIsolation: true,
@@ -1179,21 +1223,29 @@ export const make = Effect.gen(function* () {
     }
     yield* rendererHistory.register(splash.webContents, { surface: "splash" });
     yield* Ref.set(splashWindowRef, Option.some(splash));
-    let renderedUrl: string | undefined;
     const progressFiber = runFork(
       Effect.gen(function* () {
-        if (splash.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
-        const progress = yield* Ref.get(desktopState.databaseMigrationProgress);
-        const url = buildConnectingSplashDataUrl(shouldUseDarkColors, progress);
-        if (url === renderedUrl) return;
         const loaded = yield* Effect.promise(() =>
-          splash.loadURL(url).then(
+          splash.loadURL(buildConnectingSplashDataUrl(shouldUseDarkColors)).then(
             () => true,
             () => false,
           ),
         );
-        if (loaded) renderedUrl = url;
-      }).pipe(Effect.repeat(Schedule.spaced("1 second"))),
+        if (!loaded) return;
+
+        let previousMessage = "";
+        yield* Effect.gen(function* () {
+          if (splash.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
+          const progress = yield* Ref.get(desktopState.databaseMigrationProgress);
+          const message = progress ? `正在升级数据库（${progress.current}/${progress.total}）` : "";
+          if (message === previousMessage) return;
+
+          const updated = yield* Effect.promise(() =>
+            updateConnectingSplashProgress(splash, message),
+          );
+          if (updated) previousMessage = message;
+        }).pipe(Effect.repeat(Schedule.spaced("1 second")));
+      }),
     );
     splash.once("closed", () => {
       runFork(

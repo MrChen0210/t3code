@@ -5619,15 +5619,6 @@
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
-  "1d532ae8b2574e59": [
-    "This prompt is longer than ",
-    ["maxLength"],
-    " characters, so T3 Code did not open it."
-  ],
-  "6c259b0d84925fb1": "This prompt had only hidden characters, so it may be malicious. T3 Code did not open it.",
-  "5ce2e1997e265e92": "This link names a pull request T3 Code cannot read.",
-  "7e2a2a42f64ae9aa": "This link has no prompt.",
-  "a1c2c8fb58478ef7": "This link names a repository T3 Code cannot read.",
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],
@@ -6447,6 +6438,7 @@
   "b4166372ce095fd6": "Timed out waiting for the thread to rewind.",
   "2913733011424704": [["reason"], " Start a new thread to use this model."],
   "34fd3a406e968395": ["Review: ", ["label"]],
+  "0638305473d6a1c5": "编辑发送失败。",
   "696b026b87e24dcc": "The composer is not ready",
   "01988d83c978dcb0": "Try citing the selection after the connection or pending input is resolved.",
   "b10f802fa3f8a882": "Try replying after the connection or pending input is resolved.",
@@ -6533,8 +6525,6 @@
   "e11e974339bb75ad": "An agent investigates a T3 Code problem and helps file an issue",
   "f6386ab1adfc0f0a": "Find in current thread",
   "0a11016604287688": "Find on page in browser",
-  "1e4799a24780496c": "Copy prompt link",
-  "e7c030ee935e6eff": "Copy prompt link with repo and model",
   "39314babd17a059d": "Copy PR link",
   "646a8bc95b317f8c": "Copy thread",
   "a9d175e987c826db": "Link pull request to thread",
@@ -8693,6 +8683,10 @@
   "9133f5853fb54758": "Link update interrupted.",
   "ee5d3169444bf0f9": "Failed to remove project",
   "d485924edc843cf7": "Could not start without a project",
+  "92cf3d262b292e90": "Saved settings could not be read",
+  "53c6289937c0f096": "The old app profile's settings are damaged. The app will use its defaults and will not overwrite the existing settings file.",
+  "9d114bbd5d1eb570": "Saved settings were not migrated",
+  "5979ce4b394c77eb": "Your saved settings are still in the old app profile. Check that the app data folder is writable, then restart the app.",
   "21db41cd2ce37666": "Model preferences not saved",
   "66e62841a76eeb10": "Could not load saved model preferences. Try again.",
   "de8fbb2569e34724": "Favorites not saved",
@@ -8906,7 +8900,6 @@
   "dc51ec5b41e61ba0": "Home",
   "a1c2e064ead9e88d": "Couldn’t start a new thread",
   "c9f0735ef91f895b": "The project is still available. Try opening the draft again.",
-  "b3036052b23a9f21": "Could not open the link",
   "967eb96bfc72256f": ["Reconnect ", ["label"], " to set up its providers."],
   "e005ab50ede7a5e6": "Connect an environment to set up its providers.",
   "a960069362011d15": [["title"], " requires a supporting environment. Choose one to continue."],
@@ -9573,8 +9566,19 @@
   "0cff7108a2f866dc": "清除任务覆盖失败，请重试",
   "a1f23b73d64592ab": "清除项目覆盖失败，请重试",
   "0a52fd256474c2ce": "搜索技能",
+  "44eae5c54c9b59c5": [
+    ["_gt_1"],
+    " 未接入技能发现/注入；技能库已有 ",
+    ["_gt_2"],
+    " 项。请到“管理技能”查看支持范围。"
+  ],
+  "58b66ae9a7d0d8e6": [
+    "当前 Agent 还没有分配可用技能；技能库已有 ",
+    ["_gt_1"],
+    " 项，请到“管理技能”分配。"
+  ],
+  "2397311bf9aa36e8": "暂无可用技能；技能库为空，请到“管理技能”扫描并导入本机已有技能。",
   "f82b34a399afbd01": "技能导入失败",
-  "8e58cc7eb4b88c42": "暂无已安装技能",
   "9e8ab8aa92b8a017": "当前任务没有可用技能，请在技能管理中开启",
   "b738fc0a8f535a4e": "没有匹配的技能",
   "ebf1452a2471d1f3": " · 已部署",
@@ -9999,6 +10003,35 @@
   ],
   "9bbecec926c3b695": "Retry",
   "de5331276861cb54": "Copy message",
+  "2408dc0e46a5a023": "编辑消息内容",
+  "77e4f999fe5c7adc": "编辑消息",
+  "2336261caab29d16": "（附件将在编辑后保留，当前版本锁定，不能在此处替换或删除）",
+  "13c784b219c04790": "上下文引用：",
+  "a92271ae64a42e71": "（编辑后保留，当前版本锁定）",
+  "602c62b9258eacb6": "编辑后将从此处重新开始对话，产物也将回退至此信息前版本。",
+  "8e333b4dbe1749f7": "取消",
+  "0dd2eb62137855d4": "发送中…",
+  "73f62413ee9b3303": "发送",
+  "23261f66fe14612f": "编辑已回退，但新消息发送失败",
+  "c50b28c26148b168": "重试中…",
+  "4f5678273baee5b5": "重试发送",
+  "1661547e4c615416": "是否回退产物历史版本？",
+  "c8763603a50e562c": "回退到这条消息之前？",
+  "b68958b70162fbf7": "选择回退产物，将基于本条消息前的版本进行修改；不选择回退，则从最新版开始编辑。",
+  "7f38032c65208c15": "回退会移除这条消息及其后的消息和运行。目标提示词不会放回输入框，也不会自动重新生成。",
+  "24a18f6d1909520e": "将移除",
+  "f074c278729d43ca": "条消息、",
+  "88718f6d0a9636db": "个运行。",
+  "2c368cea5bcc39ee": "涉及文件：",
+  "d28653fb7071f8f9": "涉及仓库：",
+  "400790a8a9683daf": "当前没有可用的文件快照，不能回退文件或产物；文件将保持当前状态。",
+  "e7bbdcefa3151e7c": "文件回退方式：",
+  "4814556d17a51114": "回退到快照版本",
+  "557887347d51d45b": "仅恢复仍然存在的仓库快照",
+  "ebc3c7969c22b63f": "回退",
+  "003ec0cfff58f38c": "不回退",
+  "a9c89754c304423c": "回退对话和产物",
+  "fb1d7493012a6085": "仅回退对话",
   "4e61e6a74e395adc": [
     [
       "count",
@@ -10856,7 +10889,6 @@
   "ad7ed8b0d622f0f2": "Steered the active turn",
   "5661986afecc9e5e": "Steer · waiting to be read",
   "7aed2deab99c1f43": "Steer",
-  "6e597eeb80483dda": "Edit from here",
   "5b30ae788fdc4fd0": "Sending…",
   "835b802a3c6cb7ef": [
     "Download ",
@@ -10865,7 +10897,6 @@
       "v": "v"
     }
   ],
-  "31c5a7eb89641aba": "Edit from here",
   "918cd5477d0c0e9b": "Show full message",
   "b11d48e47593e6a3": ["Tool input\n", ["input"]],
   "7a9c5b35707022e9": [
@@ -11273,6 +11304,11 @@
       }
     ]
   ],
+  "52a996a92617e3f7": "只有用户消息可以回退或编辑。",
+  "b346bbd004034c68": "消息不能为空。",
+  "2554177c5cb09c64": "当前没有可操作窗口。",
+  "3d06c6e45f9ef5b0": "部分仓库未回退",
+  "eef7e5b1da278d1a": "部分仓库缺少回退前的快照，保持当前版本：",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -13210,74 +13246,6 @@
   "f2e0c3c599b75efd": "Reconnecting preview…",
   "7c9698b0f83b15af": "Open in right panel",
   "2f293c801d4dea02": "Close floating preview",
-  "261991dd979b4b5a": "Could not copy the prompt link",
-  "38227f5b6b4c543f": "Open this prompt",
-  "167cf684e9d85641": "It opens as a draft. Nothing runs until you press Send.",
-  "7c0f0bd5e505a698": "Open this thread",
-  "f66c1ed8d17e4dd5": "It opens in T3 Code if you're connected to the machine it runs on.",
-  "cbc73ea0c2e9b6cb": "Opens one of your threads.",
-  "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
-  "b70691c3397cbb6f": ["Repository ", ["repository"]],
-  "cd186c9e57ca07aa": ["Model ", ["model"]],
-  "69ece49dd9a80d0f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "T3 Code removed ",
-          ["count"],
-          " hidden character. Read the prompt before you send it."
-        ],
-        "other": [
-          "T3 Code removed ",
-          ["count"],
-          " hidden characters. Read the prompt before you send it."
-        ]
-      }
-    ]
-  ],
-  "0dbc4480080a386e": "Open in app",
-  "60abb7032bfcfda5": "Open in desktop app",
-  "74da45ffb53c3ab1": "This prompt had hidden characters, it may be malicious",
-  "2053d7c11214c657": "Continue here",
-  "5765f408ae142259": "Get T3 Code",
-  "d2e48075c05360e5": "Remember my choice",
-  "c677c4eeee78cf78": "This prompt had hidden characters, it may be malicious",
-  "19abc2b1ac4dbf6e": "Prompt added from a link",
-  "eaf174bab9eb655f": "Read it before you send.",
-  "41fe38af8bdc565f": "Linked prompt ready",
-  "714402c8d99aa6d8": "This thread already has a draft. Replace it with the linked prompt?",
-  "dde8a7d665e59257": "Replace draft",
-  "f3498c9e655a4498": [
-    "The link asked for ",
-    ["provider"],
-    ", which is not set up here, so your default model is used."
-  ],
-  "b9cbbc45b37e385f": [
-    "The link asked for ",
-    ["model"],
-    ", which ",
-    ["provider"],
-    " does not offer here, so its default model is used."
-  ],
-  "4b20f4873b1cf837": "None of your machines can start a thread without a project right now.",
-  "fb8af8e37b486a3b": "This machine cannot clone from a link. Update T3 Code on it, or clone the repository from the command palette.",
-  "d15324f768b3e25e": "The clone started, but its project did not appear.",
-  "59be9c259fa76f57": ["Cloning ", ["repository"]],
-  "1fe57bd1a1dcff23": "Open this link again when the clone finishes.",
-  "83ab911c96bdbe78": "Opening the link...",
-  "cc5c1e55d947a0aa": "This link is open",
-  "4f62bdd48ed8f5bd": ["You don't have ", ["repository"]],
-  "30517cfce6e466aa": "Clone it to work on it here, or start without a project.",
-  "3c52020b8cfcb384": ["Clone ", ["repository"]],
-  "04481c193cb84b5b": ["Check out ", ["pullRequest"], "?"],
-  "6ab05624c14e5ef9": "This puts the pull request's code in a new worktree and runs your project's setup script on it.",
-  "80f4072d6a200117": "Checking out...",
-  "6d3317b4cf8f0db7": "Check out",
-  "904fe8fd1930af4f": "Open it again",
-  "7e9bfc5116140d9e": "Use without project",
-  "27642c7640321f3b": "Could not open the linked prompt",
   "a5f8407d3022c4c2": "Code",
   "25aabb11cf5057a7": "Tests",
   "5adf6b20efd9050f": "Mocks",
@@ -13789,6 +13757,8 @@
     " closed"
   ],
   "3979ff2f2d666a00": "Check that the branch still exists and is not checked out elsewhere, then try again.",
+  "80f4072d6a200117": "Checking out...",
+  "6d3317b4cf8f0db7": "Check out",
   "ea920c951eb5d3d8": "Resolve conflicts",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -17587,7 +17557,7 @@
   "78d5b1f98e51cd92": "New Ed25519 public key",
   "bd412dbc381c3818": "Base64url public key (x)",
   "7ea58b2d68c0e8ca": "Muse controller",
-  "11b700763d554ffd": "A private Tailscale-only HTTP entrypoint for the cloud Muse personal assistant. It never appears as a model provider.",
+  "2dd32c4a425f95a7": "A private Tailscale-only HTTP entrypoint for the cloud Muse personal assistant. It can create, read, continue, switch an idle thread's model in place, and interrupt threads; it never appears as a model provider.",
   "7b7997be83df03b7": "Muse personal assistant",
   "1c1ddbbd4567f2ab": "Disabled",
   "289fd2bb172a77ad": "Listening",
@@ -17601,7 +17571,7 @@
   "152946b644e0e205": "Rotate public key",
   "c95fc17da59ea6e2": "Rotate only when the Muse private key changes. The private key never reaches T3; paste the matching Ed25519 public key (the base64url \"x\" coordinate).",
   "cfebf10d05a066bb": "Save key",
-  "b98758fde5f1896b": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
+  "c7b127ec3724d0af": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while the app is open.",
   "8f3543ce0f2efc8f": "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
   "ef17f1556922239b": "Notifications are unavailable in this browser. Sound only is still available.",
   "9ee6f063bf6f5ed6": "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
@@ -21023,8 +20993,6 @@
   "d013fecdabd3c75f": "Start new worktrees from remote by default",
   "f679a90b37c71003": "Creation",
   "c7dc5fc7033b8b8f": "Branches",
-  "2fbd421139ce3c29": "Go back",
-  "c4828c33d09ed09c": "Go forward",
   "a08415096c454da4": "研伴主页",
   "aba2fe3ecdb4e1ed": [
     [

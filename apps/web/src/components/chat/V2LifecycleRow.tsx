@@ -246,6 +246,7 @@ export function SubagentElapsed({ agent }: { agent: Parameters<typeof AgentElaps
 }
 
 function SubagentAvatar({
+  instanceId,
   driver,
   displayName,
   iconUrl,
@@ -255,6 +256,7 @@ function SubagentAvatar({
   status,
   className,
 }: {
+  instanceId: ProviderInstanceId;
   driver?: ProviderDriverKind | undefined;
   displayName?: string | undefined;
   iconUrl?: string | undefined;
@@ -275,6 +277,7 @@ function SubagentAvatar({
       {driver ? (
         <ProviderInstanceIcon
           driverKind={driver}
+          instanceId={instanceId}
           displayName={displayName ?? driver}
           accentColor={accentColor}
           acpRegistryIconUrl={iconUrl}
@@ -352,6 +355,7 @@ export function EnvironmentSubagentAvatar({
   return (
     <SubagentAvatar
       {...props}
+      instanceId={providerInstanceId}
       driver={providerDriver ?? (remote === undefined ? driver : undefined)}
       displayName={displayName}
       iconUrl={iconUrl}
@@ -763,6 +767,7 @@ function HandoffEndpoint(props: {
         >
           <ProviderInstanceIcon
             driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
+            instanceId={props.instanceId}
             displayName={entry?.displayName ?? props.instanceId}
             accentColor={entry?.accentColor}
             acpRegistryAgentId={entry?.acpRegistryAgentId}

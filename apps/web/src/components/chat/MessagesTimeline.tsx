@@ -61,7 +61,7 @@ import {
 } from "@legendapp/list/react";
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
-import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
+import { type ChatFileAttachment, type ChatMessage, type TurnDiffSummary } from "../../types";
 import {
   ArrowRightIcon,
   BotIcon,
@@ -319,6 +319,19 @@ interface MessagesTimelineProps {
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlySet<number> | undefined;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
+  onRewindMessage?: ((message: ChatMessage) => void) | undefined;
+  onBeginEditMessage?: ((message: ChatMessage) => void) | undefined;
+  messageRewindDisabledReason?: ((message: ChatMessage) => string | null) | undefined;
+  editingMessageId?: MessageId | null | undefined;
+  onCancelEditMessage?: (() => void) | undefined;
+  onSubmitEditMessage?:
+    | ((
+        message: ChatMessage,
+        text: string,
+      ) => Promise<{ readonly ok: boolean; readonly error?: string }>)
+    | undefined;
+  messageEditSubmitting?: boolean | undefined;
+  messageEditError?: string | null | undefined;
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   onSendAppMessage?: (text: string) => Promise<void>;
   onRunShellCommand?: (command: string) => void;
@@ -425,6 +438,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   threadStartCheckpointAvailable = false,
   availableRevertTurnCounts,
   onRevertToTurnCount,
+  onRewindMessage,
+  onBeginEditMessage,
+  messageRewindDisabledReason,
+  editingMessageId = null,
+  onCancelEditMessage,
+  onSubmitEditMessage,
+  messageEditSubmitting = false,
+  messageEditError = null,
   onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
   onSendAppMessage,
   onRunShellCommand,
@@ -1109,6 +1130,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runs,
     activeThreadEnvironmentId,
     onRevertToTurnCount,
+    onRewindMessage,
+    onBeginEditMessage,
+    messageRewindDisabledReason,
+    editingMessageId,
+    onCancelEditMessage,
+    onSubmitEditMessage,
+    messageEditSubmitting,
+    messageEditError,
     onRunShellCommand,
     findActive,
     onImageExpand,

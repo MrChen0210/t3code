@@ -169,6 +169,7 @@ function useThreadActionItems(input: {
               thread.id === activeThread?.id && thread.environmentId === activeThread.environmentId
             }
             driverKind={providerEntry?.driverKind ?? null}
+            providerInstanceId={modelInstanceId}
             providerDisplayName={
               thread.runtime?.providerName ?? providerEntry?.displayName ?? modelInstanceId
             }

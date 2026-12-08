@@ -128,7 +128,11 @@ import * as ServerConfig from "./config.ts";
 import { createExpertService } from "./experts/ExpertService.ts";
 import { createSkillLibraryService } from "./skills/SkillLibraryService.ts";
 import { createSkillDeploymentService } from "./skills/SkillDeploymentService.ts";
-import { buildSkillDeploymentTargets } from "./skills/SkillDeploymentTargetRegistry.ts";
+import {
+  buildSkillDeploymentTargets,
+  type SkillDeploymentTargetInput,
+} from "./skills/SkillDeploymentTargetRegistry.ts";
+import { importExistingSkills, scanExistingSkills } from "./skills/SkillExistingService.ts";
 import {
   checkSkillUpdates,
   installSkillSource,
@@ -2067,6 +2071,65 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      const resolveSkillDeploymentTargets = Effect.fn("ws.resolveSkillDeploymentTargets")(
+        function* () {
+          const home = yield* HostProcess.HomeDirectory;
+          const environment = yield* HostProcess.Environment;
+          const path = yield* Path.Path;
+          const [claudeRoots, antigravityRoots, providers] = yield* Effect.all([
+            resolveClaudeSkillRoots({ homePath: "" }, undefined, environment),
+            resolveAntigravitySkillRoots({
+              cwd: undefined,
+              userHome: home,
+              profileDirectory: path.join(home, ".gemini"),
+            }),
+            providerRegistry.getProviders,
+          ]);
+          const inputs: SkillDeploymentTargetInput[] = [
+            {
+              provider: "claude",
+              displayName: "Claude",
+              driverKind: "claudeAgent",
+              roots: claudeRoots,
+              supportsProjectScope: true,
+            },
+            {
+              provider: "antigravity",
+              displayName: "Antigravity",
+              driverKind: "antigravity",
+              roots: antigravityRoots,
+              supportsProjectScope: true,
+            },
+          ];
+          for (const provider of providers) {
+            if (provider.driver !== "codex") continue;
+            const instanceId = String(provider.instanceId);
+            const candidateHome =
+              provider.runtimePaths?.homePath?.trim() ||
+              environment.CODEX_HOME?.trim() ||
+              path.join(home, ".codex");
+            const homePath =
+              candidateHome === "~"
+                ? home
+                : candidateHome.startsWith("~/")
+                  ? path.join(home, candidateHome.slice(2))
+                  : candidateHome;
+            inputs.push({
+              provider: instanceId,
+              displayName: instanceId.startsWith("magpie-")
+                ? (provider.displayName ?? instanceId)
+                : "ChatGPT/Codex（原生）",
+              driverKind: "codex",
+              roots: [
+                { directory: path.join(homePath, "skills"), scope: "user", source: "codex-home" },
+              ],
+              supportsProjectScope: false,
+            });
+          }
+          return buildSkillDeploymentTargets(inputs);
+        },
+      );
+
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -2696,27 +2759,7 @@ export const layerWsRpc = (
         [WS_METHODS.skillsUndeploy]: (input) =>
           Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
             Effect.gen(function* () {
-              const home = yield* HostProcess.HomeDirectory;
-              const environment = yield* HostProcess.Environment;
-              const path = yield* Path.Path;
-              const claudeRoots = yield* resolveClaudeSkillRoots(
-                { homePath: "" },
-                undefined,
-                environment,
-              );
-              const antigravityRoots = yield* resolveAntigravitySkillRoots({
-                cwd: undefined,
-                userHome: home,
-                profileDirectory: path.join(home, ".gemini"),
-              });
-              const targets = buildSkillDeploymentTargets([
-                { provider: "claude", roots: claudeRoots, supportsProjectScope: true },
-                {
-                  provider: "antigravity",
-                  roots: antigravityRoots,
-                  supportsProjectScope: true,
-                },
-              ]);
+              const targets = yield* resolveSkillDeploymentTargets();
               return yield* Effect.promise(() =>
                 createSkillDeploymentService(cfg.baseDir, targets).undeploy(input.deploymentId),
               );
@@ -2725,27 +2768,7 @@ export const layerWsRpc = (
         [WS_METHODS.skillsDeploymentTargets]: () =>
           Effect.flatMap(ServerConfig.ServerConfig, () =>
             Effect.gen(function* () {
-              const home = yield* HostProcess.HomeDirectory;
-              const environment = yield* HostProcess.Environment;
-              const path = yield* Path.Path;
-              const claudeRoots = yield* resolveClaudeSkillRoots(
-                { homePath: "" },
-                undefined,
-                environment,
-              );
-              const antigravityRoots = yield* resolveAntigravitySkillRoots({
-                cwd: undefined,
-                userHome: home,
-                profileDirectory: path.join(home, ".gemini"),
-              });
-              const targets = buildSkillDeploymentTargets([
-                { provider: "claude", roots: claudeRoots, supportsProjectScope: true },
-                {
-                  provider: "antigravity",
-                  roots: antigravityRoots,
-                  supportsProjectScope: true,
-                },
-              ]);
+              const targets = yield* resolveSkillDeploymentTargets();
               return { targets: targets.map((target) => ({ ...target, rootPath: "" })) };
             }),
           ),
@@ -2758,27 +2781,7 @@ export const layerWsRpc = (
         [WS_METHODS.skillsDeploy]: (input) =>
           Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
             Effect.gen(function* () {
-              const home = yield* HostProcess.HomeDirectory;
-              const environment = yield* HostProcess.Environment;
-              const path = yield* Path.Path;
-              const claudeRoots = yield* resolveClaudeSkillRoots(
-                { homePath: "" },
-                undefined,
-                environment,
-              );
-              const antigravityRoots = yield* resolveAntigravitySkillRoots({
-                cwd: undefined,
-                userHome: home,
-                profileDirectory: path.join(home, ".gemini"),
-              });
-              const targets = buildSkillDeploymentTargets([
-                { provider: "claude", roots: claudeRoots, supportsProjectScope: true },
-                {
-                  provider: "antigravity",
-                  roots: antigravityRoots,
-                  supportsProjectScope: true,
-                },
-              ]);
+              const targets = yield* resolveSkillDeploymentTargets();
               return yield* Effect.promise(() =>
                 createSkillDeploymentService(cfg.baseDir, targets).deploy(
                   input.libraryRecordId,
@@ -2795,6 +2798,35 @@ export const layerWsRpc = (
           Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
             Effect.promise(() => installSkillSource(cfg.baseDir, input)),
           ),
+        [WS_METHODS.skillsLibraryScanExisting]: () =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.gen(function* () {
+              const [targets, providers] = yield* Effect.all([
+                resolveSkillDeploymentTargets(),
+                providerRegistry.getProviders,
+              ]);
+              return yield* Effect.promise(() =>
+                scanExistingSkills({ baseDir: cfg.baseDir, targets, providers }),
+              );
+            }),
+          ),
+        [WS_METHODS.skillsLibraryImportExisting]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.gen(function* () {
+              const [targets, providers] = yield* Effect.all([
+                resolveSkillDeploymentTargets(),
+                providerRegistry.getProviders,
+              ]);
+              return yield* Effect.promise(() =>
+                importExistingSkills({
+                  baseDir: cfg.baseDir,
+                  targets,
+                  providers,
+                  selections: input.selections,
+                }),
+              );
+            }),
+          ),
         [WS_METHODS.skillsMarketList]: (input) => Effect.promise(() => listMarketSkills(input)),
         [WS_METHODS.skillsLibraryCheckUpdates]: () =>
           Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
@@ -2803,27 +2835,7 @@ export const layerWsRpc = (
         [WS_METHODS.skillsLibraryUpdateAll]: () =>
           Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
             Effect.gen(function* () {
-              const home = yield* HostProcess.HomeDirectory;
-              const environment = yield* HostProcess.Environment;
-              const path = yield* Path.Path;
-              const claudeRoots = yield* resolveClaudeSkillRoots(
-                { homePath: "" },
-                undefined,
-                environment,
-              );
-              const antigravityRoots = yield* resolveAntigravitySkillRoots({
-                cwd: undefined,
-                userHome: home,
-                profileDirectory: path.join(home, ".gemini"),
-              });
-              const targets = buildSkillDeploymentTargets([
-                { provider: "claude", roots: claudeRoots, supportsProjectScope: true },
-                {
-                  provider: "antigravity",
-                  roots: antigravityRoots,
-                  supportsProjectScope: true,
-                },
-              ]);
+              const targets = yield* resolveSkillDeploymentTargets();
               const result = yield* Effect.promise(() => updateAllSkills(cfg.baseDir));
               const deploymentService = createSkillDeploymentService(cfg.baseDir, targets);
               for (const item of result.items) {

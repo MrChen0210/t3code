@@ -14,14 +14,6 @@ import type { NavigationContainer } from "nitro-ui-navigation";
 
 import { m } from "../i18n/messages.ts";
 
-import {
-  resolvePendingNewTaskPromptLink,
-  takeNewTaskPromptLink,
-} from "../features/prompt-links/newTaskPromptLink.ts";
-import {
-  resolvePendingThreadPromptLink,
-  takeThreadPromptLink,
-} from "../features/prompt-links/threadPromptLink.ts";
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
@@ -333,33 +325,6 @@ function threadParams(environmentId: string, threadId: string) {
 const routeParams = (route: { readonly params?: object }) =>
   (route.params ?? {}) as Readonly<Record<string, unknown>>;
 
-function isThreadOnActiveStack(ref: ScopedThreadRef): boolean {
-  const chats = stackOf("Chats");
-  if (!chats) return false;
-  return chats.routes.some(
-    (route) =>
-      route.name === "Thread" &&
-      routeParams(route).environmentId === ref.environmentId &&
-      routeParams(route).threadId === ref.threadId,
-  );
-}
-
-const promptLinkNav = {
-  isNewChatFocused: () => container?.getCurrentRoute()?.name === "NewChat",
-  openThread: (environmentId: EnvironmentId, threadId: ThreadId) => {
-    openAppLink({ kind: "thread", environmentId, threadId });
-  },
-  openCloneDestination: (params: {
-    readonly environmentId: EnvironmentId;
-    readonly remoteUrl: string;
-    readonly repositoryTitle: string;
-    readonly repositoryName: string;
-    readonly prompt?: string;
-  }) => {
-    openTabDetail("Chats", "AddProjectDestination", params);
-  },
-};
-
 function resolveScheduledTaskEnvironmentId(preferred?: string): EnvironmentId | null {
   const presentations = [
     ...appAtomRegistry.get(environmentPresentations.presentationsAtom).values(),
@@ -415,13 +380,7 @@ export function openAppLink(link: AppLink): void {
     }
     case "new-chat":
       beginNewChat();
-      if (link.promptSearch) {
-        takeNewTaskPromptLink(link.promptSearch);
-      }
       openNewChatWithDraft();
-      if (link.promptSearch) {
-        resolvePendingNewTaskPromptLink(promptLinkNav);
-      }
       return;
     case "thread":
     case "thread-review":
@@ -436,9 +395,6 @@ export function openAppLink(link: AppLink): void {
     case "thread-mcp-app": {
       const thread = threadParams(link.environmentId, link.threadId);
       const ref = { environmentId: thread.environmentId, threadId: thread.threadId };
-      if (link.kind === "thread" && link.promptSearch) {
-        takeThreadPromptLink(ref, link.promptSearch);
-      }
       const detail = (() => {
         switch (link.kind) {
           case "thread":
@@ -498,9 +454,6 @@ export function openAppLink(link: AppLink): void {
           (link.kind !== "thread-file" || routeParams(route).path === link.path) &&
           (link.kind !== "thread-mcp-app" || routeParams(route).itemId === link.itemId),
       );
-      if (link.kind === "thread" && link.promptSearch) {
-        resolvePendingThreadPromptLink(isThreadOnActiveStack);
-      }
       return;
     }
     case "pull-request": {
@@ -613,7 +566,7 @@ export function openAppLink(link: AppLink): void {
   }
 }
 
-/** App's NavigationContainer `onStateChange`: suppresses foreground banners, tracks split selection & resolves prompt links. */
+/** App's NavigationContainer `onStateChange`: suppresses foreground banners, tracks split selection & resolves app links. */
 export function recordRootNavigationState(): void {
   const route = container?.getCurrentRoute();
   const params = route ? routeParams(route) : {};
@@ -661,9 +614,6 @@ export function recordRootNavigationState(): void {
       ? `/threads/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
       : undefined;
   t3Platform().setForegroundSuppressedDeepLink(onScreen);
-
-  resolvePendingNewTaskPromptLink(promptLinkNav);
-  resolvePendingThreadPromptLink(isThreadOnActiveStack);
 }
 
 let installed = false;

@@ -4515,6 +4515,71 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("restores a deleted thread's visible row and title", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const projectId = ProjectId.make("runtime-restore-project");
+      yield* seedProject({
+        projectId,
+        title: "Restore",
+        workspaceRoot: "/workspace/restore",
+        defaultModelSelection: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      });
+      const threadId = ThreadId.make("runtime-restore-thread");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("restore-create"),
+        threadId,
+        projectId,
+        title: "Original title",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("restore-delete"),
+        threadId,
+      });
+      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.deletedAt);
+      assert.isUndefined(
+        (yield* threads.listProjectThreads({ projectId, includeSubagents: false })).find(
+          (thread) => thread.id === threadId,
+        ),
+      );
+
+      yield* orchestrator.dispatch({
+        type: "thread.restore",
+        commandId: CommandId.make("restore-restore"),
+        threadId,
+        title: "Muse 派发（已恢复）",
+      });
+      const restored = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(restored.thread.deletedAt);
+      assert.equal(restored.thread.title, "Muse 派发（已恢复）");
+      assert.isDefined(
+        (yield* threads.listProjectThreads({ projectId, includeSubagents: false })).find(
+          (thread) => thread.id === threadId,
+        ),
+      );
+
+      const again = yield* orchestrator
+        .dispatch({
+          type: "thread.restore",
+          commandId: CommandId.make("restore-again"),
+          threadId,
+        })
+        .pipe(Effect.flip);
+      assert.equal(again._tag, "OrchestratorDispatchError");
+    }),
+  );
+
   it.effect("archiving ends watches, and an archived thread cannot start one", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

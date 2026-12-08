@@ -12,7 +12,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 /**
  * The Muse controller is a private Tailscale-only HTTP entrypoint for the cloud Muse
  * assistant. Mobile is status-first: it shows and toggles the same state without the
- * desktop-only key rotation controls.
+ * desktop-only key rotation controls; model switching is driven through the controller API.
  */
 export function MuseControllerSettings({
   environmentId,

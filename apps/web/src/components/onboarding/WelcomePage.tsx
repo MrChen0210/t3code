@@ -792,6 +792,7 @@ function AgentLogoStack({
         <ProviderInstanceIcon
           key={provider.instanceId}
           driverKind={provider.driver}
+          instanceId={provider.instanceId}
           displayName={agentName(provider)}
           iconClassName="size-3.5"
         />
@@ -1351,6 +1352,7 @@ function AgentRow({
       <RowIcon>
         <ProviderInstanceIcon
           driverKind={provider.driver}
+          instanceId={provider.instanceId}
           displayName={name}
           iconClassName={compact ? "size-4" : "size-[18px]"}
         />

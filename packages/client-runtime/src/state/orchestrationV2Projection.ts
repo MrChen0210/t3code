@@ -320,6 +320,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.created":
     case "thread.archived":
     case "thread.unarchived":
+    case "thread.restored":
     case "thread.deleted":
     case "thread.settled":
     case "thread.unsettled":

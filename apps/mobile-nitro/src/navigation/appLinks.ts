@@ -1,4 +1,3 @@
-import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 
 /**
@@ -203,8 +202,7 @@ export function parseAppLink(href: string): AppLink | null {
       return { kind: "chats" };
     case "new": {
       if (segments.length !== 1) return null;
-      const promptSearch = promptLinkSearchFromQuery(query);
-      return promptSearch ? { kind: "new-chat", promptSearch } : { kind: "new-chat" };
+      return { kind: "new-chat" };
     }
     case "workflows": {
       if (segments.length === 1) return { kind: "workflows" };
@@ -219,10 +217,7 @@ export function parseAppLink(href: string): AppLink | null {
       if (!environmentId || !threadId) return { kind: "chats" };
       const sub = segments[3];
       if (sub === undefined) {
-        const promptSearch = promptLinkSearchFromQuery(query, ["prompt"]);
-        return promptSearch
-          ? { kind: "thread", environmentId, threadId, promptSearch }
-          : { kind: "thread", environmentId, threadId };
+        return { kind: "thread", environmentId, threadId };
       }
       if (sub === "review" && segments.length === 4) {
         return { kind: "thread-review", environmentId, threadId };

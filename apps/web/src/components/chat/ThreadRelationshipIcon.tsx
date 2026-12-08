@@ -78,6 +78,7 @@ export function ThreadRelationshipIcon({
       {driver ? (
         <ProviderInstanceIcon
           driverKind={driver}
+          instanceId={provider?.instanceId}
           displayName={entry?.displayName ?? provider?.displayName ?? driver}
           accentColor={entry?.accentColor}
           acpRegistryAgentId={entry?.acpRegistryAgentId}

@@ -4,6 +4,8 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   type ChatAttachment,
+  CheckpointId,
+  CheckpointScopeId,
   EventId,
   MessageId,
   type ModelSelection,
@@ -15,6 +17,7 @@ import {
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ThreadProjection,
   ProjectId,
+  type ServerProvider,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -62,6 +65,7 @@ import {
 } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { makeMuseGateway } from "../../muse/MuseController.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -4140,6 +4144,410 @@ describe("orchestration v2 provider switching", () => {
                 capturedTurns,
               }),
             ]),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.live("switches models in an isolated thread and runs the continuation on the new model", () =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const threadId = ThreadId.make("thread:muse-switch-real");
+      const projectId = ProjectId.make("project:muse-switch-real");
+      const registry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CODEX_MODEL_SELECTION.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: CODEX_MODEL_SELECTION,
+          responseByRunOrdinal: { 1: "First answer" },
+          capturedTurns,
+        }),
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          responseByRunOrdinal: { 2: "Second answer on Claude" },
+          capturedTurns,
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:muse-switch-real:create"),
+          threadId,
+          projectId,
+          title: "Muse switch",
+          modelSelection: CODEX_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:muse-switch-real:first"),
+          threadId,
+          messageId: MessageId.make("message:muse-switch-real:first"),
+          text: "First message",
+          attachments: [],
+          modelSelection: CODEX_MODEL_SELECTION,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+        const before = yield* waitForIdle(threadId);
+        assert.equal(before.runs.length, 1);
+        assert.equal(before.runs[0]?.status, "completed");
+        assert.deepEqual(before.thread.modelSelection, CODEX_MODEL_SELECTION);
+        const messageCountBefore = before.messages.length;
+
+        const context = yield* Effect.context<never>();
+        const museProviders = [
+          {
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            displayName: "Codex",
+            models: [{ slug: CODEX_MODEL_SELECTION.model, name: "GPT" }],
+            usageLimits: null,
+          },
+          {
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            displayName: "Claude",
+            models: [{ slug: CLAUDE_MODEL_SELECTION.model, name: "Claude" }],
+            usageLimits: null,
+          },
+        ] as unknown as ReadonlyArray<ServerProvider>;
+        const gateway = makeMuseGateway({
+          // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- makeMuseGateway is a Promise boundary over the test orchestrator
+          runEffect: Effect.runPromiseWith(context),
+          listProjects: () => Effect.succeed([]),
+          listProviders: Effect.succeed(museProviders),
+          launch: () => Effect.die("Muse switch test never creates a thread"),
+          getThreadProjection: (target) =>
+            orchestrator.getThreadProjection(target).pipe(Effect.orDie),
+          dispatch: (command) => orchestrator.dispatch(command).pipe(Effect.asVoid, Effect.orDie),
+          interrupt: () => Effect.void,
+        });
+
+        const switched = yield* Effect.promise(() =>
+          gateway.switchModel({
+            threadId: String(threadId),
+            providerInstanceId: String(CLAUDE_MODEL_SELECTION.instanceId),
+            model: CLAUDE_MODEL_SELECTION.model,
+            modelOptions: [],
+            message: "Continue on Claude",
+          }),
+        );
+        assert.isTrue(switched.messageSent);
+        assert.isTrue(switched.visible);
+        assert.equal(switched.threadId, String(threadId));
+        assert.equal(switched.projectId, String(projectId));
+        assert.equal(switched.title, "Muse switch");
+        assert.equal(switched.run?.ordinal, 2);
+        assert.deepEqual(switched.previousModelSelection, CODEX_MODEL_SELECTION);
+        assert.deepEqual(switched.modelSelection, CLAUDE_MODEL_SELECTION);
+
+        yield* worker.drain();
+        const after = yield* waitForIdle(threadId);
+        assert.equal(after.thread.id, threadId);
+        assert.equal(after.thread.projectId, projectId);
+        assert.equal(after.thread.title, "Muse switch");
+        assert.deepEqual(after.thread.modelSelection, CLAUDE_MODEL_SELECTION);
+        assert.deepEqual(
+          after.runs.map((run) => run.ordinal),
+          [1, 2],
+        );
+        assert.equal(after.messages.length, messageCountBefore + 1);
+        const texts = after.messages.map((message) => message.text);
+        assert.isTrue(texts.includes("First message"));
+        assert.isTrue(texts.includes("Continue on Claude"));
+
+        const reread = yield* Effect.promise(() => gateway.readThread(String(threadId)));
+        assert.deepEqual(reread.modelSelection, CLAUDE_MODEL_SELECTION);
+        assert.deepEqual(reread.run, { status: "completed", ordinal: 2 });
+
+        const turns = yield* Ref.get(capturedTurns);
+        assert.equal(turns.length, 2);
+        // A provider switch prepends the previous conversation as a context handoff, so the run
+        // still carries the earlier history and ends with the continuation message.
+        assert.isTrue(turns[1]?.text.includes("First message"));
+        assert.isTrue(turns[1]?.text.includes("First answer"));
+        assert.isTrue(turns[1]?.text.includes("Continue on Claude"));
+        assert.deepEqual(turns[1]?.modelSelection, CLAUDE_MODEL_SELECTION);
+        assert.equal(turns[1]?.driver, CLAUDE_DRIVER);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry({ name: "muse-switch-real" }, registry),
+        ),
+      );
+    }),
+  );
+  it.live(
+    "message-targeted rewind removes a failed run without a checkpoint and keeps the prior turn",
+    () =>
+      Effect.gen(function* () {
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const refuseStarts = yield* Ref.make(0);
+        const threadId = ThreadId.make("thread:message-rewind-real");
+        const projectId = ProjectId.make("project:message-rewind-real");
+        const firstMessageId = MessageId.make("message:message-rewind:first");
+        const failedMessageId = MessageId.make("message:message-rewind:failed");
+        const secondFailedMessageId = MessageId.make("message:message-rewind:failed-2");
+        const editedMessageId = MessageId.make("message:message-rewind:edited");
+        const registry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "First answer", 4: "Edited answer" },
+            capturedTurns,
+            refuseStarts,
+            rollback: "truncates",
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:message-rewind:create"),
+            threadId,
+            projectId,
+            title: "Message rewind",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:message-rewind:first"),
+            threadId,
+            messageId: firstMessageId,
+            text: "First message",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* worker.drain();
+          yield* waitForIdle(threadId);
+
+          yield* Ref.set(refuseStarts, 1);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:message-rewind:failed"),
+            threadId,
+            messageId: failedMessageId,
+            text: "This run should fail before a provider turn",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* worker.drain();
+          const failed = yield* waitForIdle(threadId);
+          assert.equal(failed.runs.find((run) => run.ordinal === 2)?.status, "failed");
+
+          yield* Ref.set(refuseStarts, 1);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:message-rewind:failed-2"),
+            threadId,
+            messageId: secondFailedMessageId,
+            text: "This second run should also fail before a provider turn",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* worker.drain();
+          const failedAgain = yield* waitForIdle(threadId);
+          assert.equal(failedAgain.runs.find((run) => run.ordinal === 3)?.status, "failed");
+
+          const wrongHead = yield* orchestrator
+            .dispatch({
+              type: "checkpoint.rollback",
+              commandId: CommandId.make("command:message-rewind:wrong-head"),
+              threadId,
+              scopeId: CheckpointScopeId.make("message-rewind"),
+              checkpointId: CheckpointId.make("message-rewind"),
+              messageId: firstMessageId,
+              expectedHeadRunOrdinal: 2,
+              restoreFiles: false,
+            })
+            .pipe(Effect.flip);
+          assert.equal(wrongHead._tag, "OrchestratorDispatchError");
+
+          yield* orchestrator.dispatch({
+            type: "checkpoint.rollback",
+            commandId: CommandId.make("command:message-rewind:rollback"),
+            threadId,
+            scopeId: CheckpointScopeId.make("message-rewind"),
+            checkpointId: CheckpointId.make("message-rewind"),
+            messageId: firstMessageId,
+            expectedHeadRunOrdinal: 3,
+            restoreFiles: false,
+          });
+          yield* worker.drain();
+          const rewound = yield* waitForIdle(threadId);
+          for (const ordinal of [1, 2, 3]) {
+            assert.equal(
+              rewound.runs.find((run) => run.ordinal === ordinal)?.status,
+              "rolled_back",
+            );
+          }
+          for (const messageId of [firstMessageId, failedMessageId, secondFailedMessageId]) {
+            assert.isFalse(
+              rewound.visibleTurnItems.some(
+                (row) => row.item.type === "user_message" && row.item.messageId === messageId,
+              ),
+            );
+          }
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:message-rewind:edited"),
+            threadId,
+            messageId: editedMessageId,
+            text: "Edited message",
+            attachments: [],
+            modelSelection: CODEX_MODEL_SELECTION,
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* worker.drain();
+          const afterEdit = yield* waitForIdle(threadId);
+          assert.isTrue(
+            afterEdit.visibleTurnItems.some(
+              (row) => row.item.type === "user_message" && row.item.messageId === editedMessageId,
+            ),
+          );
+          assert.equal(afterEdit.runs.find((run) => run.ordinal === 4)?.status, "completed");
+          const turns = yield* Ref.get(capturedTurns);
+          assert.equal(turns.at(-1)?.text, "Edited message");
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry({ name: "message-rewind-real" }, registry),
+          ),
+        );
+      }),
+  );
+
+  it.live("message rewind supports a first run with no checkpoint in conversation-only mode", () =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const refuseStarts = yield* Ref.make(1);
+      const threadId = ThreadId.make("thread:message-rewind-no-checkpoint");
+      const projectId = ProjectId.make("project:message-rewind-no-checkpoint");
+      const firstMessageId = MessageId.make("message:message-rewind-no-checkpoint:first");
+      const editedMessageId = MessageId.make("message:message-rewind-no-checkpoint:edited");
+      const registry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CODEX_MODEL_SELECTION.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: CODEX_MODEL_SELECTION,
+          responseByRunOrdinal: { 2: "Edited after no checkpoint" },
+          capturedTurns,
+          refuseStarts,
+          rollback: "truncates",
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:message-rewind-no-checkpoint:create"),
+          threadId,
+          projectId,
+          title: "No checkpoint rewind",
+          modelSelection: CODEX_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:message-rewind-no-checkpoint:first"),
+          threadId,
+          messageId: firstMessageId,
+          text: "First failed message",
+          attachments: [],
+          modelSelection: CODEX_MODEL_SELECTION,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+        const failed = yield* waitForIdle(threadId);
+        assert.equal(failed.runs[0]?.status, "failed");
+
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("command:message-rewind-no-checkpoint:rollback"),
+          threadId,
+          scopeId: CheckpointScopeId.make("message-rewind"),
+          checkpointId: CheckpointId.make("message-rewind"),
+          messageId: firstMessageId,
+          expectedHeadRunOrdinal: 1,
+          restoreFiles: false,
+        });
+        yield* worker.drain();
+        const rewound = yield* waitForIdle(threadId);
+        assert.equal(rewound.runs[0]?.status, "rolled_back");
+        assert.isFalse(
+          rewound.visibleTurnItems.some(
+            (row) => row.item.type === "user_message" && row.item.messageId === firstMessageId,
+          ),
+        );
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:message-rewind-no-checkpoint:edited"),
+          threadId,
+          messageId: editedMessageId,
+          text: "Edited after no checkpoint",
+          attachments: [],
+          modelSelection: CODEX_MODEL_SELECTION,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+        const afterEdit = yield* waitForIdle(threadId);
+        assert.isTrue(
+          afterEdit.visibleTurnItems.some(
+            (row) => row.item.type === "user_message" && row.item.messageId === editedMessageId,
+          ),
+        );
+        assert.equal(afterEdit.runs.find((run) => run.ordinal === 2)?.status, "completed");
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "message-rewind-no-checkpoint" },
+            registry,
           ),
         ),
       );

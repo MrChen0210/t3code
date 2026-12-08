@@ -79,6 +79,13 @@ export function createLocalApi(): LocalApi {
         }
         writeBrowserClientSettings(settings);
       },
+      migrateLegacyClientSettings: async (settings) => {
+        if (window.desktopBridge) {
+          return window.desktopBridge.migrateLegacyClientSettings(settings);
+        }
+        writeBrowserClientSettings(settings);
+        return settings;
+      },
     },
   };
 }

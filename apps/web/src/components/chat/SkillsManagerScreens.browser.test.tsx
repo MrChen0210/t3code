@@ -227,6 +227,8 @@ vi.mock("../../state/skillLibrary", async () => {
       Atom.make(AsyncResult.success({ records: data.records, diagnostics: [] })),
     skillLibraryImport: { label: "test-import" },
     skillLibraryScan: { label: "test-scan" },
+    skillLibraryScanExisting: { label: "test-scan-existing" },
+    skillLibraryImportExisting: { label: "test-import-existing" },
     skillLibraryInstall: { label: "test-install" },
     skillMarketList: { label: "test-market-list" },
   };
@@ -253,6 +255,31 @@ vi.mock("../../state/use-atom-command", async () => {
     useAtomCommand: (command: { readonly label?: string }) => async () => {
       if (command.label === "test-market-list")
         return AsyncResult.success({ ok: true, view: data.market });
+      if (command.label === "test-scan-existing")
+        return AsyncResult.success({
+          ok: true,
+          candidates: [],
+          summary: {
+            sources: 0,
+            candidates: 0,
+            new: 0,
+            duplicate: 0,
+            nameConflict: 0,
+            skipped: 0,
+            errors: 0,
+          },
+          diagnostics: [],
+        });
+      if (command.label === "test-import-existing")
+        return AsyncResult.success({
+          ok: true,
+          items: [],
+          imported: 0,
+          assigned: 0,
+          duplicates: 0,
+          skipped: 0,
+          failed: 0,
+        });
       if (command.label === "test-check-updates") {
         return AsyncResult.success({
           ok: true,

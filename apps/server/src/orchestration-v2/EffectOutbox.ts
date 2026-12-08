@@ -108,8 +108,12 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("provider-thread.rollback"),
     restoreFiles: Schema.optional(Schema.Boolean),
     providerThreadId: ProviderThreadId,
-    checkpointId: CheckpointId,
-    scopeId: CheckpointScopeId,
+    checkpointId: Schema.optional(CheckpointId),
+    scopeId: Schema.optional(CheckpointScopeId),
+    /** App conversation rows below this ordinal are discarded, independent of the file checkpoint. */
+    appRollbackFromOrdinal: Schema.optional(NonNegativeInt),
+    /** Provider native history is cut after this run ordinal; 0 means thread start. */
+    providerTargetOrdinal: Schema.optional(NonNegativeInt),
   }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.capture"),

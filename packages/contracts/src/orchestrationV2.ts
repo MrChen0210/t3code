@@ -2315,6 +2315,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     type: Schema.Literals([
       "thread.archived",
       "thread.unarchived",
+      "thread.restored",
       "thread.deleted",
       "thread.settled",
       "thread.unsettled",
@@ -3290,6 +3291,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     type: Schema.Literals([
       "thread.archived",
       "thread.unarchived",
+      "thread.restored",
       "thread.deleted",
       "thread.settled",
       "thread.unsettled",
@@ -3518,6 +3520,14 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.unarchive"),
     commandId: CommandId,
     threadId: ThreadId,
+  }),
+  Schema.Struct({
+    /** Restores a deleted thread's visible row without recreating its purged history. */
+    type: Schema.Literal("thread.restore"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    /** Optional visible title; a purged deletion tombstone may have lost the original. */
+    title: Schema.optional(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.delete"),
@@ -3912,6 +3922,10 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     scopeId: CheckpointScopeId,
     checkpointId: CheckpointId,
+    /** When set, rewinds to before this user message instead of the checkpoint ordinal alone. */
+    messageId: Schema.optional(MessageId),
+    /** Optimistic concurrency: reject when the thread's latest run ordinal no longer matches. */
+    expectedHeadRunOrdinal: Schema.optional(NonNegativeInt),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.fork"),

@@ -253,6 +253,10 @@ export interface RevertThreadCheckpointInput extends ThreadCommandInput {
   readonly checkpointId?: string;
   readonly scopeId?: string;
   readonly turnCount?: number;
+  /** Message-targeted rewind: the server computes the exact run/provider cut. */
+  readonly messageId?: MessageId;
+  /** Optimistic concurrency guard captured by the preview. */
+  readonly expectedHeadRunOrdinal?: number;
 }
 
 export type StopThreadSessionInput = ThreadCommandInput;
@@ -1098,6 +1102,22 @@ export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThre
 
 export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThreadCheckpoint")(
   function* (input: RevertThreadCheckpointInput) {
+    if (input.messageId !== undefined) {
+      return yield* dispatch({
+        type: "checkpoint.rollback",
+        ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+        messageId: MessageId.make(input.messageId),
+        ...(input.expectedHeadRunOrdinal === undefined
+          ? {}
+          : { expectedHeadRunOrdinal: input.expectedHeadRunOrdinal }),
+        // The server resolves the checkpoint from the message; placeholder values satisfy the
+        // legacy command shape and are ignored on the message-targeted path.
+        scopeId: CheckpointScopeId.make("message-rewind"),
+        checkpointId: CheckpointId.make("message-rewind"),
+      });
+    }
     if (input.checkpointId !== undefined && input.scopeId !== undefined) {
       return yield* dispatch({
         type: "checkpoint.rollback",

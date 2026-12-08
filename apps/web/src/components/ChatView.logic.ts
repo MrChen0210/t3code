@@ -963,6 +963,7 @@ export async function waitForRevertedMessage(
   turnCount: number,
   requestId: CommandId,
   revert: () => Promise<void>,
+  expectedProviderLastRunOrdinal: number = turnCount,
   timeoutMs = 120_000,
 ): Promise<ReadonlyArray<string>> {
   const threadAtom = environmentThreadDetails.stateAtom(threadRef);
@@ -1021,7 +1022,8 @@ export async function waitForRevertedMessage(
                 providerThread.appThreadId === initial?.thread.id &&
                 providerThread.providerInstanceId === initialProviderThread?.providerInstanceId &&
                 !initialProviderThreadIds.has(providerThread.id))) &&
-            providerThread.lastRunOrdinal === (turnCount === 0 ? null : turnCount),
+            providerThread.lastRunOrdinal ===
+              (expectedProviderLastRunOrdinal === 0 ? null : expectedProviderLastRunOrdinal),
         ) &&
         thread.runs.some((run) => run.id === witness.id && run.status === "rolled_back")
       )

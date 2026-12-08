@@ -72,6 +72,8 @@ export function ThreadChipHoverCard(props: {
         <div className="flex min-w-0 items-center gap-2">
           <ProviderInstanceIcon
             driverKind={provider.driver}
+            instanceId={provider.instanceId}
+            modelSlug={shell?.modelSelection.model}
             displayName={resolveProviderInstanceDisplayName(provider)}
             acpRegistryIconUrl={provider.iconUrl}
             iconClassName="size-3 shrink-0 opacity-60"

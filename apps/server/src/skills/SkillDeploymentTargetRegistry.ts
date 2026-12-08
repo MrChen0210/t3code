@@ -11,6 +11,8 @@ export interface ResolvedSkillRoot {
 
 export interface SkillDeploymentTargetInput {
   readonly provider: string;
+  readonly displayName?: string | undefined;
+  readonly driverKind?: string | undefined;
   readonly roots?: ReadonlyArray<ResolvedSkillRoot> | undefined;
   /** True when the provider's discovery code declares project-scoped roots. */
   readonly supportsProjectScope?: boolean | undefined;
@@ -50,6 +52,8 @@ export function buildSkillDeploymentTargets(
         targets.push({
           id,
           provider: input.provider,
+          ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
+          ...(input.driverKind === undefined ? {} : { driverKind: input.driverKind }),
           scope: "global",
           rootPath: "",
           available: false,
@@ -63,6 +67,8 @@ export function buildSkillDeploymentTargets(
           targets.push({
             id: projectId,
             provider: input.provider,
+            ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
+            ...(input.driverKind === undefined ? {} : { driverKind: input.driverKind }),
             scope: "project",
             rootPath: "",
             available: false,
@@ -87,6 +93,8 @@ export function buildSkillDeploymentTargets(
       targets.push({
         id,
         provider: input.provider,
+        ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
+        ...(input.driverKind === undefined ? {} : { driverKind: input.driverKind }),
         scope,
         rootPath: normalized,
         available: absolute,
@@ -100,6 +108,8 @@ export function buildSkillDeploymentTargets(
         targets.push({
           id,
           provider: input.provider,
+          ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
+          ...(input.driverKind === undefined ? {} : { driverKind: input.driverKind }),
           scope: "project",
           rootPath: "",
           available: false,

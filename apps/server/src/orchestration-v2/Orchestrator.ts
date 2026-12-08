@@ -691,6 +691,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.create":
     case "thread.archive":
     case "thread.unarchive":
+    case "thread.restore":
     case "thread.delete":
     case "thread.guest-share.open":
     case "thread.guest-share.redeem":
@@ -4677,6 +4678,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: decided.success.thread,
     });
     return decided.success;
+  });
+
+  /** Clears a deletion tombstone so its row is visible again; purged history is not rebuilt. */
+  const dispatchThreadRestore = Effect.fn("orchestrationV2.dispatch.threadRestore")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.restore" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const thread = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    if (thread.deletedAt === null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is not deleted.`,
+      });
+    }
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.restored",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...thread,
+        ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
+        deletedAt: null,
+        updatedAt: now,
+      },
+    });
   });
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
@@ -15729,7 +15767,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const projection = yield* loadProjectionForCommand(
         command,
-        ["providerThreads", "checkpoints", "checkpointScopes", "runs", "providerTurns", "attempts"],
+        [
+          "providerThreads",
+          "checkpoints",
+          "checkpointScopes",
+          "runs",
+          "providerTurns",
+          "attempts",
+          "messages",
+        ],
         { turnItemTypes: [], messageRoles: ["user"] },
       );
       if (projection.thread.deletedAt !== null) {
@@ -15777,6 +15823,158 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           capabilities,
         }),
       );
+
+      if (command.messageId !== undefined) {
+        const targetMessage = projection.messages.find(
+          (candidate) => candidate.id === command.messageId && candidate.role === "user",
+        );
+        if (targetMessage === undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Message ${command.messageId} is not a user message in thread ${command.threadId}.`,
+          });
+        }
+        const targetRun = projection.runs.find((run) => run.userMessageId === targetMessage.id);
+        if (targetRun === undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "This message is inside a run with steering; there is no exact provider conversation cut point.",
+          });
+        }
+        if (targetRun.status === "rolled_back") {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Message ${command.messageId} was already rolled back.`,
+          });
+        }
+        if (projection.thread.rollbackRequestId != null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} already has a rollback in progress.`,
+          });
+        }
+        const busyRun = projection.runs
+          .filter((run) =>
+            ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
+          )
+          .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+        if (busyRun !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} is busy (run ordinal ${busyRun.ordinal}, ${busyRun.status}); interrupt or wait for the run before rewinding.`,
+          });
+        }
+        const headRunOrdinal = projection.runs.reduce(
+          (latest, run) => Math.max(latest, run.ordinal),
+          0,
+        );
+        if (
+          command.expectedHeadRunOrdinal !== undefined &&
+          command.expectedHeadRunOrdinal !== headRunOrdinal
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} changed since the rewind preview (head run ordinal ${command.expectedHeadRunOrdinal} -> ${headRunOrdinal}); refresh and retry.`,
+          });
+        }
+        const cutOrdinal = targetRun.ordinal;
+        const providerTargetOrdinal = projection.providerTurns
+          .filter(
+            (turn) => turn.providerThreadId === providerThread.id && turn.ordinal < cutOrdinal,
+          )
+          .reduce((latest, turn) => Math.max(latest, turn.ordinal), 0);
+        const repositoryScopeIds = new Set(
+          projection.checkpointScopes
+            .filter((scope) => typeof scope.repositoryPath === "string")
+            .map((scope) => scope.id),
+        );
+        const fileCheckpoint = projection.checkpoints
+          .filter(
+            (checkpoint) =>
+              (checkpoint.appRunOrdinal ?? 0) < cutOrdinal &&
+              !repositoryScopeIds.has(checkpoint.scopeId) &&
+              checkpoint.status !== "stale",
+          )
+          .toSorted((left, right) => (right.appRunOrdinal ?? 0) - (left.appRunOrdinal ?? 0))[0];
+        if (command.restoreFiles !== false && fileCheckpoint === undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "No file snapshot exists before this message. Rewind the conversation only, or choose a message with a file checkpoint.",
+          });
+        }
+        const messageRewindSupported =
+          capabilities.checkpointing.providerCanRollbackConversation ||
+          capabilities.checkpointing.providerRollbackReturnsSnapshot;
+        if (!messageRewindSupported) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "This provider cannot rewind conversation history in place and cannot consume a fresh-session handoff.",
+          });
+        }
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          providerInstanceId: projection.thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...projection.thread,
+            rollbackRequestId: command.commandId,
+            rollbackFailure: null,
+            rollbackUnrestored: null,
+            updatedAt: now,
+          },
+        });
+        if (fileCheckpoint !== undefined) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "checkpoint.rollback-requested",
+            threadId: command.threadId,
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: now,
+            payload: {
+              scopeId: fileCheckpoint.scopeId,
+              checkpointId: fileCheckpoint.id,
+              requestedAt: now,
+            },
+          });
+        }
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          {
+            id: `effect:${command.commandId}:provider-thread.rollback:${providerThread.id}:${fileCheckpoint?.id ?? "message-rewind"}`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request: {
+              type: "provider-thread.rollback",
+              ...(command.restoreFiles === undefined ? {} : { restoreFiles: command.restoreFiles }),
+              providerThreadId: providerThread.id,
+              ...(fileCheckpoint === undefined
+                ? {}
+                : { checkpointId: fileCheckpoint.id, scopeId: fileCheckpoint.scopeId }),
+              appRollbackFromOrdinal: cutOrdinal,
+              providerTargetOrdinal,
+            },
+          } satisfies PendingOrchestrationEffectV2,
+        ]);
+        return;
+      }
 
       const targetCheckpoint = projection.checkpoints.find(
         (candidate) => candidate.id === command.checkpointId,
@@ -17154,6 +17352,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         };
       }
+      case "thread.restore":
+        yield* dispatchThreadRestore(command, events);
+        break;
       case "thread.archive":
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;

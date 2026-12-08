@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { DateTime } from "effect";
 import {
   type OrchestrationProjectShell,
+  type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
   ThreadId,
@@ -49,6 +50,9 @@ const projection = (input: {
     thread: {
       id: ThreadId.make("thread-1"),
       projectId: "project-1",
+      title: "Thread 1",
+      archivedAt: null,
+      deletedAt: null,
       modelSelection: { instanceId: "codex", model: "gpt" },
     },
     runs: [{ status: input.status, ordinal: input.ordinal }],
@@ -152,6 +156,21 @@ describe("MuseController pure mapping", () => {
     expect(capabilities.providers[0]?.models[0]?.optionDescriptors).toEqual([descriptor]);
   });
 
+  it("publishes the switch-model client command in capabilities", () => {
+    const capabilities = mapCapabilities({ shells: [], providers: [] });
+    expect(capabilities.commands).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "switch-model",
+          method: "POST",
+          path: "/muse/v1/threads/THREAD/switch-model",
+          usage:
+            "switch-model THREAD --provider ID --model MODEL --model-options JSON [--message TEXT]",
+        }),
+      ]),
+    );
+  });
+
   it("rejects unknown providers and models with the selectable ones as a hint", () => {
     const providers = [
       provider({
@@ -214,6 +233,28 @@ describe("MuseController pure mapping", () => {
     expect(mapThreadProgress("thread-1", projection({ status: "failed", ordinal: 1 })).error).toBe(
       "The run failed.",
     );
+  });
+
+  it("reports title and visibility for deleted and archived threads", () => {
+    const base = projection({ status: "completed", ordinal: 1 });
+    expect(mapThreadProgress("thread-1", base)).toMatchObject({
+      title: "Thread 1",
+      archivedAt: null,
+      deletedAt: null,
+      visible: true,
+    });
+    const deleted = mapThreadProgress("thread-1", {
+      ...base,
+      thread: { ...base.thread, deletedAt: DateTime.nowUnsafe() },
+    });
+    expect(deleted.visible).toBe(false);
+    expect(deleted.deletedAt).not.toBeNull();
+    const archived = mapThreadProgress("thread-1", {
+      ...base,
+      thread: { ...base.thread, archivedAt: DateTime.nowUnsafe() },
+    });
+    expect(archived.visible).toBe(false);
+    expect(archived.archivedAt).not.toBeNull();
   });
 
   it("audits only routing and outcome fields, never prompts or credentials", () => {
@@ -554,7 +595,14 @@ describe("MuseGateway against fake services", () => {
       launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
       getThreadProjection: () =>
         Effect.succeed({
-          thread: { id: ThreadId.make("thread-1"), projectId: "project-1", modelSelection: null },
+          thread: {
+            id: ThreadId.make("thread-1"),
+            projectId: "project-1",
+            title: "Thread 1",
+            archivedAt: null,
+            deletedAt: null,
+            modelSelection: null,
+          },
           runs: [],
           runtimeRequests: [],
           messages: [],
@@ -570,8 +618,376 @@ describe("MuseGateway against fake services", () => {
     });
     await gateway.sendMessage("thread-1", "continue");
     expect(commands[0]).toMatchObject({ type: "message.dispatch", text: "continue" });
+    expect(commands[1]).toMatchObject({ type: "thread.metadata.update" });
     await gateway.interrupt("thread-1");
     expect(interrupts[0]).toMatchObject({ projectId: "project-1", threadId: "thread-1" });
+  });
+
+  it("restores a deleted thread before sending", async () => {
+    const commands: Array<OrchestrationV2Command> = [];
+    const base = projection({ status: "completed", ordinal: 1 });
+    const deleted = {
+      ...base,
+      thread: {
+        ...base.thread,
+        title: "Deleted thread",
+        archivedAt: null,
+        deletedAt: DateTime.nowUnsafe(),
+      },
+    } as unknown as OrchestrationV2ThreadProjection;
+    let current = deleted;
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () => Effect.succeed(current),
+      dispatch: (command) => {
+        commands.push(command);
+        if (command.type === "thread.restore") {
+          current = { ...current, thread: { ...current.thread, deletedAt: null } };
+        }
+        return Effect.void;
+      },
+      interrupt: () => Effect.void,
+    });
+
+    await gateway.sendMessage("thread-1", "continue");
+
+    expect(commands.map((command) => command.type)).toEqual([
+      "thread.restore",
+      "message.dispatch",
+      "thread.metadata.update",
+    ]);
+    expect(commands[0]).toMatchObject({ title: "Muse 派发（已恢复）" });
+    expect(commands[1]).toMatchObject({ type: "message.dispatch", text: "continue" });
+  });
+
+  it("refuses to send to an archived thread without dispatching", async () => {
+    const commands: Array<{ type?: string }> = [];
+    const base = projection({ status: "completed", ordinal: 1 });
+    const archived = {
+      ...base,
+      thread: {
+        ...base.thread,
+        archivedAt: DateTime.nowUnsafe(),
+        deletedAt: null,
+      },
+    } as unknown as OrchestrationV2ThreadProjection;
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () => Effect.succeed(archived),
+      dispatch: (command) => {
+        commands.push(command);
+        return Effect.void;
+      },
+      interrupt: () => Effect.void,
+    });
+
+    await expect(gateway.sendMessage("thread-1", "continue")).rejects.toMatchObject({
+      code: "threadArchived",
+      status: 409,
+    });
+    expect(commands).toEqual([]);
+  });
+
+  const reasoningDescriptor = (levels: ReadonlyArray<string>) => ({
+    id: "reasoningEffort",
+    label: "Reasoning effort",
+    type: "select" as const,
+    role: "reasoning" as const,
+    options: levels.map((id) => ({ id, label: id })),
+  });
+  const switchProviders = [
+    provider({
+      instanceId: "codex",
+      driver: "codex",
+      models: [
+        {
+          slug: "gpt-native",
+          name: "GPT",
+          capabilities: { optionDescriptors: [reasoningDescriptor(["low", "high"])] },
+        },
+      ],
+    }),
+    provider({
+      instanceId: "magpie-codearts",
+      driver: "magpie",
+      displayName: "CodeArts",
+      models: [
+        {
+          slug: "deepseek-v4",
+          name: "DeepSeek",
+          capabilities: {
+            optionDescriptors: [reasoningDescriptor(["low", "medium", "max", "ultra"])],
+          },
+        },
+      ],
+    }),
+  ];
+
+  function switchTestGateway(input: {
+    readonly initial: OrchestrationV2ThreadProjection;
+    readonly providers?: ReadonlyArray<ServerProvider>;
+  }) {
+    let current = input.initial;
+    const commands: Array<OrchestrationV2Command> = [];
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(input.providers ?? switchProviders),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () => Effect.succeed(current),
+      dispatch: (command) => {
+        commands.push(command);
+        if (command.type === "thread.restore") {
+          current = {
+            ...current,
+            thread: { ...current.thread, deletedAt: null },
+          };
+        } else if (command.type === "thread.model-selection.set") {
+          current = {
+            ...current,
+            thread: {
+              ...current.thread,
+              providerInstanceId: command.modelSelection.instanceId,
+              modelSelection: command.modelSelection,
+            },
+          };
+        } else if (command.type === "message.dispatch" && command.modelSelection !== undefined) {
+          const ordinal = (current.runs[current.runs.length - 1]?.ordinal ?? 0) + 1;
+          current = {
+            ...current,
+            thread: {
+              ...current.thread,
+              providerInstanceId: command.modelSelection.instanceId,
+              modelSelection: command.modelSelection,
+            },
+            runs: [
+              ...current.runs,
+              { status: "running", ordinal } as (typeof current.runs)[number],
+            ],
+            messages: [
+              ...current.messages,
+              {
+                text: command.text,
+                createdAt: DateTime.nowUnsafe(),
+              } as (typeof current.messages)[number],
+            ],
+          };
+        }
+        return Effect.void;
+      },
+      interrupt: () => Effect.void,
+    });
+    return { gateway, commands, current: () => current };
+  }
+
+  it("switches provider, model and options and sends the redeploy message on the new model", async () => {
+    const { gateway, commands } = switchTestGateway({
+      initial: projection({ status: "completed", ordinal: 1, messages: ["Original request"] }),
+    });
+
+    const result = await gateway.switchModel({
+      threadId: "thread-1",
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+      message: "Redeploy the task",
+    });
+
+    expect(result).toMatchObject({
+      threadId: "thread-1",
+      projectId: "project-1",
+      title: "Thread 1",
+      visible: true,
+      previousModelSelection: { instanceId: "codex", model: "gpt" },
+      modelSelection: {
+        instanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        options: [{ id: "reasoningEffort", value: "max" }],
+      },
+      messageSent: true,
+      run: { status: "running", ordinal: 2 },
+      messageCount: 2,
+      runCount: 2,
+    });
+    expect(commands.map((command) => command.type)).toEqual([
+      "message.dispatch",
+      "thread.metadata.update",
+    ]);
+    expect(commands[0]).toMatchObject({
+      type: "message.dispatch",
+      text: "Redeploy the task",
+      modelSelection: {
+        instanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        options: [{ id: "reasoningEffort", value: "max" }],
+      },
+      dispatchMode: { type: "start_immediately" },
+    });
+  });
+
+  it("switches a model without sending and keeps the existing run history", async () => {
+    const { gateway, commands } = switchTestGateway({
+      initial: projection({ status: "completed", ordinal: 4, messages: ["Earlier work"] }),
+    });
+
+    const result = await gateway.switchModel({
+      threadId: "thread-1",
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      modelOptions: [],
+    });
+
+    expect(result).toMatchObject({
+      messageSent: false,
+      modelSelection: { instanceId: "magpie-codearts", model: "deepseek-v4" },
+      run: { status: "completed", ordinal: 4 },
+      messageCount: 1,
+      runCount: 1,
+    });
+    expect(result.modelSelection).not.toHaveProperty("options");
+    expect(commands.map((command) => command.type)).toEqual(["thread.model-selection.set"]);
+  });
+
+  it.each([
+    ["providerUnavailable", { providerInstanceId: "missing", model: "gpt-native" }],
+    ["modelUnavailable", { providerInstanceId: "codex", model: "missing-model" }],
+    [
+      "invalidModelOptions",
+      {
+        providerInstanceId: "codex",
+        model: "gpt-native",
+        modelOptions: [{ id: "reasoningEffort", value: "ultra" }],
+      },
+    ],
+    [
+      "invalidModelOptions",
+      {
+        providerInstanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        modelOptions: [{ id: "reasoningEffort", value: "high" }],
+      },
+    ],
+  ] as const)("rejects %s without dispatching", async (code, input) => {
+    const { gateway, commands } = switchTestGateway({
+      initial: projection({ status: "completed", ordinal: 1 }),
+    });
+    await expect(
+      gateway.switchModel({
+        threadId: "thread-1",
+        providerInstanceId: input.providerInstanceId,
+        model: input.model,
+        modelOptions: "modelOptions" in input ? input.modelOptions : [],
+      }),
+    ).rejects.toMatchObject({ code });
+    expect(commands).toEqual([]);
+  });
+
+  it.each(["queued", "running"] as const)(
+    "rejects switching while a %s run owns the thread and returns its status",
+    async (status) => {
+      const initial = projection({ status, ordinal: 7 });
+      const { gateway, commands } = switchTestGateway({ initial });
+      await expect(
+        gateway.switchModel({
+          threadId: "thread-1",
+          providerInstanceId: "magpie-codearts",
+          model: "deepseek-v4",
+          modelOptions: [],
+          message: "Continue",
+        }),
+      ).rejects.toMatchObject({
+        code: "threadBusy",
+        status: 409,
+        details: {
+          threadId: "thread-1",
+          run: { status, ordinal: 7 },
+        },
+      });
+      expect(commands).toEqual([]);
+    },
+  );
+
+  it("refuses to switch an archived thread without dispatching", async () => {
+    const base = projection({ status: "completed", ordinal: 1 });
+    const archived = {
+      ...base,
+      thread: { ...base.thread, archivedAt: DateTime.nowUnsafe() },
+    } as unknown as OrchestrationV2ThreadProjection;
+    const { gateway, commands } = switchTestGateway({ initial: archived });
+    await expect(
+      gateway.switchModel({
+        threadId: "thread-1",
+        providerInstanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        modelOptions: [],
+      }),
+    ).rejects.toMatchObject({ code: "threadArchived", status: 409 });
+    expect(commands).toEqual([]);
+  });
+
+  it("restores a deleted thread, then switches and sends in the same window", async () => {
+    const base = projection({ status: "completed", ordinal: 1, messages: ["Old work"] });
+    const deleted = {
+      ...base,
+      thread: { ...base.thread, deletedAt: DateTime.nowUnsafe() },
+    } as unknown as OrchestrationV2ThreadProjection;
+    const { gateway, commands } = switchTestGateway({ initial: deleted });
+
+    const result = await gateway.switchModel({
+      threadId: "thread-1",
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+      message: "Continue after restore",
+    });
+
+    expect(commands.map((command) => command.type)).toEqual([
+      "thread.restore",
+      "message.dispatch",
+      "thread.metadata.update",
+    ]);
+    expect(result).toMatchObject({
+      visible: true,
+      messageSent: true,
+      run: { ordinal: 2 },
+      messageCount: 2,
+      runCount: 2,
+    });
+  });
+
+  it("reports a busy state if a run starts between the idle check and dispatch", async () => {
+    const initial = projection({ status: "completed", ordinal: 1 });
+    let current = initial;
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(switchProviders),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () => Effect.succeed(current),
+      dispatch: () => {
+        current = projection({ status: "running", ordinal: 2 });
+        return Effect.fail(new MuseGatewayError("sendFailed", "dispatch lost the race"));
+      },
+      interrupt: () => Effect.void,
+    });
+
+    await expect(
+      gateway.switchModel({
+        threadId: "thread-1",
+        providerInstanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        modelOptions: [],
+      }),
+    ).rejects.toMatchObject({
+      code: "threadBusy",
+      details: { run: { status: "running", ordinal: 2 } },
+    });
   });
 
   it("reads a thread progress projection", async () => {
@@ -596,11 +1012,15 @@ describe("MuseGateway against fake services", () => {
 
 function unusedGateway(): MuseGateway {
   return {
-    capabilities: async () => ({ projects: [], providers: [] }),
+    capabilities: async () => ({ projects: [], providers: [], commands: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => ({
       threadId: "thread-1",
       projectId: "project-1",
+      title: "Thread 1",
+      archivedAt: null,
+      deletedAt: null,
+      visible: true,
       modelSelection: null,
       run: null,
       waitingFor: null,
@@ -608,6 +1028,18 @@ function unusedGateway(): MuseGateway {
       latestMessage: null,
     }),
     sendMessage: async () => undefined,
+    switchModel: async () => ({
+      threadId: "thread-1",
+      projectId: "project-1",
+      title: "Thread 1",
+      visible: true,
+      previousModelSelection: null,
+      modelSelection: { instanceId: "codex", model: "gpt" } as never,
+      messageSent: false,
+      run: null,
+      messageCount: 0,
+      runCount: 0,
+    }),
     interrupt: async () => undefined,
   };
 }
