@@ -104,9 +104,19 @@ export type McpHttpTransport = typeof McpHttpTransport.Type;
 export const McpServerTransport = Schema.Union([McpStdioTransport, McpHttpTransport]);
 export type McpServerTransport = typeof McpServerTransport.Type;
 
+export const McpServerAccess = Schema.Literals(["read-only", "read-write"]);
+export type McpServerAccess = typeof McpServerAccess.Type;
+
 export const McpServerConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: McpServerTransport,
+  /** Unknown is treated as read-write; read-only must be explicit. */
+  access: McpServerAccess.pipe(Schema.withDecodingDefault(Effect.succeed("read-write" as const))),
+  /**
+   * The tools a read-only server may run. An empty list (the default) grants none: a tool has
+   * to be named here to pass a read-only session's gateway, and unknown names are refused.
+   */
+  readOnlyTools: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type McpServerConfig = typeof McpServerConfig.Type;
 
@@ -118,6 +128,9 @@ export type McpServerConfig = typeof McpServerConfig.Type;
 export const McpServerProjectOverride = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: Schema.optionalKey(McpServerTransport),
+  access: McpServerAccess.pipe(Schema.withDecodingDefault(Effect.succeed("read-write" as const))),
+  /** Replaces the environment's list when this override defines its own transport. */
+  readOnlyTools: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
 
@@ -160,6 +173,9 @@ export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 export interface ResolvedMcpServer {
   readonly name: McpServerName;
   readonly transport: McpServerTransport;
+  readonly access: McpServerAccess;
+  /** Tools a read-only session may run; absent or empty grants none. */
+  readonly readOnlyTools?: ReadonlyArray<string>;
 }
 
 /** Variables as a provider needs them; a redacted value that never materialized is dropped. */
@@ -200,6 +216,9 @@ export const AgentToolsMcpServer = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
+  access: McpServerAccess,
+  /** The tools its read-only mode may run. */
+  readOnlyTools: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 

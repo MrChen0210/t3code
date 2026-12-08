@@ -9,6 +9,7 @@ const settingsWith = (url: string, authorization: string) => ({
   mcpServers: {
     [McpServerName.make("notes")]: {
       enabled: true,
+      access: "read-write" as const,
       transport: {
         type: "http" as const,
         url,
@@ -20,6 +21,7 @@ const settingsWith = (url: string, authorization: string) => ({
 
 const routed = {
   name: McpServerName.make("notes"),
+  access: "read-write" as const,
   transport: {
     type: "http" as const,
     url: "https://notes.example/mcp",
@@ -42,5 +44,41 @@ it("allows a route whose config is the configured one with its references expand
   );
   assert.isFalse(
     gatewayStillAllows(settingsWith("${NOTES_URL}", "Token ${TOKEN}"), thread, routed),
+  );
+});
+
+it("ends a route when access or declared read-only tools change", () => {
+  const thread = { projectId: null };
+  const readOnlyRouted = {
+    ...routed,
+    access: "read-only" as const,
+    readOnlyTools: ["lookup"],
+  };
+  const readOnlySettings = (access: "read-only" | "read-write", tools: ReadonlyArray<string>) => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    mcpGatewayEnabled: true,
+    mcpServers: {
+      [McpServerName.make("notes")]: {
+        enabled: true,
+        access,
+        readOnlyTools: tools,
+        transport: {
+          type: "http" as const,
+          url: "https://notes.example/mcp",
+          headers: [{ name: "Authorization", value: "Bearer abc123", sensitive: true }],
+        },
+      },
+    },
+  });
+  assert.isTrue(
+    gatewayStillAllows(readOnlySettings("read-only", ["lookup"]), thread, readOnlyRouted),
+  );
+  // A widened declaration must not keep running under the old, narrower route.
+  assert.isFalse(
+    gatewayStillAllows(readOnlySettings("read-only", ["lookup", "write"]), thread, readOnlyRouted),
+  );
+  // Neither may switching the server back to read-write leave a read-only relay in place.
+  assert.isFalse(
+    gatewayStillAllows(readOnlySettings("read-write", ["lookup"]), thread, readOnlyRouted),
   );
 });

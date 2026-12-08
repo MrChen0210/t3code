@@ -530,7 +530,22 @@ export const layerWithOptions = (
             missing: expanded.missing,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills);
+        const thread = yield* projectionStore
+          .getThread(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        const readOnlyNames = new Set(
+          Object.entries(thread?.toolOverrides?.mcpServers ?? {}).flatMap(([name, enabled]) =>
+            enabled ? [name] : [],
+          ),
+        );
+        return agentTools(
+          readOnlyNames.size > 0
+            ? expanded.servers.filter(
+                (server) => server.access !== "read-only" || readOnlyNames.has(server.name),
+              )
+            : expanded.servers,
+          tools.disabledSkills,
+        );
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
@@ -840,12 +855,22 @@ export const layerWithOptions = (
                     ),
                     Effect.uninterruptible,
                   );
+                const userMcpReadOnly = Object.entries(
+                  (yield* projectionStore
+                    .getThread(threadId)
+                    .pipe(Effect.orElseSucceed(() => null)))?.toolOverrides?.mcpServers ?? {},
+                ).some(([name, enabled]) => {
+                  if (!enabled) return false;
+                  const server = tools.servers.find((candidate) => candidate.name === name);
+                  return server?.access === "read-only";
+                });
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
                   providerInstanceId,
                   browserToolsAvailable,
                   capabilities,
                   subagent,
+                  userMcpReadOnly,
                 });
                 yield* mcpSessions.set({
                   ...credential.config,

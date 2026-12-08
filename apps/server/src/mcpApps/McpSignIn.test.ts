@@ -62,6 +62,7 @@ const harness = (options: {
             name === "logs" && providerInstanceId === claude && options.unrouted !== true
               ? {
                   name: McpServerName.make("logs"),
+                  access: "read-write" as const,
                   transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
                 }
               : undefined,
@@ -94,6 +95,7 @@ const harness = (options: {
           : {
               logs: {
                 enabled: true,
+                access: "read-write" as const,
                 transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
               },
             },
@@ -305,6 +307,7 @@ const toolsHarness = (
         mcpServers: {
           logs: {
             enabled: true,
+            access: "read-write" as const,
             transport: {
               type: "http",
               url: "https://logs.example/mcp",
@@ -449,6 +452,7 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
     const name = McpServerName.make("added");
     const added = {
       enabled: true,
+      access: "read-write" as const,
       transport: { type: "http" as const, url: "https://added.example/mcp", headers: [] },
     };
     yield* service.saveServer({ threadId, name, config: added });
@@ -458,6 +462,7 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
       name: McpServerName.make("docs"),
       config: {
         enabled: true,
+        access: "read-write" as const,
         transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
       },
     });
@@ -480,6 +485,7 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
       extraServers: {
         keyed: {
           enabled: true,
+          access: "read-write" as const,
           transport: {
             type: "http",
             url: "https://keyed.example/mcp?key=${T3_TEST_MCP_KEY}",
@@ -500,7 +506,11 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
 it.effect("keeps a sign-in a project's own server at the same address still uses", () =>
   Effect.gen(function* () {
     const url = "https://shared.example/mcp";
-    const shared = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
+    const shared = {
+      enabled: true,
+      access: "read-write" as const,
+      transport: { type: "http" as const, url, headers: [] },
+    };
     const service = yield* toolsHarness(true, {
       extraServers: { shared },
       projectSettingsOverrides: {
@@ -523,7 +533,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const url = "https://shared.example/mcp";
-      const shared = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
+      const shared = {
+        enabled: true,
+        access: "read-write" as const,
+        transport: { type: "http" as const, url, headers: [] },
+      };
       const service = yield* toolsHarness(true, {
         extraServers: { shared },
         projectSettingsOverrides: {
@@ -531,6 +545,7 @@ it.effect(
             mcpServers: {
               shared: {
                 enabled: true,
+                access: "read-write" as const,
                 transport: { type: "http", url: "${T3_TEST_SHARED_URL}", headers: [] },
               },
             },
@@ -552,7 +567,11 @@ it.effect(
 it.effect("keeps the sign-in when a server's address is saved as the variable naming it", () =>
   Effect.gen(function* () {
     const url = "https://named.example/mcp";
-    const literal = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
+    const literal = {
+      enabled: true,
+      access: "read-write" as const,
+      transport: { type: "http" as const, url, headers: [] },
+    };
     const service = yield* toolsHarness(true, { extraServers: { named: literal } }).signIn;
     const name = McpServerName.make("named");
     yield* Effect.gen(function* () {
@@ -563,6 +582,7 @@ it.effect("keeps the sign-in when a server's address is saved as the variable na
         name,
         config: {
           enabled: true,
+          access: "read-write" as const,
           transport: { type: "http", url: "${T3_TEST_NAMED_URL}", headers: [] },
         },
       });
@@ -575,7 +595,11 @@ it.effect("keeps the sign-in when a server's address is saved as the variable na
 it.effect("signs out a grant a project's server at the same address can't use", () =>
   Effect.gen(function* () {
     const url = "https://shared.example/mcp";
-    const shared = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
+    const shared = {
+      enabled: true,
+      access: "read-write" as const,
+      transport: { type: "http" as const, url, headers: [] },
+    };
     const service = yield* toolsHarness(true, {
       extraServers: { shared },
       projectSettingsOverrides: {
@@ -584,6 +608,7 @@ it.effect("signs out a grant a project's server at the same address can't use", 
             // Its own registered client: the environment's automatic grant isn't its to use.
             shared: {
               enabled: true,
+              access: "read-write" as const,
               transport: { ...shared.transport, oauth: { clientId: "project-client" } },
             },
           },

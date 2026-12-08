@@ -20,6 +20,7 @@ describe("acpMcpContext", () => {
           servers: [
             {
               name: McpServerName.make("notes"),
+              access: "read-write",
               transport: {
                 type: "http",
                 url: `${endpoint}/up/notes`,

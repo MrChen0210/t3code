@@ -5,6 +5,7 @@ import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
 
 const saved: McpServerConfig = {
   enabled: false,
+  access: "read-write",
   transport: {
     type: "http",
     url: "https://tracker.example/mcp",
@@ -33,6 +34,12 @@ describe("MCP server form", () => {
     });
   });
 
+  it("keeps read-only tools through an edit", () => {
+    const withTools: McpServerConfig = { ...saved, readOnlyTools: ["lookup", "search"] };
+    const draft = draftOf("tracker", withTools.transport, withTools.readOnlyTools);
+    expect(configOf(draft, withTools)).toEqual(withTools);
+  });
+
   it("keeps arguments exactly unless they're edited", () => {
     const args = ["--label", "", "two\nlines"];
     const draft = draftOf("notes", { type: "stdio", command: "notes-mcp", args, env: [] });
@@ -45,6 +52,7 @@ describe("MCP server form", () => {
   it("saves a registered OAuth client, keeping its saved secret", () => {
     const withClient: McpServerConfig = {
       enabled: true,
+      access: "read-write",
       transport: {
         type: "http",
         url: "https://gmailmcp.googleapis.com/mcp/v1",

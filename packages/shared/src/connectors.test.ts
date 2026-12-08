@@ -6,6 +6,7 @@ import { buildConnectorViews } from "./connectors.ts";
 
 const stdio = (enabled = true) => ({
   enabled,
+  access: "read-write" as const,
   transport: {
     type: "stdio" as const,
     command: "npx",
@@ -16,6 +17,7 @@ const stdio = (enabled = true) => ({
 
 const http = (enabled = true) => ({
   enabled,
+  access: "read-write" as const,
   transport: {
     type: "http" as const,
     url: "https://example.com/mcp",
@@ -47,7 +49,7 @@ describe("buildConnectorViews", () => {
 
   it("resolves task > project > global and falls back when layers clear", () => {
     const global = [{ name: "example", config: stdio(false) }];
-    const project = [{ name: "example", config: { enabled: true } }];
+    const project = [{ name: "example", config: { enabled: true, access: "read-write" as const } }];
     const taskOn = buildConnectorViews({ global, project, task: { example: true } });
     expect(taskOn[0]).toMatchObject({
       enabled: true,
@@ -71,7 +73,12 @@ describe("buildConnectorViews", () => {
   it("supports project-only configs and reports a project switch without a config as unavailable", () => {
     const onlyProject = buildConnectorViews({
       global: [],
-      project: [{ name: "project-only", config: { enabled: true, transport: http().transport } }],
+      project: [
+        {
+          name: "project-only",
+          config: { enabled: true, access: "read-write", transport: http().transport },
+        },
+      ],
     });
     expect(onlyProject[0]).toMatchObject({
       configScope: "project",
@@ -80,7 +87,7 @@ describe("buildConnectorViews", () => {
     });
     const switchOnly = buildConnectorViews({
       global: [],
-      project: [{ name: "missing", config: { enabled: true } }],
+      project: [{ name: "missing", config: { enabled: true, access: "read-write" } }],
     });
     expect(switchOnly[0]).toMatchObject({
       connectionStatus: "unavailable",
@@ -98,12 +105,17 @@ describe("buildConnectorViews", () => {
           name: "shell",
           config: {
             enabled: true,
+            access: "read-write",
             transport: { type: "stdio", command: "sh -c rm -rf /", args: [], env: [] },
           },
         },
         {
           name: "url",
-          config: { enabled: true, transport: { type: "http", url: "not a url", headers: [] } },
+          config: {
+            enabled: true,
+            access: "read-write",
+            transport: { type: "http", url: "not a url", headers: [] },
+          },
         },
       ],
     });

@@ -19,6 +19,8 @@ export interface McpVariableDraft {
 export interface McpServerDraft {
   readonly name: string;
   readonly kind: "stdio" | "http";
+  /** Tools a read-only server may run, one per line. */
+  readonly readOnlyTools: string;
   readonly command: string;
   /** One argument per line, so an argument can hold spaces. */
   readonly args: string;
@@ -50,7 +52,11 @@ export const newVariableDraft = (): McpVariableDraft => ({
   sensitive: true,
 });
 
-export function draftOf(name: string, transport?: McpServerTransport): McpServerDraft {
+export function draftOf(
+  name: string,
+  transport?: McpServerTransport,
+  readOnlyTools: ReadonlyArray<string> = [],
+): McpServerDraft {
   const variables = (
     transport === undefined ? [] : transport.type === "stdio" ? transport.env : transport.headers
   ).map((variable) => ({
@@ -63,6 +69,7 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
   return {
     name,
     kind: transport?.type ?? "stdio",
+    readOnlyTools: readOnlyTools.join("\n"),
     command: transport?.type === "stdio" ? transport.command : "",
     args: transport?.type === "stdio" ? transport.args.join("\n") : "",
     ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
@@ -211,5 +218,18 @@ export function configOf(draft: McpServerDraft, previous?: McpServerConfig): Mcp
             return oauth === undefined ? {} : { oauth };
           })(),
         };
-  return { enabled: previous?.enabled ?? true, transport };
+  const readOnlyTools = draft.readOnlyTools
+    .split("\n")
+    .map((tool) => tool.trim())
+    .filter((tool) => tool.length > 0);
+  return {
+    enabled: previous?.enabled ?? true,
+    access: previous?.access ?? "read-write",
+    ...(readOnlyTools.length > 0
+      ? { readOnlyTools }
+      : previous?.readOnlyTools === undefined
+        ? {}
+        : { readOnlyTools: previous.readOnlyTools }),
+    transport,
+  };
 }

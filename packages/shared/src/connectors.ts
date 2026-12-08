@@ -114,6 +114,7 @@ export function buildConnectorViews(input: ConnectorViewInput): ReadonlyArray<Co
         source: "配置",
         transportType: null,
         configScope: "global",
+        access: "read-write",
         connectionStatus: "error",
         enabled: false,
         effectiveSource: "default",
@@ -155,6 +156,11 @@ export function buildConnectorViews(input: ConnectorViewInput): ReadonlyArray<Co
       source: projectConfig !== undefined ? "项目配置" : "全局配置",
       transportType: transport?.type ?? null,
       configScope: projectConfig?.transport !== undefined ? "project" : "global",
+      access: projectConfig?.access ?? globalConfig?.access ?? "read-write",
+      ...(() => {
+        const readOnlyTools = projectConfig?.readOnlyTools ?? globalConfig?.readOnlyTools;
+        return readOnlyTools === undefined ? {} : { readOnlyTools };
+      })(),
       connectionStatus: unavailable
         ? "unavailable"
         : error
@@ -182,6 +188,7 @@ export function buildConnectorViews(input: ConnectorViewInput): ReadonlyArray<Co
       source: template.source,
       transportType: null,
       configScope: "global",
+      access: "read-write",
       connectionStatus: "unconfigured",
       enabled: false,
       effectiveSource: "default",

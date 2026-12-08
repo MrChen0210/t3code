@@ -8,6 +8,7 @@ import { ComposerConnectorsPage } from "./ComposerConnectorsPage";
 
 const connector: ConnectorView = {
   id: "example",
+  access: "read-write",
   name: "示例连接器",
   summary: "本地示例配置",
   category: "自定义",

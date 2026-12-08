@@ -837,6 +837,7 @@ describe("OpenCodeAdapterV2", () => {
           servers: [
             {
               name: "reports",
+              access: "read-write",
               transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
             },
           ],

@@ -29,6 +29,10 @@ function statusLabel(connector: ConnectorView): string {
   }
 }
 
+function accessLabel(connector: ConnectorView): string {
+  return connector.access === "read-only" ? "只读" : "读写";
+}
+
 function scopeLabel(connector: ConnectorView): string {
   if (connector.effectiveSource === "task") return "任务覆盖";
   if (connector.effectiveSource === "project") return "项目覆盖";
@@ -149,6 +153,19 @@ export function ComposerConnectorsPage({
                   <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
                     <dt className="text-muted-foreground">状态</dt>
                     <dd>{statusLabel(selected)}</dd>
+                    <dt className="text-muted-foreground">权限</dt>
+                    <dd data-testid="muse-access">{accessLabel(selected)}</dd>
+                    {selected.access === "read-only" ? (
+                      <>
+                        <dt className="text-muted-foreground">只读工具</dt>
+                        <dd data-testid="muse-read-only-tools">
+                          {selected.readOnlyTools === undefined ||
+                          selected.readOnlyTools.length === 0
+                            ? "未声明（本会话无可用工具）"
+                            : selected.readOnlyTools.join("、")}
+                        </dd>
+                      </>
+                    ) : null}
                     <dt className="text-muted-foreground">作用域</dt>
                     <dd>{scopeLabel(selected)}</dd>
                     <dt className="text-muted-foreground">传输</dt>

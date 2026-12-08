@@ -87,6 +87,129 @@ const isHandshake = (body: Uint8Array) => {
   return Option.isSome(message) && ["initialize", "server/discover"].includes(message.value.method);
 };
 
+interface JsonRpcRequest {
+  readonly id?: unknown;
+  readonly method?: string;
+  readonly params?: unknown;
+}
+
+const decodeJsonRpc = (
+  body: Uint8Array,
+): { readonly messages: ReadonlyArray<JsonRpcRequest>; readonly batch: boolean } | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(body));
+    const batch = Array.isArray(parsed);
+    const messages = batch ? parsed : [parsed];
+    if (
+      messages.length === 0 ||
+      messages.some((message) => typeof message !== "object" || message === null)
+    ) {
+      return undefined;
+    }
+    return { messages: messages as ReadonlyArray<JsonRpcRequest>, batch };
+  } catch {
+    return undefined;
+  }
+};
+
+const toolNameOf = (message: JsonRpcRequest): string | undefined => {
+  const params = message.params;
+  if (typeof params !== "object" || params === null) return undefined;
+  const name = (params as { name?: unknown }).name;
+  return typeof name === "string" ? name : undefined;
+};
+
+/** A read-only session may only call the tools its manifest names, case-sensitively. */
+const blockedToolCall = (
+  messages: ReadonlyArray<JsonRpcRequest>,
+  allowed: ReadonlySet<string>,
+): { readonly id: unknown; readonly name: string } | undefined => {
+  for (const message of messages) {
+    if (message.method !== "tools/call") continue;
+    const name = toolNameOf(message);
+    if (name === undefined || !allowed.has(name)) {
+      return { id: message.id, name: name ?? "(unnamed)" };
+    }
+  }
+  return undefined;
+};
+
+const toolName = (tool: unknown): string | undefined => {
+  if (typeof tool !== "object" || tool === null) return undefined;
+  const name = (tool as { name?: unknown }).name;
+  return typeof name === "string" ? name : undefined;
+};
+
+/** Drops tools a read-only session didn't declare, in one or a batch of JSON-RPC results. */
+const filterToolsList = (value: unknown, allowed: ReadonlySet<string>): unknown => {
+  if (Array.isArray(value)) return value.map((entry) => filterToolsList(entry, allowed));
+  if (typeof value !== "object" || value === null) return value;
+  const record = value as Record<string, unknown>;
+  const result = record.result;
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return value;
+  const resultRecord = result as Record<string, unknown>;
+  if (!Array.isArray(resultRecord.tools)) return value;
+  return {
+    ...record,
+    result: {
+      ...resultRecord,
+      tools: resultRecord.tools.filter((tool) => {
+        const name = toolName(tool);
+        return name !== undefined && allowed.has(name);
+      }),
+    },
+  };
+};
+
+/** Filters JSON-RPC payloads inside an SSE body, refusing anything it can't parse. */
+const filterToolsListSse = (body: string, allowed: ReadonlySet<string>): string | undefined => {
+  const blocks: Array<string> = [];
+  for (const block of body.split(/\r?\n\r?\n/)) {
+    if (!block.includes("data:")) {
+      blocks.push(block);
+      continue;
+    }
+    const lines = block.split(/\r?\n/);
+    const data = lines
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trimStart())
+      .join("\n");
+    try {
+      const filtered = filterToolsList(JSON.parse(data), allowed);
+      let replaced = false;
+      blocks.push(
+        lines
+          .flatMap((line) => {
+            if (!line.startsWith("data:")) return [line];
+            if (replaced) return [];
+            replaced = true;
+            return [`data: ${JSON.stringify(filtered)}`];
+          })
+          .join("\n"),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+  return blocks.join("\n\n");
+};
+
+const decodeJsonText = (text: string): { readonly value: unknown } | undefined => {
+  try {
+    return { value: JSON.parse(text) as unknown };
+  } catch {
+    return undefined;
+  }
+};
+
+const encodeJson = (value: unknown): string => JSON.stringify(value);
+
+const jsonRpcError = (id: unknown, code: number, message: string) =>
+  HttpServerResponse.jsonUnsafe(
+    { jsonrpc: "2.0", id: id ?? null, error: { code, message } },
+    { status: 200, headers: { "cache-control": "no-store" } },
+  );
+
 const makeHandler = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -157,6 +280,8 @@ const makeHandler = Effect.gen(function* () {
       return HttpServerResponse.empty({ status: 404 });
     }
     const { upstream } = route;
+    const readOnly = upstream.access === "read-only";
+    const readOnlyTools = new Set(upstream.readOnlyTools ?? []);
 
     // An upstream session belongs to the credential it was created for; an unknown one is
     // answered as expired, so the agent starts its own.
@@ -176,6 +301,7 @@ const makeHandler = Effect.gen(function* () {
       if (Option.isNone(read)) return HttpServerResponse.empty({ status: 413 });
       body = read.value;
     }
+    const jsonRpc = body === undefined ? undefined : decodeJsonRpc(body);
 
     const forwarded: Record<string, string> = {};
     for (const [header, value] of Object.entries(request.headers)) {
@@ -245,6 +371,22 @@ const makeHandler = Effect.gen(function* () {
     if (token === undefined) return revokedResponse;
     if (token.value === undefined) return yield* signInRequired;
     if (!(yield* authorized)) return revokedResponse;
+    if (readOnly && jsonRpc !== undefined) {
+      const blocked = blockedToolCall(jsonRpc.messages, readOnlyTools);
+      if (blocked !== undefined) {
+        yield* Effect.logWarning("mcp-gateway.refused", {
+          threadId: scope.thread.threadId,
+          server: name,
+          reason: "read_only_tool",
+          tool: blocked.name,
+        });
+        return jsonRpcError(
+          blocked.id,
+          -32602,
+          `Tool "${blocked.name}" is not declared read-only for ${name}.`,
+        );
+      }
+    }
     const sent = yield* whileRouted(send(token.value));
     if (sent === undefined) return revokedResponse;
     let response = sent.value;
@@ -280,6 +422,49 @@ const makeHandler = Effect.gen(function* () {
     };
     for (const [header, value] of Object.entries(response.headers)) {
       if (value !== undefined && isForwardedResponseHeader(header)) headers[header] = value;
+    }
+    // A read-only session must never see a tool it may not call. The list is small and finite, so
+    // it is buffered and filtered; any response that can't be filtered is refused rather than
+    // passed through, keeping the allowlist authoritative.
+    const listsTools =
+      jsonRpc?.messages.some((message) => message.method === "tools/list") === true;
+    if (readOnly && listsTools && response.status < 300) {
+      const contentType = response.headers["content-type"] ?? "";
+      const raw = yield* whileRouted(response.stream.pipe(Stream.decodeText(), Stream.mkString));
+      if (raw === undefined) return revokedResponse;
+      let filtered: string;
+      if (contentType.includes("application/json")) {
+        const payload = decodeJsonText(raw.value);
+        if (payload === undefined) {
+          return refuse(
+            502,
+            "mcp_read_only_tools_list_unfiltered",
+            `${name} returned a tools list that couldn't be filtered.`,
+          );
+        }
+        filtered = encodeJson(filterToolsList(payload.value, readOnlyTools));
+      } else if (contentType.includes("text/event-stream")) {
+        const filteredSse = filterToolsListSse(raw.value, readOnlyTools);
+        if (filteredSse === undefined) {
+          return refuse(
+            502,
+            "mcp_read_only_tools_list_unfiltered",
+            `${name} returned a tools list that couldn't be filtered.`,
+          );
+        }
+        filtered = filteredSse;
+      } else {
+        return refuse(
+          502,
+          "mcp_read_only_tools_list_unfiltered",
+          `${name} returned a tools list that couldn't be filtered.`,
+        );
+      }
+      return HttpServerResponse.text(filtered, {
+        status: response.status,
+        headers,
+        ...(contentType.length === 0 ? {} : { contentType }),
+      });
     }
     return HttpServerResponse.stream(
       // Revoking the credential or changing settings ends a stream already open.

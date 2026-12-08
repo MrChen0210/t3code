@@ -165,6 +165,16 @@ const mockUpstream = Effect.acquireRelease(
                       description: "Echo the given text back.",
                       inputSchema: { type: "object", properties: { text: { type: "string" } } },
                     },
+                    {
+                      name: "write_file",
+                      description: "Write a file.",
+                      inputSchema: { type: "object", properties: { path: { type: "string" } } },
+                    },
+                    {
+                      name: "delete_all",
+                      description: "Delete everything.",
+                      inputSchema: { type: "object" },
+                    },
                   ],
                 },
               });
@@ -302,7 +312,14 @@ const handlerFor = (
               mcpServers: Object.fromEntries(
                 options.servers.map((server) => [
                   server.name,
-                  { enabled: true, transport: server.transport },
+                  {
+                    enabled: true,
+                    access: server.access,
+                    ...(server.readOnlyTools === undefined
+                      ? {}
+                      : { readOnlyTools: server.readOnlyTools }),
+                    transport: server.transport,
+                  },
                 ]),
               ),
             }),
@@ -331,6 +348,7 @@ const setup = Effect.gen(function* () {
   const services = yield* Layer.build(shared);
   const logs: ResolvedMcpServer = {
     name: "logs",
+    access: "read-write",
     transport: {
       type: "http",
       url: `${upstream.base}/mcp`,
@@ -340,10 +358,12 @@ const setup = Effect.gen(function* () {
   };
   const unsigned: ResolvedMcpServer = {
     name: "docs",
+    access: "read-write",
     transport: { type: "http", url: `${upstream.base}/mcp`, headers: [] },
   };
   const local: ResolvedMcpServer = {
     name: "files",
+    access: "read-write",
     transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
   };
   yield* signIn(logs).pipe(Effect.provide(services));
@@ -442,6 +462,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
         [
           {
             name: "mail",
+            access: "read-write",
             transport: {
               type: "http",
               url: `${upstream.base}/mcp`,
@@ -466,6 +487,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
         [
           {
             name: "plain",
+            access: "read-write",
             transport: {
               type: "http",
               url: "http://mcp.example/mcp",
@@ -660,6 +682,7 @@ it.live("never follows an upstream redirect with the token", () =>
     const { services, gateway, upstream } = yield* setup;
     const moved: ResolvedMcpServer = {
       name: "moved",
+      access: "read-write",
       transport: { type: "http", url: `${upstream.base}/moved`, headers: [] },
     };
     yield* signIn(moved).pipe(Effect.provide(services));
@@ -746,5 +769,102 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
+  }).pipe(Effect.scoped),
+);
+
+it.live("filters a read-only connector's tools by its manifest and refuses undeclared calls", () =>
+  Effect.gen(function* () {
+    const { services, gateway, upstream, logs } = yield* setup;
+    const readOnlyLogs: ResolvedMcpServer = {
+      ...logs,
+      access: "read-only",
+      readOnlyTools: ["echo"],
+    };
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      tools: agentTools([readOnlyLogs], []),
+    });
+    const { handler } = yield* handlerFor(services, { enabled: true, servers: [readOnlyLogs] });
+    yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+
+    const listed = yield* call(handler, "/mcp/up/logs", {
+      bearer: "session-a",
+      body: rpc("tools/list", 2),
+      headers: { "mcp-session-id": "upstream-session" },
+    });
+    assert.strictEqual(listed.status, 200);
+    const listPayload = JSON.parse(yield* Effect.promise(() => listed.text())) as {
+      result: { tools: ReadonlyArray<{ name: string }> };
+    };
+    assert.deepStrictEqual(
+      listPayload.result.tools.map((tool) => tool.name),
+      ["echo"],
+    );
+
+    // Neither a declared write tool nor a name nobody declared reaches the upstream.
+    const before = upstream.hits.length;
+    for (const tool of ["write_file", "never_declared"]) {
+      const blocked = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-a",
+        body: rpc("tools/call", 3, { name: tool }),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+      assert.strictEqual(blocked.status, 200);
+      const payload = JSON.parse(yield* Effect.promise(() => blocked.text())) as {
+        error: { code: number; message: string };
+      };
+      assert.strictEqual(payload.error.code, -32602);
+      assert.include(payload.error.message, tool);
+      assert.include(payload.error.message, "read-only");
+    }
+    assert.strictEqual(upstream.hits.length, before);
+
+    // A tool the manifest declares read-only passes through unchanged.
+    const allowed = yield* call(handler, "/mcp/up/logs", {
+      bearer: "session-a",
+      body: rpc("tools/call", 4, { name: "echo" }),
+      headers: { "mcp-session-id": "upstream-session" },
+    });
+    assert.include(yield* Effect.promise(() => allowed.text()), '"text":"done"');
+
+    // The same manifest on a read-write server filters nothing: existing semantics unchanged.
+    const readWriteLogs: ResolvedMcpServer = { ...logs, readOnlyTools: ["echo"] };
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      tools: agentTools([readWriteLogs], []),
+    });
+    const { handler: readWriteHandler } = yield* handlerFor(services, {
+      enabled: true,
+      servers: [readWriteLogs],
+    });
+    yield* call(readWriteHandler, "/mcp/up/logs", { bearer: "session-a" });
+    const all = yield* call(readWriteHandler, "/mcp/up/logs", {
+      bearer: "session-a",
+      body: rpc("tools/list", 5),
+      headers: { "mcp-session-id": "upstream-session" },
+    });
+    const allPayload = JSON.parse(yield* Effect.promise(() => all.text())) as {
+      result: { tools: ReadonlyArray<{ name: string }> };
+    };
+    assert.deepStrictEqual(
+      allPayload.result.tools.map((tool) => tool.name),
+      ["echo", "write_file", "delete_all"],
+    );
+    const write = yield* call(readWriteHandler, "/mcp/up/logs", {
+      bearer: "session-a",
+      body: rpc("tools/call", 6, { name: "write_file" }),
+      headers: { "mcp-session-id": "upstream-session" },
+    });
+    assert.include(yield* Effect.promise(() => write.text()), '"text":"done"');
   }).pipe(Effect.scoped),
 );

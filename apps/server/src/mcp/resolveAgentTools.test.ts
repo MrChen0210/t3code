@@ -24,10 +24,12 @@ const settings = {
   mcpServers: {
     github: {
       enabled: false,
+      access: "read-write",
       transport: { type: "http", url: "https://api.example.com/mcp", headers: [] },
     },
     docs: {
       enabled: true,
+      access: "read-write",
       transport: { type: "stdio", command: "node", args: ["docs.mjs"], env: [] },
     },
   },
@@ -37,6 +39,7 @@ const settings = {
       mcpServers: {
         tracker: {
           enabled: true,
+          access: "read-write",
           transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] },
         },
       },
@@ -64,6 +67,7 @@ describe("listAgentTools", () => {
         definedBy: "settings",
         settingsEnabled: true,
         enabled: false,
+        access: "read-write",
       },
       {
         name: "github",
@@ -71,6 +75,7 @@ describe("listAgentTools", () => {
         definedBy: "settings",
         settingsEnabled: false,
         enabled: true,
+        access: "read-write",
       },
       {
         name: "tracker",
@@ -78,6 +83,7 @@ describe("listAgentTools", () => {
         definedBy: "project",
         settingsEnabled: true,
         enabled: true,
+        access: "read-write",
       },
     ]);
     // Skills are one row per name across providers; one a provider turned off is not offered.
