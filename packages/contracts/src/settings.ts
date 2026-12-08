@@ -302,6 +302,11 @@ const LegacyConfirmQuit = Schema.Boolean.pipe(
 
 const QuitConfirmationModeSetting = Schema.Union([QuitConfirmationMode, LegacyConfirmQuit]);
 
+/** What the main window close button does on desktop. */
+export const CloseBehavior = Schema.Literals(["ask", "tray", "exit"]);
+export type CloseBehavior = typeof CloseBehavior.Type;
+const DEFAULT_CLOSE_BEHAVIOR: CloseBehavior = "ask";
+
 export const FontFamilyPreference = Schema.String.check(Schema.isMaxLength(200));
 export type FontFamilyPreference = typeof FontFamilyPreference.Type;
 
@@ -490,6 +495,9 @@ export const ClientSettingsSchema = Schema.Struct({
 
   confirmQuit: QuitConfirmationModeSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUIT_CONFIRMATION_MODE)),
+  ),
+  closeBehavior: CloseBehavior.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CLOSE_BEHAVIOR)),
   ),
   confirmThreadArchive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   confirmTerminalClose: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -2231,6 +2239,7 @@ export const ClientSettingsPatch = Schema.Struct({
   browserProfiles: Schema.optionalKey(Schema.Array(BrowserProfile)),
   browserDefaultProfileId: Schema.optionalKey(BrowserProfileId),
   confirmQuit: Schema.optionalKey(QuitConfirmationMode),
+  closeBehavior: Schema.optionalKey(CloseBehavior),
   confirmThreadArchive: Schema.optionalKey(Schema.Boolean),
   confirmTerminalClose: Schema.optionalKey(Schema.Boolean),
   confirmThreadDelete: Schema.optionalKey(Schema.Boolean),

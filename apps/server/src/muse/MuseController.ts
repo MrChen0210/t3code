@@ -689,6 +689,7 @@ interface PersistedConfig {
   readonly version: number;
   readonly port: number;
   readonly publicKeyX: string;
+  readonly enabled: boolean;
 }
 
 /**
@@ -703,7 +704,7 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
 
   const persisted = readPersisted();
   const state = {
-    enabled: false,
+    enabled: persisted.enabled,
     listening: false,
     port: persisted.port,
     publicKeyX: persisted.publicKeyX,
@@ -729,12 +730,14 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
           typeof parsed.publicKeyX === "string" && parsed.publicKeyX.trim().length > 0
             ? parsed.publicKeyX.trim()
             : MUSE_DEFAULT_PUBLIC_KEY_X,
+        enabled: parsed.enabled === true,
       };
     } catch {
       return {
         version: CONFIG_VERSION,
         port: MUSE_DEFAULT_CONFIG.port,
         publicKeyX: MUSE_DEFAULT_PUBLIC_KEY_X,
+        enabled: false,
       };
     }
   }
@@ -744,6 +747,7 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
       version: CONFIG_VERSION,
       port: state.port,
       publicKeyX: state.publicKeyX,
+      enabled: state.enabled,
     };
     await NodeFSP.mkdir(museDir, { recursive: true });
     await NodeFSP.writeFile(configPath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
@@ -933,6 +937,7 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
       const latest = readPersisted();
       state.port = latest.port;
       state.publicKeyX = latest.publicKeyX;
+      state.enabled = latest.enabled;
       if (state.enabled) {
         await stop();
         await start();
@@ -944,6 +949,14 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     }
     return buildStatus();
   };
+
+  if (state.enabled) {
+    void start().catch((cause) => {
+      state.listening = false;
+      state.address = undefined;
+      state.error = errorText(cause);
+    });
+  }
 
   return {
     status: () => Effect.sync(buildStatus),

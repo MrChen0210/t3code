@@ -24,6 +24,7 @@ import {
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
+  type CloseBehavior,
   type QuitConfirmationMode,
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
@@ -175,6 +176,12 @@ const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
   direct: msg("Direct"),
   hold: msg("Hold"),
   "double-click": msg("Double press"),
+};
+
+const CLOSE_BEHAVIOR_LABELS: Record<CloseBehavior, string> = {
+  ask: msg("Ask every time"),
+  tray: msg("Minimize to system tray"),
+  exit: msg("Quit app"),
 };
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -1124,47 +1131,93 @@ export function GeneralSettingsPanel() {
           }
         />
         {isElectron ? (
-          <SettingsRow
-            {...setting("quit-confirmation")}
-            description={<T>Hold mode also quits on two quick presses.</T>}
-            resetAction={
-              settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? (
-                <SettingResetButton
-                  ariaLabel={gt`Reset quit shortcut behavior to default`}
-                  onClick={() =>
-                    updateSettings({ confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit })
-                  }
-                />
-              ) : null
-            }
-            control={
-              <Select
-                value={settings.confirmQuit}
-                onValueChange={(value) => {
-                  if (value === "direct" || value === "hold" || value === "double-click") {
-                    updateSettings({ confirmQuit: value });
-                  }
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-40"
-                  aria-label={gt`Quit shortcut behavior`}
+          <>
+            <SettingsRow
+              {...setting("quit-confirmation")}
+              description={<T>Hold mode also quits on two quick presses.</T>}
+              resetAction={
+                settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? (
+                  <SettingResetButton
+                    ariaLabel={gt`Reset quit shortcut behavior to default`}
+                    onClick={() =>
+                      updateSettings({ confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit })
+                    }
+                  />
+                ) : null
+              }
+              control={
+                <Select
+                  value={settings.confirmQuit}
+                  onValueChange={(value) => {
+                    if (value === "direct" || value === "hold" || value === "double-click") {
+                      updateSettings({ confirmQuit: value });
+                    }
+                  }}
                 >
-                  <SelectValue>
-                    {m(QUIT_CONFIRMATION_MODE_LABELS[settings.confirmQuit])}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {Object.entries(QUIT_CONFIRMATION_MODE_LABELS).map(([value, label]) => (
-                    <SelectItem hideIndicator key={value} value={value}>
-                      {m(label)}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            }
-          />
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full sm:w-40"
+                    aria-label={gt`Quit shortcut behavior`}
+                  >
+                    <SelectValue>
+                      {m(QUIT_CONFIRMATION_MODE_LABELS[settings.confirmQuit])}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {Object.entries(QUIT_CONFIRMATION_MODE_LABELS).map(([value, label]) => (
+                      <SelectItem hideIndicator key={value} value={value}>
+                        {m(label)}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+            <SettingsRow
+              {...setting("close-behavior")}
+              description={
+                <T>
+                  Ask when closing, or always minimize to the system tray or quit. Minimizing keeps
+                  the app, tasks, and the Muse controller running.
+                </T>
+              }
+              resetAction={
+                settings.closeBehavior !== DEFAULT_UNIFIED_SETTINGS.closeBehavior ? (
+                  <SettingResetButton
+                    ariaLabel={gt`Reset close window behavior to default`}
+                    onClick={() =>
+                      updateSettings({ closeBehavior: DEFAULT_UNIFIED_SETTINGS.closeBehavior })
+                    }
+                  />
+                ) : null
+              }
+              control={
+                <Select
+                  value={settings.closeBehavior}
+                  onValueChange={(value) => {
+                    if (value === "ask" || value === "tray" || value === "exit") {
+                      updateSettings({ closeBehavior: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full sm:w-40"
+                    aria-label={gt`Close window behavior`}
+                  >
+                    <SelectValue>{m(CLOSE_BEHAVIOR_LABELS[settings.closeBehavior])}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {Object.entries(CLOSE_BEHAVIOR_LABELS).map(([value, label]) => (
+                      <SelectItem hideIndicator key={value} value={value}>
+                        {m(label)}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+          </>
         ) : null}
       </SettingsSection>
 

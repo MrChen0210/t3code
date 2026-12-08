@@ -116,7 +116,7 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
               <T>Address</T>
             </dt>
             <dd data-testid="muse-address" className="truncate">
-              {status?.address ?? gt`Not listening`}
+              {status?.address ? `${status.address}:${status.port}` : gt`Not listening`}
             </dd>
           </div>
           <div className="flex gap-2">
@@ -142,7 +142,12 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
         </dl>
         {error ? (
           <p role="alert" className="mt-2 text-xs text-destructive">
-            {error}
+            {error.includes("No Tailscale")
+              ? gt`No Tailscale private IPv4 address was found; refusing to bind a non-Tailscale address.`
+              : error.toLowerCase().includes("eaddrinuse") ||
+                  error.toLowerCase().includes("address already in use")
+                ? gt`Port 3426 is already in use.`
+                : gt`Muse controller failed to start: ${{ message: error }}`}
           </p>
         ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
@@ -155,6 +160,16 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
           >
             {busy ? <T>Working…</T> : enabled ? <T>Disable</T> : <T>Enable</T>}
           </Button>
+          {enabled && !status?.listening ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canManage || busy}
+              onClick={() => void configure({ enabled: true })}
+            >
+              <T>Retry start</T>
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="ghost-muted"
