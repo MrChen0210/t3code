@@ -1,30 +1,9 @@
-import { parseNewThreadLink } from "@t3tools/shared/promptLinksCopy";
-import { createFileRoute, useLocation } from "@tanstack/react-router";
-import { T, useMessages } from "gt-react";
-import { NewThreadLinkView } from "../components/promptLinks/NewThreadLinkView";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
-import { SidebarInset } from "../components/ui/sidebar";
+﻿import { createFileRoute } from "@tanstack/react-router";
 
-// The query is read raw: the router's own search parsing turns `prompt=123` into a number.
+// The prompt-link landing route was removed with the prompt-link feature.
+// Keep the route as a safe no-op so old links do not crash the router.
 function NewThreadLinkRoute() {
-  const search = useLocation({ select: (location) => location.searchStr });
-  const resolve = useMessages();
-  const parsed = parseNewThreadLink(search, resolve);
-  if (!parsed.ok) {
-    return (
-      <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-        <Empty className="flex-1">
-          <EmptyHeader className="max-w-md">
-            <EmptyTitle>
-              <T>Could not open the link</T>
-            </EmptyTitle>
-            <EmptyDescription>{parsed.error}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      </SidebarInset>
-    );
-  }
-  return <NewThreadLinkView key={search} link={parsed.value} />;
+  return null;
 }
 
 export const Route = createFileRoute("/_chat/new")({
