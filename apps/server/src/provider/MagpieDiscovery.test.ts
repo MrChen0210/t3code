@@ -1,4 +1,14 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - the test gateway is a real loopback HTTP server.
+// @effect-diagnostics nodeBuiltinImport:off - isolated gateway and its generated manifest.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import {
+  MAGPIE_AUTHORIZED_MODELS_FILE,
+  readMagpieAuthorizedModels,
+  restrictMagpieInstances,
+} from "./MagpieAuthorization.ts";
+import { reconcileMagpieSettings } from "./MagpieImport.ts";
 import * as NodeHttp from "node:http";
 import { expect, it } from "vite-plus/test";
 import {
@@ -179,4 +189,81 @@ it("rejects a catalog above the response limit with a sanitized error", async ()
       );
     },
   );
+});
+
+it("syncs the T3 Code grant lifecycle against Magpie's wider gateway catalog", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-magpie-grants-"));
+  const manifest = NodePath.join(folder, MAGPIE_AUTHORIZED_MODELS_FILE);
+  const series = (owner: string, size: number) =>
+    Array.from({ length: size }, (_, index) => ({
+      id: owner + "/model-" + index,
+      owned_by: owner,
+    }));
+  const authorized = [...series("codearts", 7), ...series("doubaowork-direct", 18)];
+  const codex = series("codex", 2);
+  const antigravity = series("agy-cli", 4);
+  const grant = (entries: ReadonlyArray<{ id: string }>) =>
+    NodeFSP.writeFile(
+      manifest,
+      JSON.stringify({ models: entries.map(({ id }) => ({ slug: id })) }),
+    );
+
+  try {
+    await grant(authorized);
+    await withGateway(
+      (request, response) => {
+        response.end(
+          JSON.stringify(
+            request.url === "/api/hello"
+              ? { name: "magpie" }
+              : { data: [...authorized, ...codex, ...antigravity] },
+          ),
+        );
+      },
+      async (port) => {
+        const catalog = await discoverMagpie({ port });
+        expect(catalog.groups.map(({ models }) => models.length)).toEqual([7, 18, 2, 4]);
+        const first = await readMagpieAuthorizedModels(manifest);
+        const seed = reconcileMagpieSettings(DEFAULT_SERVER_SETTINGS, catalog, first, {
+          keys: ["codearts", "doubaowork-direct", "codex", "antigravity"],
+          autoSync: true,
+        });
+        const keys = (settings: typeof seed) => Object.keys(settings.providerInstances).sort();
+        const expected = ["magpie-codearts", "magpie-doubaowork-direct"];
+        expect(keys(seed)).toEqual(expected);
+        expect(
+          keys(reconcileMagpieSettings(restrictMagpieInstances(seed, first), catalog, first)),
+        ).toEqual(expected);
+
+        await grant([...authorized, ...codex]);
+        const enabled = reconcileMagpieSettings(
+          seed,
+          catalog,
+          await readMagpieAuthorizedModels(manifest),
+          {
+            keys: ["codex"],
+            autoSync: true,
+          },
+        );
+        expect(keys(enabled)).toEqual([
+          "magpie-codearts",
+          "magpie-codex",
+          "magpie-doubaowork-direct",
+        ]);
+
+        await grant(authorized);
+        const revoked = await readMagpieAuthorizedModels(manifest);
+        const afterSync = reconcileMagpieSettings(enabled, catalog, revoked);
+        expect(keys(afterSync)).toEqual(expected);
+        expect(afterSync.providerInstances).toEqual(seed.providerInstances);
+        const restarted = restrictMagpieInstances(JSON.parse(JSON.stringify(afterSync)), revoked);
+        expect(keys(reconcileMagpieSettings(restarted, catalog, revoked))).toEqual(expected);
+      },
+    );
+    await NodeFSP.writeFile(manifest, "{broken");
+    expect(await readMagpieAuthorizedModels(manifest)).toEqual(new Set());
+  } finally {
+    await NodeFSP.unlink(manifest);
+    await NodeFSP.rmdir(folder);
+  }
 });

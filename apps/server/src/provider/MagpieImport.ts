@@ -5,12 +5,14 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { discoverMagpie, stableMagpieInstanceId } from "./MagpieDiscovery.ts";
+import { ServerConfig } from "../config.ts";
+import * as Path from "effect/Path";
 import {
-  legacyMagpieAggregateKind,
-  legacyMagpiePort,
-  magpieSplitDisplayName,
-  magpieSupplierBaseName,
-} from "./magpieAggregates.ts";
+  MAGPIE_AUTHORIZED_MODELS_FILE,
+  readMagpieAuthorizedModels,
+  restrictMagpieInstances,
+} from "./MagpieAuthorization.ts";
+import { magpieSplitDisplayName, magpieSupplierBaseName } from "./magpieAggregates.ts";
 
 type Discovery = Awaited<ReturnType<typeof discoverMagpie>>;
 type ImportSelection = { readonly keys: ReadonlyArray<string>; readonly autoSync: boolean };
@@ -64,73 +66,20 @@ function importedInstances(providerInstances: StoredInstanceMap) {
 export function reconcileMagpieSettings(
   settings: ServerSettings,
   discovery: Discovery | null,
+  authorizedModels: ReadonlySet<string>,
   selection?: ImportSelection,
 ): ServerSettings {
+  settings = restrictMagpieInstances(settings, authorizedModels);
+  discovery = authorizedDiscovery(discovery, authorizedModels);
   const groups = new Map(discovery?.groups.map((group) => [group.key, group]));
   const selected = new Set(selection?.keys);
   const providerInstances: StoredInstanceMap = { ...settings.providerInstances };
   const removedProviderInstances = { ...settings.removedProviderInstances };
   let changed = false;
 
-  // 1. Legacy combined Magpie aggregates never survive as carriers. The Claude-Agent aggregate is
-  //    dropped; the Codex aggregate becomes an offline split marker (or a real split when Magpie
-  //    still offers Codex, or is dropped when it no longer does).
-  for (const [id, instance] of Object.entries(providerInstances)) {
-    const kind = legacyMagpieAggregateKind(instance);
-    if (!kind) continue;
-    changed = true;
-    if (kind === "claude") {
-      delete providerInstances[id];
-      continue;
-    }
-    const codexGroup = discovery?.groups.find((group) => group.key === "codex");
-    if (discovery && codexGroup) {
-      providerInstances[id] = {
-        ...instance,
-        displayName: magpieSplitDisplayName("codex", codexGroup.name),
-        enabled: instance.enabled ?? true,
-        config: {
-          magpie: {
-            key: "codex",
-            port: discovery.port,
-            state: "ready",
-            autoSync: true,
-            models: codexGroup.models,
-          },
-        },
-      } as StoredInstance;
-    } else if (discovery) {
-      delete providerInstances[id];
-    } else {
-      providerInstances[id] = {
-        ...instance,
-        displayName: magpieSplitDisplayName("codex", instance.displayName ?? "Codex"),
-        enabled: instance.enabled ?? true,
-        config: {
-          magpie: {
-            key: "codex",
-            port: legacyMagpiePort(instance),
-            state: "offline",
-            autoSync: true,
-            models: [],
-            legacyAggregate: true,
-          },
-        },
-      } as StoredInstance;
-    }
-  }
-
-  // 2. Refresh every already-imported split from the current discovery result.
   const imported = importedInstances(providerInstances);
   for (const { id, instance, fields, metadata } of imported) {
     const group = groups.get(metadata.key);
-    // A migrated Codex aggregate whose supplier Magpie no longer offers is dropped, so Magpie
-    // offering only CodeArts/豆包 work leaves exactly those two Magpie providers.
-    if (metadata.legacyAggregate === true && discovery && !group) {
-      delete providerInstances[id];
-      changed = true;
-      continue;
-    }
     const explicitlySelected = selected.has(metadata.key);
     if (!metadata.autoSync && !explicitlySelected) continue;
     const next = {
@@ -138,16 +87,15 @@ export function reconcileMagpieSettings(
       autoSync: explicitlySelected ? selection!.autoSync : metadata.autoSync,
       port: discovery?.port ?? metadata.port,
       state: (!discovery ? "offline" : group ? "ready" : "empty") as "ready" | "offline" | "empty",
-      models: discovery ? (group?.models ?? []) : metadata.models,
+      models: group?.models ?? metadata.models,
     } as Record<string, unknown>;
-    if (group) delete next.legacyAggregate;
     if (JSON.stringify(metadata) !== JSON.stringify(next)) {
       providerInstances[id] = { ...instance, config: { ...fields, magpie: next } };
       changed = true;
     }
   }
 
-  // 3. Add newly selected groups. No native provider suppresses a Magpie supplier here.
+  // Only an explicit import can add a grant as a separate provider.
   for (const group of groups.values()) {
     if (
       !selection ||
@@ -186,6 +134,17 @@ export function reconcileMagpieSettings(
     : settings;
 }
 
+function authorizedDiscovery(discovery: Discovery | null, authorizedModels: ReadonlySet<string>) {
+  if (discovery === null) return null;
+  return {
+    ...discovery,
+    groups: discovery.groups.flatMap((group) => {
+      const models = group.models.filter(({ id }) => authorizedModels.has(id));
+      return models.length === 0 ? [] : [{ ...group, models }];
+    }),
+  };
+}
+
 function toPreview(settings: ServerSettings, discovery: Discovery | null): MagpiePreview {
   const imported = importedInstances(settings.providerInstances as StoredInstanceMap);
   const groups: MagpiePreview["groups"][number][] = (discovery?.groups ?? []).map((group) => {
@@ -222,20 +181,25 @@ export const synchronizeMagpie = Effect.fn("MagpieImport.synchronize")(function*
   selection?: ImportSelection,
 ) {
   const store = yield* ServerSettingsService;
+  const { stateDir } = yield* ServerConfig;
+  const path = yield* Path.Path;
+  const authorizationPath = path.join(stateDir, MAGPIE_AUTHORIZED_MODELS_FILE);
   return yield* magpieSyncGate.withPermit(
     Effect.gen(function* () {
       const current = yield* store.getSettings;
       const imported = importedInstances(current.providerInstances as StoredInstanceMap);
-      if (mode === "automatic" && imported.length === 0) return toPreview(current, null);
       const shouldDiscover =
         mode === "preview" || imported.some(({ metadata }) => metadata.autoSync);
       const discovery = shouldDiscover
         ? yield* Effect.promise(() => discoverMagpie().catch(() => null))
         : null;
-      const settings = yield* store.reconcileMagpieInstances((latest) =>
-        reconcileMagpieSettings(latest, discovery, selection),
+      const authorizedModels = yield* Effect.promise(() =>
+        readMagpieAuthorizedModels(authorizationPath),
       );
-      return toPreview(settings, discovery);
+      const settings = yield* store.reconcileMagpieInstances((latest) =>
+        reconcileMagpieSettings(latest, discovery, authorizedModels, selection),
+      );
+      return toPreview(settings, authorizedDiscovery(discovery, authorizedModels));
     }),
   );
 });

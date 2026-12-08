@@ -29,7 +29,6 @@ import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
@@ -64,7 +63,11 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
-import { migrateLegacyMagpieAggregates } from "./provider/magpieAggregates.ts";
+import {
+  MAGPIE_AUTHORIZED_MODELS_FILE,
+  readMagpieAuthorizedModels,
+  restrictMagpieInstances,
+} from "./provider/MagpieAuthorization.ts";
 import {
   readSecretFieldValues,
   sourceControlHostSecretName,
@@ -977,9 +980,13 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
+  const magpieAuthorizationPath = pathService.join(stateDir, MAGPIE_AUTHORIZED_MODELS_FILE);
+  const magpieAuthorization = Effect.promise(() =>
+    readMagpieAuthorizedModels(magpieAuthorizationPath),
+  );
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const sql = yield* SqlClient.SqlClient;
   const {
@@ -1109,21 +1116,6 @@ const make = Effect.gen(function* () {
     },
   );
 
-  // Copies the current settings.json before a Magpie aggregate migration rewrites it.
-  const backupSettingsBeforeMagpieMigration = Effect.fnUntraced(function* () {
-    const raw = yield* readRawConfig;
-    const stamp = DateTime.formatIso(yield* DateTime.now).replace(/[:.]/gu, "-");
-    const backupPath = `${settingsPath}.magpie-backup-${stamp}.json`;
-    yield* fs.writeFileString(backupPath, raw).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("failed to back up settings before Magpie migration", {
-          backupPath,
-          cause,
-        }),
-      ),
-    );
-    return backupPath;
-  });
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
@@ -1242,34 +1234,20 @@ const make = Effect.gen(function* () {
     const migrated = settingsFileTrusted
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
-    // Legacy combined Magpie providers (magpie / magpie-codex) are migrated or dropped here so
-    // they can never register as carriers. Back up the file first because this rewrites settings.
-    const magpieMigration = settingsFileTrusted
-      ? migrateLegacyMagpieAggregates(migrated)
-      : { settings: migrated, removed: [], migrated: [], changed: false };
-    const cleaned = magpieMigration.settings;
-    const magpieBackup = magpieMigration.changed
-      ? yield* backupSettingsBeforeMagpieMigration()
-      : undefined;
+    const cleaned = settingsFileTrusted
+      ? restrictMagpieInstances(migrated, yield* magpieAuthorization)
+      : migrated;
     if (
       cleaned !== loaded ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
-      hasLegacySourceControl ||
-      magpieMigration.changed
+      hasLegacySourceControl
     ) {
       yield* writeSettingsAtomically(cleaned);
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
-      if (magpieMigration.changed) {
-        yield* Effect.logInfo("Migrated legacy Magpie providers", {
-          removed: magpieMigration.removed,
-          migrated: magpieMigration.migrated,
-          backup: magpieBackup,
-        });
-      }
     }
-    return { settings: cleaned, parseFailure };
+    return { settings: cleaned, parseFailure, magpieRestricted: cleaned !== migrated };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1579,7 +1557,7 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const { settings: current, parseFailure } = yield* reloadSettings;
+        const { settings: current, parseFailure, magpieRestricted } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
             settingsPath,
@@ -1592,7 +1570,10 @@ const make = Effect.gen(function* () {
         const proposed = yield* update(current);
         // Returning the stored snapshot avoids re-entering this semaphore; callers that skip writes
         // only read provider configuration, not secret values.
-        if (skipUnchanged && proposed === current) return current;
+        if (skipUnchanged && proposed === current) {
+          if (magpieRestricted) yield* getMaterializedSettings.pipe(Effect.flatMap(emitChange));
+          return current;
+        }
         const updated = withoutRedirectedSecrets(
           current,
           withEchoedObservabilityUrls(current, withEchoedSecretReferences(current, proposed)),
@@ -1648,6 +1629,7 @@ const make = Effect.gen(function* () {
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               parseFailure: Option.none(),
+              magpieRestricted: false,
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;
@@ -1752,6 +1734,7 @@ const make = Effect.gen(function* () {
 
     const settingsReady = yield* Deferred.make<void>();
     const linkTargetReady = yield* Deferred.make<void>();
+    const magpieReady = yield* Deferred.make<void>();
     yield* Effect.gen(function* () {
       const [settingsEvents, resolveEvents] = yield* watchFileChanges(
         settingsPath,
@@ -1776,18 +1759,26 @@ const make = Effect.gen(function* () {
       );
 
       // Saves emit multiple events; fs.watch may fire before content is flushed.
-      yield* Stream.merge(settingsEvents, linkTargetEvents).pipe(
+      const magpieEvents = watchFileChanges(magpieAuthorizationPath, magpieReady).pipe(
+        Stream.ignoreCause({ log: true }),
+      );
+      yield* Stream.merge(Stream.merge(settingsEvents, linkTargetEvents), magpieEvents).pipe(
         Stream.debounce(Duration.millis(100)),
         Stream.runForEach(() => revalidateAndEmitSafely),
       );
     }).pipe(
       Effect.scoped,
       Effect.ignoreCause({ log: true }),
-      Effect.ensuring(Deferred.succeed(linkTargetReady, undefined)),
+      Effect.ensuring(
+        Deferred.succeed(linkTargetReady, undefined).pipe(
+          Effect.andThen(Deferred.succeed(magpieReady, undefined)),
+        ),
+      ),
       Effect.forkIn(watcherScope),
     );
     // Edits made once `start` returns must reach a registered watch.
     yield* Deferred.await(linkTargetReady);
+    yield* Deferred.await(magpieReady);
   });
 
   const start = Effect.gen(function* () {
@@ -1831,7 +1822,16 @@ const make = Effect.gen(function* () {
         }),
       ),
     reconcileMagpieInstances: (update) =>
-      updateAndPersistSettings({}, (current) => Effect.succeed(update(current)), true),
+      updateAndPersistSettings(
+        {},
+        (current) =>
+          magpieAuthorization.pipe(
+            Effect.map((authorizedModels) =>
+              restrictMagpieInstances(update(current), authorizedModels),
+            ),
+          ),
+        true,
+      ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),

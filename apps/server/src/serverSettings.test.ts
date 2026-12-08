@@ -39,6 +39,7 @@ import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import { MAGPIE_AUTHORIZED_MODELS_FILE } from "./provider/MagpieAuthorization.ts";
 
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 // Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
@@ -2529,3 +2530,77 @@ it.effect("publishes edits made before the restored settings watch is registered
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Magpie grant settings", (it) => {
+  it.effect("filters the persisted provider list on load and when the T3 Code grant changes", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const manifest = path.join(config.stateDir, MAGPIE_AUTHORIZED_MODELS_FILE);
+      const native = ProviderInstanceId.make("codex");
+      const carrier = ProviderInstanceId.make("magpie-codex");
+      const codearts = ProviderInstanceId.make("magpie-codearts");
+      const instance = (key: string) => ({
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        config: {
+          magpie: {
+            key,
+            port: 3425,
+            state: "ready",
+            autoSync: true,
+            models: [
+              {
+                id: key + "/sample",
+                name: "Sample",
+                image: false,
+                tools: false,
+                reasoningLevels: [],
+              },
+            ],
+          },
+        },
+      });
+      const writeGrant = (slugs: string[]) =>
+        fs.writeFileString(manifest, JSON.stringify({ models: slugs.map((slug) => ({ slug })) }));
+      yield* writeGrant(["codearts/sample", "codex/sample"]);
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          providerInstances: {
+            [native]: { driver: "codex", config: {} },
+            [codearts]: instance("codearts"),
+            [carrier]: instance("codex"),
+            magpie: {
+              driver: "claudeAgent",
+              config: {
+                launchArgs: '--settings \'{"ANTHROPIC_BASE_URL":"http://127.0.0.1:3425"}\'',
+              },
+            },
+          },
+        }),
+      );
+      const initial = yield* settings.getSettings;
+      assert.isDefined(initial.providerInstances[native]);
+      assert.isDefined(initial.providerInstances[carrier]);
+      assert.isUndefined(initial.providerInstances[ProviderInstanceId.make("magpie")]);
+
+      const changes = yield* settings.subscribeChanges;
+      yield* writeGrant(["codearts/sample"]);
+      yield* settings.reconcileMagpieInstances((current) => current);
+      const published = yield* Stream.runHead(changes);
+      assert.isUndefined(Option.getOrThrow(published).providerInstances[carrier]);
+      const after = yield* settings.getSettings;
+      const stored = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+      assert.isUndefined(after.providerInstances[carrier]);
+      assert.isUndefined(stored.providerInstances[carrier]);
+      assert.deepEqual(after.providerInstances[codearts], initial.providerInstances[codearts]);
+      assert.deepEqual(after.providerInstances[native], initial.providerInstances[native]);
+      assert.isFalse(
+        (yield* fs.readDirectory(config.stateDir)).some((file) => file.includes(".magpie-backup-")),
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+});
