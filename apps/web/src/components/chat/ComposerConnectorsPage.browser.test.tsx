@@ -43,8 +43,9 @@ it("searches and shows connector detail without fake tools", async () => {
     <ComposerConnectorsPage open onOpenChange={vi.fn()} connectors={[connector]} />,
   );
   await userEvent.type(page.getByPlaceholder("搜索连接器"), "示例");
-  await expect.element(page.getByText("示例连接器")).toBeVisible();
-  await expect.element(page.getByText("请选择连接器查看详情")).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "示例连接器" })).toBeVisible();
+  await expect.element(page.getByText("请选择连接器查看详情")).not.toBeInTheDocument();
+  await expect.element(page.getByText("工具")).toBeVisible();
   expect(page.getByText("连接成功").elements()).toHaveLength(0);
 });
 
