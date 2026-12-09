@@ -9,6 +9,7 @@ export const SkillLibrarySourceType = Schema.Literals([
   "git",
   "market",
   "agent-scan",
+  "created",
 ]);
 export type SkillLibrarySourceType = typeof SkillLibrarySourceType.Type;
 
@@ -56,6 +57,21 @@ export const SkillLibraryView = Schema.Struct({
   diagnostics: Schema.Array(Schema.String),
 });
 export type SkillLibraryView = typeof SkillLibraryView.Type;
+
+export const SkillCreateInput = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  instructions: Schema.String,
+  tags: Schema.Array(Schema.String),
+});
+export type SkillCreateInput = typeof SkillCreateInput.Type;
+
+export const SkillCreateResult = Schema.Struct({
+  ok: Schema.Boolean,
+  record: Schema.optional(SkillLibraryRecord),
+  error: Schema.optional(Schema.String),
+});
+export type SkillCreateResult = typeof SkillCreateResult.Type;
 
 export const SkillLibraryImportResult = Schema.Struct({
   ok: Schema.Boolean,
@@ -145,6 +161,8 @@ export const SkillMarketItem = Schema.Struct({
   installs: Schema.Number,
   installsYesterday: Schema.optional(Schema.Number),
   change: Schema.optional(Schema.Number),
+  isOfficial: Schema.optional(Schema.Boolean),
+  weeklyInstalls: Schema.optional(Schema.Array(Schema.Number)),
   installable: Schema.Boolean,
 });
 export type SkillMarketItem = typeof SkillMarketItem.Type;

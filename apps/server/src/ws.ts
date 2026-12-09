@@ -2749,6 +2749,10 @@ export const layerWsRpc = (
               createSkillLibraryService(cfg.baseDir).importFolder(input.sourcePath),
             ),
           ),
+        [WS_METHODS.skillsLibraryCreate]: (input) =>
+          Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
+            Effect.promise(() => createSkillLibraryService(cfg.baseDir).createFromText(input)),
+          ),
         [WS_METHODS.skillsLibraryDetail]: (input) =>
           Effect.flatMap(ServerConfig.ServerConfig, (cfg) =>
             Effect.promise(() => createSkillLibraryService(cfg.baseDir).detail(input.id)),

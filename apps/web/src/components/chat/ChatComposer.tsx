@@ -342,10 +342,11 @@ import { ComposerControlsBar } from "./ComposerControlsBar";
 import { ComposerExpertChip } from "./ComposerExpertChip";
 import { ComposerConnectorsManager } from "./ComposerConnectorsPage";
 import { ComposerExpertsPage } from "./ComposerExpertsPage";
+import { ManagementPage } from "../management/ManagementPage";
 import { ComposerExpertsPanel } from "./ComposerExpertsPanel";
 import { ComposerSkillsPanel } from "./ComposerSkillsPanel";
 import { ComposerSkillsPage } from "./ComposerSkillsPage";
-import { subscribeManagementPage } from "../../managementPageBus";
+import { subscribeManagementPage, type ManagementPageKind } from "../../managementPageBus";
 import { skillLibraryImport, skillLibraryQuery } from "../../state/skillLibrary";
 import { skillDeploymentRecordsQuery } from "../../state/skillDeployment";
 import { serverEnvironment } from "../../state/server";
@@ -598,14 +599,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [expertPageOpen, setExpertPageOpen] = useState(false);
   const [skillManagerOpen, setSkillManagerOpen] = useState(false);
   const [connectorPageOpen, setConnectorPageOpen] = useState(false);
+  const [managementPage, setManagementPage] = useState<ManagementPageKind | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the sidebar management menu bus.
   useEffect(
     () =>
       subscribeManagementPage((kind) => {
-        if (kind === "experts") setExpertPageOpen(true);
-        if (kind === "skills") setSkillManagerOpen(true);
-        if (kind === "connectors") setConnectorPageOpen(true);
+        setManagementPage(kind);
       }),
     [],
   );
@@ -4660,6 +4660,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </div>
       </div>
+      <ManagementPage
+        key={managementPage ?? "management-page-closed"}
+        open={managementPage !== null}
+        initialTab={managementPage ?? "experts"}
+        onOpenChange={(open) => {
+          if (!open) setManagementPage(null);
+        }}
+        environmentId={environmentId}
+        projectId={activeProjectId}
+        threadId={activeThreadId}
+        threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
+        onSetThreadToolOverrides={setSkillTaskOverridesStable}
+        expertState={expertState}
+        skills={selectedProviderSkills}
+        pickFolder={pickFolder}
+        pickSkillArchive={pickSkillArchive}
+        onSkillsChanged={refreshProviderSkillsStable}
+        recommendedConnectorIds={recommendedConnectorIds}
+      />
       <ComposerExpertsPage
         key={expertPageOpen ? "expert-page-open" : "expert-page-closed"}
         open={expertPageOpen}

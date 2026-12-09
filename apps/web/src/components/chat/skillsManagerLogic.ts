@@ -35,6 +35,7 @@ function driverKindForTarget(target: SkillDeploymentTarget): string {
 
 function sourceLabelForRecord(record: SkillLibraryRecord): string {
   if (record.sourceType === "market") return record.sourceLabel ?? "skills.sh";
+  if (record.sourceType === "created") return "研伴创建";
   if (record.sourceType === "git") return "Git";
   if (record.sourceType === "local-zip") return "本地 ZIP";
   if (record.sourceType === "agent-scan") {

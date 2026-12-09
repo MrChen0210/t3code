@@ -3,6 +3,8 @@ import type {
   SkillExistingImportInput,
   SkillExistingImportResult,
   SkillExistingScanInput,
+  SkillCreateInput,
+  SkillCreateResult,
   SkillExistingScanResult,
   SkillInstallSource,
   SkillLibraryImportResult,
@@ -39,6 +41,15 @@ export const skillLibraryImport = createEnvironmentRpcCommand(connectionAtomRunt
 }) as unknown as AtomCommand<
   { readonly environmentId: string; readonly input: { readonly sourcePath: string } },
   SkillLibraryImportResult,
+  unknown
+>;
+
+export const skillLibraryCreate = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:skills:library-create",
+  tag: WS_METHODS.skillsLibraryCreate as never,
+}) as unknown as AtomCommand<
+  { readonly environmentId: string; readonly input: SkillCreateInput },
+  SkillCreateResult,
   unknown
 >;
 

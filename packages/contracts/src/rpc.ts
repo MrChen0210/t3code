@@ -13,6 +13,8 @@ import {
   SkillExistingImportResult,
   SkillExistingScanInput,
   SkillExistingScanResult,
+  SkillCreateInput,
+  SkillCreateResult,
   SkillInstallSource,
   SkillLibraryDeleteResult,
   SkillLibraryDetailResult,
@@ -665,6 +667,7 @@ export const WS_METHODS = {
   expertsDeleteTeam: "server.expertsDeleteTeam",
   skillsLibraryList: "server.skillsLibraryList",
   skillsLibraryImport: "server.skillsLibraryImport",
+  skillsLibraryCreate: "server.skillsLibraryCreate",
   skillsDeploymentTargets: "server.skillsDeploymentTargets",
   skillsDeploymentRecords: "server.skillsDeploymentRecords",
   skillsDeploy: "server.skillsDeploy",
@@ -958,6 +961,10 @@ const WsSkillsLibraryListRpc = Rpc.make(WS_METHODS.skillsLibraryList, {
 const WsSkillsLibraryImportRpc = Rpc.make(WS_METHODS.skillsLibraryImport, {
   payload: Schema.Struct({ sourcePath: TrimmedNonEmptyString }),
   success: SkillLibraryImportResult,
+});
+const WsSkillsLibraryCreateRpc = Rpc.make(WS_METHODS.skillsLibraryCreate, {
+  payload: SkillCreateInput,
+  success: SkillCreateResult,
 });
 const WsSkillsDeploymentTargetsRpc = Rpc.make(WS_METHODS.skillsDeploymentTargets, {
   payload: Schema.Struct({}),
@@ -2986,6 +2993,7 @@ export const WsRpcGroupPart2Rpcs = [
   WsExpertsDeleteTeamRpc,
   WsSkillsLibraryListRpc,
   WsSkillsLibraryImportRpc,
+  WsSkillsLibraryCreateRpc,
   WsSkillsLibraryDetailRpc,
   WsSkillsLibraryDeleteRpc,
   WsSkillsUndeployRpc,
@@ -3384,6 +3392,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsExpertsClearTaskSelectionRpc,
   WsExpertsCreateTeamRpc,
   WsSkillsLibraryImportRpc,
+  WsSkillsLibraryCreateRpc,
   WsSkillsLibraryDetailRpc,
   WsMagpieImportRpc,
   WsProviderAuthStartRpc,

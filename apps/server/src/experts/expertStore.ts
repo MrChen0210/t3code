@@ -182,9 +182,18 @@ export function sanitizeStore(raw: unknown): { state: ExpertStoreState; diagnost
       continue;
     }
     const key = `${entry.kind}:${entry.id}`;
+    const count =
+      typeof entry.count === "number" && Number.isFinite(entry.count) && entry.count > 0
+        ? Math.floor(entry.count)
+        : undefined;
     const existing = recentMap.get(key);
     if (!existing || existing.usedAt < entry.usedAt) {
-      recentMap.set(key, { id: entry.id, kind: entry.kind, usedAt: entry.usedAt });
+      recentMap.set(key, {
+        id: entry.id,
+        kind: entry.kind,
+        usedAt: entry.usedAt,
+        ...(count === undefined ? {} : { count }),
+      });
     }
   }
   const recent = [...recentMap.values()]
@@ -313,8 +322,10 @@ export function setTaskSelection(
 
 export function recordRecent(state: ExpertStoreState, entry: ExpertRecentEntry): ExpertStoreState {
   const key = `${entry.kind}:${entry.id}`;
+  const previous = state.recent.find((current) => `${current.kind}:${current.id}` === key);
+  const count = (previous?.count ?? (previous === undefined ? 0 : 1)) + 1;
   const rest = state.recent.filter((current) => `${current.kind}:${current.id}` !== key);
-  const recent = [{ ...entry }, ...rest]
+  const recent = [{ ...entry, count }, ...rest]
     .sort((a, b) => (a.usedAt < b.usedAt ? 1 : -1))
     .slice(0, RECENT_CAP);
   return { ...state, recent };
