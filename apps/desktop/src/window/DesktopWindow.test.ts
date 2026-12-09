@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -12,23 +13,53 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
-vi.mock("electron", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("electron")>()),
-  session: {
-    fromPartition: vi.fn(() => ({
-      getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
-      setPermissionRequestHandler: vi.fn(),
-      setUserAgent: vi.fn(),
-    })),
-  },
-  screen: {
-    getAllDisplays: vi.fn(() => [
-      {
-        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
-      },
-    ]),
-  },
+const electronMock = vi.hoisted(() => ({
+  trayCreatedCount: 0,
+  trayToolTips: [] as string[],
 }));
+
+vi.mock("electron", async (importOriginal) => {
+  class MockTray {
+    constructor(_icon: unknown) {
+      electronMock.trayCreatedCount += 1;
+    }
+
+    setToolTip(text: string): void {
+      electronMock.trayToolTips.push(text);
+    }
+
+    setContextMenu(): void {}
+
+    on(): void {}
+
+    destroy(): void {}
+  }
+
+  return {
+    ...(await importOriginal<typeof import("electron")>()),
+    Tray: MockTray,
+    nativeImage: {
+      createEmpty: vi.fn(() => ({})),
+    },
+    Menu: {
+      buildFromTemplate: vi.fn(() => ({})),
+    },
+    session: {
+      fromPartition: vi.fn(() => ({
+        getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
+        setPermissionRequestHandler: vi.fn(),
+        setUserAgent: vi.fn(),
+      })),
+    },
+    screen: {
+      getAllDisplays: vi.fn(() => [
+        {
+          bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+        },
+      ]),
+    },
+  };
+});
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
@@ -474,6 +505,24 @@ describe("DesktopWindow", () => {
       }),
   );
 
+  it.effect("shows the system tray icon as soon as the main window is created", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const trayCountBefore = electronMock.trayCreatedCount;
+      const toolTipCountBefore = electronMock.trayToolTips.length;
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.createMain;
+      }).pipe(Effect.provide(layerTest({ window: fakeWindow.window, createCount, mainWindow })));
+
+      assert.equal(electronMock.trayCreatedCount, trayCountBefore + 1);
+      assert.deepEqual(electronMock.trayToolTips.slice(toolTipCountBefore), ["研伴"]);
+    }),
+  );
+
   it.effect.each(["renderer", "backend"] as const)(
     "reveals the painted boot shell when %s becomes ready first",
     (first) =>
@@ -855,7 +904,7 @@ describe("DesktopWindow", () => {
           assert.equal(webPreferences.zoomMode, "isolated");
           assert.equal(
             webPreferences.preload,
-            "/repo/apps/desktop/dist-electron/preview-pick-preload.cjs",
+            NodePath.join(environmentInput.dirname, "preview-pick-preload.cjs"),
           );
         }).pipe(Effect.provide(layer));
       }),
