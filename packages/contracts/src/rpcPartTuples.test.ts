@@ -81,6 +81,7 @@ const expectedTags = [
   "server.logoutAcpRegistry",
   "muse.status",
   "muse.configure",
+  "muse.activity",
   "server.magpiePreview",
   "server.magpieImport",
   "server.expertsList",
@@ -101,8 +102,21 @@ const expectedTags = [
   "server.skillsDeploymentTargets",
   "server.skillsDeploymentRecords",
   "server.skillsDeploy",
+  "server.skillsLibraryScan",
+  "server.skillsLibraryInstall",
+  "server.skillsLibraryScanExisting",
+  "server.skillsLibraryImportExisting",
+  "server.skillsMarketList",
+  "server.skillsLibraryCheckUpdates",
+  "server.skillsLibraryUpdateAll",
   "server.refreshProviders",
   "server.getProviderRuntimeModeLimits",
+  "tools.agentMcpServers",
+  "mcpGateway.servers",
+  "mcpGateway.serverIcons",
+  "mcpGateway.signIn.start",
+  "mcpGateway.signIn.complete",
+  "mcpGateway.signOut",
   "mcpApps.callTool",
   "mcpApps.toolInfo",
   "mcpApps.updateModelContext",
@@ -161,6 +175,7 @@ const expectedTags = [
   "server.getProcessResourceHistory",
   "server.getResourceTelemetryHistory",
   "server.getUsageSummary",
+  "server.getUsageAggregate",
   "server.refreshUsageRates",
   "server.retryResourceTelemetry",
   "server.checkOtlpEndpoint",
@@ -244,6 +259,11 @@ const expectedTags = [
   "agentSessions.import",
   "assets.createUrl",
   "assets.persistChatAttachments",
+  "mcpGateway.servers",
+  "mcpGateway.serverIcons",
+  "mcpGateway.signIn.start",
+  "mcpGateway.signIn.complete",
+  "mcpGateway.signOut",
   "subscribeVcsBranch",
   "vcs.refreshBranch",
   "subscribeVcsStatus",
@@ -301,15 +321,15 @@ const expectedTags = [
 ] as const;
 
 describe("static RPC part tuples", () => {
-  it("keeps 75/74/74/74 order and exact handler keys", () => {
+  it("keeps 71/85/75/79 order and exact handler keys", () => {
     const parts = [
       WsRpcGroupPart1Rpcs,
       WsRpcGroupPart2Rpcs,
       WsRpcGroupPart3Rpcs,
       WsRpcGroupPart4Rpcs,
     ];
-    expect(parts.map((part) => part.length)).toEqual([75, 74, 74, 74]);
+    expect(parts.map((part) => part.length)).toEqual([71, 85, 75, 79]);
     expect(parts.flat().map((rpc) => rpc._tag)).toEqual([...expectedTags]);
-    expect(new Set(parts.flat().map((rpc) => rpc._tag)).size).toBe(297);
+    expect(new Set(parts.flat().map((rpc) => rpc._tag)).size).toBe(305);
   });
 });
