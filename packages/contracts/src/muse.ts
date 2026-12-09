@@ -2,6 +2,25 @@ import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
+/** A failure category a person can act on, instead of a generic listener error. */
+export const MuseControllerFailureKind = Schema.Literals([
+  /** The bound address did not answer the controller's own health probe. */
+  "notReached",
+  /** The request reached the server but its Ed25519 signature was missing or invalid. */
+  "signature",
+  /** Another process owns the configured port. */
+  "portInUse",
+  /** The Tailscale address changed and the listener was rebound. */
+  "addressChanged",
+  /** The controller could not bind its listener for another reason. */
+  "binding",
+  /** A request reached the controller and was rejected. */
+  "request",
+  /** The controller failed while handling a request. */
+  "internal",
+]);
+export type MuseControllerFailureKind = typeof MuseControllerFailureKind.Type;
+
 /**
  * The Muse controller is a private HTTP entrypoint that lets the cloud Muse personal
  * assistant drive T3 Code. It never appears as a provider and never runs models itself.
@@ -16,6 +35,22 @@ export const MuseControllerStatus = Schema.Struct({
   publicKeyFingerprint: Schema.String,
   /** ISO timestamp of the most recent controller request, if any this session. */
   lastCallAt: Schema.optional(Schema.String),
+  /** ISO timestamp of the most recent successful signed controller request. */
+  lastSuccessAt: Schema.optional(Schema.String),
+  /** ISO timestamp of the most recent failed controller request or health check. */
+  lastFailureAt: Schema.optional(Schema.String),
+  lastFailureKind: Schema.optional(MuseControllerFailureKind),
+  lastFailureMessage: Schema.optional(Schema.String),
+  /** Result of the controller's own loopback health probe; absent before the first check. */
+  reachable: Schema.optional(Schema.Boolean),
+  healthCheckedAt: Schema.optional(Schema.String),
+  healthError: Schema.optional(Schema.String),
+  /** ISO timestamp of a successful rebind after a failed health check. */
+  recoveredAt: Schema.optional(Schema.String),
+  /** Set when the bound Tailscale address changed and was rebound automatically. */
+  addressChangedFrom: Schema.optional(Schema.String),
+  /** Set when the configured port changed; Muse must target the new port. */
+  portChangedFrom: Schema.optional(Schema.Number),
   /** Why the listener could not start, such as a missing Tailscale address. */
   error: Schema.optional(Schema.String),
 });

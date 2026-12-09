@@ -1,11 +1,13 @@
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
+  type MuseControllerFailureKind,
   type MuseControllerStatus,
 } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { T, useGT } from "gt-react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { serverEnvironment } from "~/state/server";
 import { readEnvironmentScope } from "~/state/session";
@@ -42,13 +44,17 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
       setError(gt`Could not read the Muse controller status.`);
     }
   }
+  const refreshStatusStable = useStableCallback(refreshStatus);
 
-  // Initial status only; every later refresh follows a user action.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the host controller state at mount
+  // Poll the real listener health, so a socket that died after enabling does not stay green.
   useEffect(() => {
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies react/set-state-in-effect -- reads the controller once at mount
-    void refreshStatus();
-  }, [environmentId]);
+    // oxlint-disable-next-line react/set-state-in-effect -- mirrors the host controller state
+    void refreshStatusStable();
+    const timer = window.setInterval(() => {
+      void refreshStatusStable();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [environmentId, refreshStatusStable]);
 
   async function configure(input: { readonly enabled: boolean; readonly publicKeyX?: string }) {
     setBusy(true);
@@ -65,6 +71,26 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
   }
 
   const enabled = status?.enabled === true;
+  const failureKindLabel = (kind: MuseControllerFailureKind | undefined): string | null => {
+    switch (kind) {
+      case "notReached":
+        return gt`Request did not reach the controller`;
+      case "signature":
+        return gt`Signature check failed`;
+      case "portInUse":
+        return gt`Port already in use`;
+      case "addressChanged":
+        return gt`Tailscale address changed`;
+      case "binding":
+        return gt`Listener bind failed`;
+      case "request":
+        return gt`Request rejected`;
+      case "internal":
+        return gt`Controller internal error`;
+      default:
+        return null;
+    }
+  };
 
   return (
     <section aria-labelledby="muse-controller-heading" className="space-y-3">
@@ -102,6 +128,32 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
                 <T>Not listening</T>
               )}
             </Badge>
+            {enabled ? (
+              <Badge
+                size="sm"
+                variant={
+                  status.listening
+                    ? status.reachable === false
+                      ? "warning"
+                      : status.reachable === true
+                        ? "success"
+                        : "outline"
+                    : "outline"
+                }
+              >
+                {status.listening ? (
+                  status.reachable === false ? (
+                    <T>Unreachable</T>
+                  ) : status.reachable === true ? (
+                    <T>Reachable</T>
+                  ) : (
+                    <T>Awaiting self-check</T>
+                  )
+                ) : (
+                  <T>Offline</T>
+                )}
+              </Badge>
+            ) : null}
             <Badge size="sm" variant="secondary">
               <T>Full access</T>
             </Badge>
@@ -139,7 +191,60 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
             </dt>
             <dd>{status?.lastCallAt ?? gt`Never`}</dd>
           </div>
+          <div className="flex gap-2">
+            <dt>
+              <T>Last successful call</T>
+            </dt>
+            <dd data-testid="muse-last-success">{status?.lastSuccessAt ?? gt`Never`}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt>
+              <T>Last failed call</T>
+            </dt>
+            <dd data-testid="muse-last-failure">{status?.lastFailureAt ?? gt`Never`}</dd>
+          </div>
+          {status?.lastFailureKind ? (
+            <div className="flex min-w-0 gap-2 sm:col-span-2">
+              <dt>
+                <T>Last failure reason</T>
+              </dt>
+              <dd data-testid="muse-last-failure-kind" className="min-w-0">
+                {failureKindLabel(status.lastFailureKind) ?? status.lastFailureKind}
+                {status.lastFailureMessage ? ` ? ${status.lastFailureMessage}` : null}
+              </dd>
+            </div>
+          ) : null}
+          <div className="flex gap-2">
+            <dt>
+              <T>Self-check</T>
+            </dt>
+            <dd data-testid="muse-health">
+              {status?.listening
+                ? status.reachable === false
+                  ? gt`Unreachable`
+                  : status.reachable === true
+                    ? gt`Reachable`
+                    : gt`Awaiting self-check`
+                : gt`Not listening`}
+              {status?.healthCheckedAt ? ` ? ${status.healthCheckedAt}` : null}
+            </dd>
+          </div>
         </dl>
+        {status?.addressChangedFrom ? (
+          <p role="status" className="mt-2 text-xs text-warning-foreground">
+            {gt`The Tailscale address changed from ${status.addressChangedFrom} to ${status.address ?? "?"}; the controller rebound automatically.`}
+          </p>
+        ) : null}
+        {status?.portChangedFrom !== undefined ? (
+          <p role="status" className="mt-2 text-xs text-warning-foreground">
+            {gt`The port changed from ${status.portChangedFrom} to ${status.port}. Update Muse's target address before retrying.`}
+          </p>
+        ) : null}
+        {status?.healthError ? (
+          <p role="alert" className="mt-2 text-xs text-destructive">
+            {status.healthError}
+          </p>
+        ) : null}
         {error ? (
           <p role="alert" className="mt-2 text-xs text-destructive">
             {error.includes("No Tailscale")
@@ -150,6 +255,13 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
                 : gt`Muse controller failed to start: ${{ message: error }}`}
           </p>
         ) : null}
+        <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+          <T>
+            If Muse reports an empty response while this card says Listening, check that the Muse
+            client opens a Tailscale CONNECT tunnel before sending the request. Sending the full
+            URL straight to the proxy can return an empty response without reaching T3.
+          </T>
+        </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button
             size="sm"

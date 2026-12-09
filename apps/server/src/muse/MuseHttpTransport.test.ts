@@ -41,6 +41,8 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
       visible: true,
       previousModelSelection: { instanceId: "codex", model: "gpt" } as never,
       modelSelection: { instanceId: input.providerInstanceId, model: input.model } as never,
+      appliesTo: "immediate",
+      switchedRunIds: [],
       messageSent: input.message !== undefined,
       run: progress.run,
       messageCount: 0,
@@ -94,8 +96,10 @@ async function startServer(input: {
   readonly bodyReadTimeoutMs?: number;
   readonly beginCall?: MuseHttpTransportDeps["beginCall"];
   readonly audits?: Array<Record<string, unknown>>;
+  readonly finishes?: Array<{ readonly status: number; readonly body: unknown }>;
 }) {
   const audits = input.audits ?? [];
+  const finishes = input.finishes ?? [];
   let port = 0;
   const server = createMuseHttpServer({
     gateway: input.gateway ?? gateway(),
@@ -108,6 +112,9 @@ async function startServer(input: {
       audits.push(line);
     },
     beginCall: input.beginCall ?? (() => true),
+    finishCall: (outcome) => {
+      finishes.push(outcome);
+    },
     bodyReadTimeoutMs: input.bodyReadTimeoutMs ?? 200,
   });
   servers.push(server);
@@ -115,7 +122,7 @@ async function startServer(input: {
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("Server has no port");
   port = address.port;
-  return { origin: `http://127.0.0.1:${port}`, port, audits };
+  return { origin: `http://127.0.0.1:${port}`, port, audits, finishes };
 }
 
 function rawRequest(port: number, payload: string, timeoutMs = 2_000): Promise<string> {
@@ -155,6 +162,21 @@ describe("Muse raw HTTP transport", () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
     expect(audits.some((line) => line.action === "http" && line.status === 401)).toBe(true);
+  });
+
+  it("reports successful and failed call outcomes without request bodies", async () => {
+    const finishes: Array<{ readonly status: number; readonly body: unknown }> = [];
+    const { origin } = await startServer({ finishes });
+
+    const unauthorized = await fetch(`${origin}/muse/v1/capabilities`);
+    expect(unauthorized.status).toBe(401);
+    const authorized = await fetch(`${origin}/muse/v1/capabilities`, {
+      headers: sign({ method: "GET", path: "/muse/v1/capabilities" }),
+    });
+    expect(authorized.status).toBe(200);
+
+    expect(finishes.map((outcome) => outcome.status)).toEqual([401, 200]);
+    expect(JSON.stringify(finishes)).not.toContain("secret");
   });
 
   it("handles signed GET and POST requests with JSON", async () => {

@@ -48,6 +48,7 @@ import {
   MUSE_MAX_CALLS_PER_MINUTE,
   MUSE_PATH_PREFIX,
   type MuseControllerConfig,
+  type MuseControllerFailureKind,
   type MuseGateway,
   MuseGatewayError,
   museFingerprint,
@@ -99,6 +100,38 @@ export function isTailscaleIpv4(address: string): boolean {
 }
 
 /** Audit records carry only routing and outcome fields — never prompts, files or credentials. */
+const MUSE_HEALTH_PROBE_TIMEOUT_MS = 1_500;
+
+/** A loopback probe through the bound Tailscale address, so a dead socket is not reported as up. */
+export function probeMuseHealth(address: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const request = NodeHttp.get(
+      {
+        host: address,
+        port,
+        path: `${MUSE_PATH_PREFIX}/health`,
+        timeout: MUSE_HEALTH_PROBE_TIMEOUT_MS,
+        headers: { connection: "close" },
+      },
+      (response) => {
+        response.resume();
+        finish(response.statusCode === 200);
+      },
+    );
+    request.on("timeout", () => {
+      request.destroy();
+      finish(false);
+    });
+    request.on("error", () => finish(false));
+  });
+}
+
 export function redactAuditLine(
   line: Record<string, unknown>,
   nowIso: string,
@@ -814,12 +847,16 @@ export interface MuseControllerCoreDeps {
   readonly bodyReadTimeoutMs?: number;
   readonly pickAddress?: () => string | undefined;
   readonly now?: () => number;
-  /** Test seams: replace the real Tailscale listener bind/unbind. */
+  /** Test seams: replace the real Tailscale listener bind/unbind and health probe. */
   readonly bind?: (address: string, port: number) => Promise<void>;
   readonly unbind?: () => Promise<void>;
+  readonly probe?: (address: string, port: number) => Promise<boolean>;
+  /** Zero disables the periodic self-check; tests call checkHealth directly. */
+  readonly selfCheckIntervalMs?: number;
 }
 
 export interface MuseControllerRuntime extends MuseControllerService {
+  readonly checkHealth: () => Promise<void>;
   readonly shutdown: () => Promise<void>;
 }
 
@@ -848,6 +885,16 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     publicKeyX: persisted.publicKeyX,
     address: undefined as string | undefined,
     lastCallAt: undefined as string | undefined,
+    lastSuccessAt: undefined as string | undefined,
+    lastFailureAt: undefined as string | undefined,
+    lastFailureKind: undefined as MuseControllerFailureKind | undefined,
+    lastFailureMessage: undefined as string | undefined,
+    reachable: undefined as boolean | undefined,
+    healthCheckedAt: undefined as string | undefined,
+    healthError: undefined as string | undefined,
+    recoveredAt: undefined as string | undefined,
+    addressChangedFrom: undefined as string | undefined,
+    portChangedFrom: undefined as number | undefined,
     error: undefined as string | undefined,
   };
   const seenNonces = new Map<string, number>();
@@ -856,6 +903,8 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
 
   let server: NodeHttp.Server | null = null;
   let pendingStart: Promise<void> | null = null;
+  let consecutiveProbeFailures = 0;
+  let selfCheckTimer: ReturnType<typeof setInterval> | null = null;
 
   function readPersisted(): PersistedConfig {
     try {
@@ -915,6 +964,13 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
         listening: state.listening,
         port: state.port,
         ...(state.address === undefined ? {} : { address: state.address }),
+        ...(state.lastCallAt === undefined ? {} : { lastCallAt: state.lastCallAt }),
+        ...(state.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt }),
+        ...(state.lastFailureAt === undefined ? {} : { lastFailureAt: state.lastFailureAt }),
+        ...(state.lastFailureKind === undefined ? {} : { lastFailureKind: state.lastFailureKind }),
+        ...(state.reachable === undefined ? {} : { reachable: state.reachable }),
+        ...(state.healthCheckedAt === undefined ? {} : { healthCheckedAt: state.healthCheckedAt }),
+        ...(state.recoveredAt === undefined ? {} : { recoveredAt: state.recoveredAt }),
       }),
       now,
       seenNonces,
@@ -931,6 +987,25 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
         callTimestamps.push(nowMs);
         return true;
       },
+      finishCall: ({ status, body }) => {
+        // @effect-diagnostics-next-line globalDate:off - renders the injected clock.
+        const at = new Date(now()).toISOString();
+        if (status < 400) {
+          state.lastSuccessAt = at;
+          return;
+        }
+        state.lastFailureAt = at;
+        state.lastFailureKind =
+          status === 401 ? "signature" : status >= 500 ? "internal" : "request";
+        const record =
+          typeof body === "object" && body !== null
+            ? (body as { readonly error?: { readonly message?: unknown } }).error
+            : undefined;
+        state.lastFailureMessage =
+          typeof record?.message === "string" && record.message.length > 0
+            ? record.message.slice(0, 300)
+            : `HTTP ${status}`;
+      },
     });
 
   const defaultBind = async (address: string, port: number): Promise<void> => {
@@ -946,6 +1021,23 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     }
     const activeServer = createTransportServer();
     server = activeServer;
+    // The socket can die after a successful listen (Tailscale restart, OS sleep). Clear the
+    // reported state and let the self-check rebind instead of claiming we are still listening.
+    activeServer.on("close", () => {
+      if (server !== activeServer) return;
+      state.listening = false;
+      state.address = undefined;
+      state.reachable = false;
+    });
+    activeServer.on("error", (cause) => {
+      if (server !== activeServer) return;
+      state.listening = false;
+      state.address = undefined;
+      state.reachable = false;
+      state.lastFailureAt = new Date(now()).toISOString();
+      state.lastFailureKind = "binding";
+      state.lastFailureMessage = errorText(cause).slice(0, 300);
+    });
     try {
       await new Promise<void>((resolve, reject) => {
         const onError = (cause: Error) => {
@@ -1007,10 +1099,21 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
         state.address = address;
         state.listening = true;
         state.error = undefined;
+        // The next self-check decides reachability; do not claim health from bind alone.
+        state.reachable = undefined;
+        state.healthError = undefined;
       } catch (cause) {
         state.listening = false;
         state.address = undefined;
+        state.reachable = false;
         state.error = errorText(cause);
+        state.lastFailureAt = new Date(now()).toISOString();
+        state.lastFailureKind =
+          errorText(cause).toLowerCase().includes("eaddrinuse") ||
+          errorText(cause).toLowerCase().includes("address already in use")
+            ? "portInUse"
+            : "binding";
+        state.lastFailureMessage = errorText(cause).slice(0, 300);
       }
     })();
     try {
@@ -1023,6 +1126,7 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
   const stop = async (): Promise<void> => {
     if (!state.listening) {
       state.address = undefined;
+      state.reachable = false;
       return;
     }
     try {
@@ -1032,6 +1136,62 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     }
     state.listening = false;
     state.address = undefined;
+    state.reachable = false;
+    state.healthError = undefined;
+  };
+
+  const checkHealth = async (): Promise<void> => {
+    if (!state.enabled) return;
+    // @effect-diagnostics-next-line globalDate:off - renders the injected clock.
+    const checkedAt = new Date(now()).toISOString();
+    state.healthCheckedAt = checkedAt;
+    const expectedAddress = (deps.pickAddress ?? pickTailscaleAddress)();
+    if (expectedAddress === undefined || !isTailscaleIpv4(expectedAddress)) {
+      state.reachable = false;
+      state.healthError =
+        "No Tailscale (100.64.0.0/10) IPv4 address is available; refusing to bind a non-Tailscale address.";
+      state.lastFailureAt = checkedAt;
+      state.lastFailureKind = "notReached";
+      state.lastFailureMessage = state.healthError;
+      if (state.listening) await stop();
+      return;
+    }
+    if (state.address !== undefined && state.address !== expectedAddress) {
+      const previousAddress = state.address;
+      state.addressChangedFrom = previousAddress;
+      state.lastFailureAt = checkedAt;
+      state.lastFailureKind = "addressChanged";
+      state.lastFailureMessage = `Tailscale address changed from ${previousAddress} to ${expectedAddress}; rebinding.`;
+      await stop();
+      await start();
+      return;
+    }
+    if (!state.listening) {
+      await start();
+      return;
+    }
+    const reachable = await (deps.probe ?? probeMuseHealth)(expectedAddress, state.port);
+    state.reachable = reachable;
+    if (reachable) {
+      consecutiveProbeFailures = 0;
+      state.healthError = undefined;
+      return;
+    }
+    consecutiveProbeFailures += 1;
+    state.healthError = `Self-check could not reach http://${expectedAddress}:${state.port}${MUSE_PATH_PREFIX}/health.`;
+    state.lastFailureAt = checkedAt;
+    state.lastFailureKind = "notReached";
+    state.lastFailureMessage = state.healthError;
+    if (consecutiveProbeFailures >= 2) {
+      // Two failures in a row: treat the listener as dead and rebind it once.
+      consecutiveProbeFailures = 0;
+      await stop();
+      await start();
+      if (state.listening) {
+        // @effect-diagnostics-next-line globalDate:off - renders the injected clock.
+        state.recoveredAt = new Date(now()).toISOString();
+      }
+    }
   };
 
   const buildStatus = (): MuseControllerStatus => {
@@ -1045,13 +1205,29 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     };
     if (state.address !== undefined) status.address = state.address;
     if (state.lastCallAt !== undefined) status.lastCallAt = state.lastCallAt;
+    if (state.lastSuccessAt !== undefined) status.lastSuccessAt = state.lastSuccessAt;
+    if (state.lastFailureAt !== undefined) status.lastFailureAt = state.lastFailureAt;
+    if (state.lastFailureKind !== undefined) status.lastFailureKind = state.lastFailureKind;
+    if (state.lastFailureMessage !== undefined)
+      status.lastFailureMessage = state.lastFailureMessage;
+    if (state.reachable !== undefined) status.reachable = state.reachable;
+    if (state.healthCheckedAt !== undefined) status.healthCheckedAt = state.healthCheckedAt;
+    if (state.healthError !== undefined) status.healthError = state.healthError;
+    if (state.recoveredAt !== undefined) status.recoveredAt = state.recoveredAt;
+    if (state.addressChangedFrom !== undefined)
+      status.addressChangedFrom = state.addressChangedFrom;
+    if (state.portChangedFrom !== undefined) status.portChangedFrom = state.portChangedFrom;
     if (state.error !== undefined) status.error = state.error;
     return status;
   };
 
   const applyConfigure = async (input: MuseConfigureInput): Promise<MuseControllerStatus> => {
     try {
-      if (input.port !== undefined) state.port = clampMusePort(input.port);
+      if (input.port !== undefined) {
+        const nextPort = clampMusePort(input.port);
+        if (nextPort !== state.port) state.portChangedFrom = state.port;
+        state.port = nextPort;
+      }
       if (input.publicKeyX !== undefined && input.publicKeyX.trim().length > 0) {
         state.publicKeyX = input.publicKeyX.trim();
       }
@@ -1073,6 +1249,7 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
   const applyReload = async (): Promise<MuseControllerStatus> => {
     try {
       const latest = readPersisted();
+      if (latest.port !== state.port) state.portChangedFrom = state.port;
       state.port = latest.port;
       state.publicKeyX = latest.publicKeyX;
       state.enabled = latest.enabled;
@@ -1092,15 +1269,35 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     void start().catch((cause) => {
       state.listening = false;
       state.address = undefined;
+      state.reachable = false;
       state.error = errorText(cause);
+      state.lastFailureAt = new Date(now()).toISOString();
+      state.lastFailureKind = "binding";
+      state.lastFailureMessage = errorText(cause).slice(0, 300);
     });
+  }
+
+  const selfCheckIntervalMs = deps.selfCheckIntervalMs ?? 15_000;
+  if (selfCheckIntervalMs > 0) {
+    // @effect-diagnostics-next-line globalTimers:off - periodic self-check of the controller listener.
+    selfCheckTimer = setInterval(() => {
+      void checkHealth();
+    }, selfCheckIntervalMs);
+    selfCheckTimer.unref?.();
   }
 
   return {
     status: () => Effect.sync(buildStatus),
     configure: (input) => Effect.promise(() => applyConfigure(input)),
     reload: () => Effect.promise(applyReload),
-    shutdown: () => stop(),
+    checkHealth,
+    shutdown: async () => {
+      if (selfCheckTimer !== null) {
+        clearInterval(selfCheckTimer);
+        selfCheckTimer = null;
+      }
+      await stop();
+    },
   };
 }
 
@@ -1114,6 +1311,13 @@ export interface MuseHttpTransportDeps {
     readonly listening: boolean;
     readonly port: number;
     readonly address?: string;
+    readonly lastCallAt?: string;
+    readonly lastSuccessAt?: string;
+    readonly lastFailureAt?: string;
+    readonly lastFailureKind?: MuseControllerFailureKind;
+    readonly reachable?: boolean;
+    readonly healthCheckedAt?: string;
+    readonly recoveredAt?: string;
   };
   readonly now: () => number;
   readonly seenNonces: Map<string, number>;
@@ -1121,6 +1325,8 @@ export interface MuseHttpTransportDeps {
   readonly audit: (line: Record<string, unknown>) => Promise<void>;
   /** Reserves a rate-limit slot and records that a request arrived, before its body is read. */
   readonly beginCall: (nowMs: number) => boolean;
+  /** Records the final outcome of a signed request, without its body or credentials. */
+  readonly finishCall: (input: { readonly status: number; readonly body: unknown }) => void;
   readonly bodyReadTimeoutMs?: number | undefined;
 }
 
@@ -1238,6 +1444,10 @@ function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestLis
             429,
             jsonError("rateLimited", "Too many Muse controller requests; retry after a minute."),
           );
+          deps.finishCall({
+            status: 429,
+            body: jsonError("rateLimited", "Too many Muse controller requests; retry after a minute."),
+          });
           await deps.audit({
             action: "http",
             method: request.method ?? "GET",
@@ -1254,6 +1464,7 @@ function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestLis
         );
         if (!body.ok) {
           respondJson(response, body.status, jsonError(body.code, body.message));
+          deps.finishCall({ status: body.status, body: jsonError(body.code, body.message) });
           await deps.audit({
             action: "http",
             method: request.method ?? "GET",
@@ -1283,6 +1494,7 @@ function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestLis
           audit: deps.audit,
         });
         respondJson(response, result.status, result.body);
+        deps.finishCall({ status: result.status, body: result.body });
         await deps.audit({
           action: "http",
           method: request.method ?? "GET",
@@ -1296,6 +1508,10 @@ function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestLis
           500,
           jsonError("requestFailed", "The Muse controller request failed."),
         );
+        deps.finishCall({
+          status: 500,
+          body: jsonError("requestFailed", "The Muse controller request failed."),
+        });
         await deps.audit({
           action: "http",
           method: request.method ?? "GET",

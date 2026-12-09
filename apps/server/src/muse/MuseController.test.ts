@@ -372,6 +372,106 @@ describe("MuseController listener binding", () => {
     expect(disabled).toMatchObject({ enabled: false, listening: false });
     expect(disabled.address).toBeUndefined();
   });
+
+  it("detects two consecutive failed health probes and rebinds the listener", async () => {
+    const bound: Array<{ address: string; port: number }> = [];
+    let probes = 0;
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind: async (address, port) => {
+        bound.push({ address, port });
+      },
+      unbind: async () => undefined,
+      probe: async () => {
+        probes += 1;
+        return probes > 2;
+      },
+      selfCheckIntervalMs: 0,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    await Effect.runPromise(core.configure({ enabled: true }));
+    await core.checkHealth();
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    expect(await Effect.runPromise(core.status())).toMatchObject({ reachable: false });
+    await core.checkHealth();
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const recovered = await Effect.runPromise(core.status());
+    expect(bound).toHaveLength(2);
+    expect(recovered.recoveredAt).toBeDefined();
+    await core.checkHealth();
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    expect(await Effect.runPromise(core.status())).toMatchObject({ reachable: true });
+    await core.shutdown();
+  });
+
+  it("rebinds the listener when the Tailscale address changes", async () => {
+    let address = "100.101.2.3";
+    const bound: Array<{ address: string; port: number }> = [];
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => address,
+      bind: async (nextAddress, port) => {
+        bound.push({ address: nextAddress, port });
+      },
+      unbind: async () => undefined,
+      probe: async () => true,
+      selfCheckIntervalMs: 0,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    await Effect.runPromise(core.configure({ enabled: true }));
+    address = "100.101.2.4";
+    await core.checkHealth();
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.status());
+    expect(bound.map((entry) => entry.address)).toEqual(["100.101.2.3", "100.101.2.4"]);
+    expect(status).toMatchObject({
+      address: "100.101.2.4",
+      addressChangedFrom: "100.101.2.3",
+      listening: true,
+    });
+    await core.shutdown();
+  });
+
+  it("reports a port conflict as a distinct failure kind", async () => {
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind: async () => {
+        const cause = new Error("listen EADDRINUSE: address already in use");
+        (cause as Error & { code?: string }).code = "EADDRINUSE";
+        throw cause;
+      },
+      selfCheckIntervalMs: 0,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.configure({ enabled: true }));
+    expect(status).toMatchObject({
+      listening: false,
+      lastFailureKind: "portInUse",
+    });
+    expect(status.lastFailureMessage).toContain("EADDRINUSE");
+  });
+
+  it("shows a port change so Muse can update its target", async () => {
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind: async () => undefined,
+      unbind: async () => undefined,
+      selfCheckIntervalMs: 0,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    await Effect.runPromise(core.configure({ enabled: true, port: 3426 }));
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.configure({ enabled: true, port: 3500 }));
+    expect(status).toMatchObject({ port: 3500, portChangedFrom: 3426 });
+    await core.shutdown();
+  });
 });
 
 describe("MuseController persisted enabled preference", () => {

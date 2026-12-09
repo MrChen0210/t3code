@@ -175,6 +175,15 @@ export interface MuseControllerConfig {
   readonly publicKeyX: string;
 }
 
+export type MuseControllerFailureKind =
+  | "notReached"
+  | "signature"
+  | "portInUse"
+  | "addressChanged"
+  | "binding"
+  | "request"
+  | "internal";
+
 export interface MuseControllerStatus {
   readonly enabled: boolean;
   readonly listening: boolean;
@@ -182,6 +191,16 @@ export interface MuseControllerStatus {
   readonly address?: string;
   readonly publicKeyFingerprint: string;
   readonly lastCallAt?: string;
+  readonly lastSuccessAt?: string;
+  readonly lastFailureAt?: string;
+  readonly lastFailureKind?: MuseControllerFailureKind;
+  readonly lastFailureMessage?: string;
+  readonly reachable?: boolean;
+  readonly healthCheckedAt?: string;
+  readonly healthError?: string;
+  readonly recoveredAt?: string;
+  readonly addressChangedFrom?: string;
+  readonly portChangedFrom?: number;
   readonly error?: string;
 }
 
