@@ -2,6 +2,8 @@ import * as NodeOS from "node:os";
 
 import type {
   ChatAttachment,
+  MuseActivityResult,
+  MuseThreadListResult,
   ModelSelection,
   ProviderInteractionMode,
   ProviderOptionDescriptor,
@@ -39,6 +41,22 @@ export const MUSE_COMMANDS: ReadonlyArray<MuseControllerCommand> = [
     path: "/muse/v1/capabilities",
     usage: "capabilities",
     description: "List projects, provider instances, models, option descriptors and commands.",
+  },
+  {
+    name: "threads",
+    method: "GET",
+    path: "/muse/v1/threads",
+    usage: "threads",
+    description:
+      "List every project and thread with title, project, model, run status, visibility, archive/deletion state and last activity.",
+  },
+  {
+    name: "activity",
+    method: "GET",
+    path: "/muse/v1/activity",
+    usage: "activity [--limit N] [--since ISO]",
+    description:
+      "List recent user and Muse controller operations as metadata-only records; never includes message text.",
   },
   {
     name: "create-thread",
@@ -145,6 +163,11 @@ export interface MuseSwitchModelResult {
 
 export interface MuseGateway {
   readonly capabilities: () => Promise<MuseCapabilities>;
+  readonly listThreads: () => Promise<MuseThreadListResult>;
+  readonly listActivity: (input?: {
+    readonly limit?: number | undefined;
+    readonly since?: string | undefined;
+  }) => Promise<MuseActivityResult>;
   readonly createThread: (input: {
     readonly clientRequestId: string;
     readonly projectId: string;
@@ -352,6 +375,23 @@ export async function handleMuseRequest(input: {
   try {
     if (input.request.method === "GET" && route === "/capabilities") {
       return { status: 200, body: await input.gateway.capabilities() };
+    }
+    if (input.request.method === "GET" && route === "/threads") {
+      return { status: 200, body: await input.gateway.listThreads() };
+    }
+    if (input.request.method === "GET" && route === "/activity") {
+      const rawLimit = Number(input.request.query.get("limit") ?? "200");
+      const limit = Number.isFinite(rawLimit)
+        ? Math.min(Math.max(Math.trunc(rawLimit), 1), 1_000)
+        : 200;
+      const since = input.request.query.get("since") ?? undefined;
+      return {
+        status: 200,
+        body: await input.gateway.listActivity({
+          limit,
+          ...(since === undefined ? {} : { since }),
+        }),
+      };
     }
     if (input.request.method === "POST" && route === "/threads") {
       const body = JSON.parse(input.request.body) as Record<string, unknown>;

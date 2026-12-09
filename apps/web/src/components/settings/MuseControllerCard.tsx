@@ -1,6 +1,7 @@
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
+  type MuseActivityEntry,
   type MuseControllerFailureKind,
   type MuseControllerStatus,
 } from "@t3tools/contracts";
@@ -28,9 +29,13 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
   const configureCommand = useAtomCommand(serverEnvironment.museConfigure, {
     reportFailure: false,
   });
+  const activityCommand = useAtomCommand(serverEnvironment.museActivity, {
+    reportFailure: false,
+  });
   const canManage = readEnvironmentScope(environmentId, AuthProvidersManageScope);
 
   const [status, setStatus] = useState<MuseControllerStatus | null>(null);
+  const [activity, setActivity] = useState<ReadonlyArray<MuseActivityEntry>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [keyInput, setKeyInput] = useState("");
@@ -46,15 +51,27 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
   }
   const refreshStatusStable = useStableCallback(refreshStatus);
 
+  async function refreshActivity() {
+    const result = await activityCommand({
+      environmentId,
+      input: { limit: 20 },
+    });
+    if (result?._tag === "Success") setActivity(result.value.entries);
+  }
+  const refreshActivityStable = useStableCallback(refreshActivity);
+
   // Poll the real listener health, so a socket that died after enabling does not stay green.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the settings card's timer in step with the host controller while mounted
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- mirrors the host controller state
     void refreshStatusStable();
+    void refreshActivityStable();
     const timer = window.setInterval(() => {
       void refreshStatusStable();
+      void refreshActivityStable();
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [environmentId, refreshStatusStable]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- refreshes the host controller for this environment
+  }, [environmentId, refreshActivityStable, refreshStatusStable]);
 
   async function configure(input: { readonly enabled: boolean; readonly publicKeyX?: string }) {
     setBusy(true);
@@ -90,6 +107,37 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
       default:
         return null;
     }
+  };
+
+  const activityActionLabel = (entry: MuseActivityEntry): string => {
+    switch (entry.action) {
+      case "thread.create":
+        return gt`Created a thread`;
+      case "thread.delete":
+        return gt`Deleted a thread`;
+      case "thread.archive":
+        return gt`Archived a thread`;
+      case "thread.unarchive":
+        return gt`Restored an archived thread`;
+      case "thread.restore":
+        return gt`Restored a thread`;
+      case "thread.rename":
+        return gt`Renamed a thread`;
+      case "thread.message":
+        return gt`Sent a task`;
+      case "thread.switch-model":
+        return gt`Switched models`;
+      case "thread.interrupt":
+        return gt`Interrupted a run`;
+    }
+  };
+  const activityModelLabel = (entry: MuseActivityEntry): string | null => {
+    if (entry.modelSelection === undefined) return null;
+    const options = entry.modelSelection.options ?? [];
+    const reasoning = options.find((option) => option.id === "reasoningEffort");
+    return reasoning === undefined
+      ? entry.modelSelection.model
+      : `${entry.modelSelection.model} ? ${String(reasoning.value)}`;
   };
 
   return (
@@ -210,7 +258,7 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
               </dt>
               <dd data-testid="muse-last-failure-kind" className="min-w-0">
                 {failureKindLabel(status.lastFailureKind) ?? status.lastFailureKind}
-                {status.lastFailureMessage ? ` ? ${status.lastFailureMessage}` : null}
+                {status.lastFailureMessage ? `：${status.lastFailureMessage}` : null}
               </dd>
             </div>
           ) : null}
@@ -226,7 +274,7 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
                     ? gt`Reachable`
                     : gt`Awaiting self-check`
                 : gt`Not listening`}
-              {status?.healthCheckedAt ? ` ? ${status.healthCheckedAt}` : null}
+              {status?.healthCheckedAt ? ` · ${status.healthCheckedAt}` : null}
             </dd>
           </div>
         </dl>
@@ -255,11 +303,11 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
                 : gt`Muse controller failed to start: ${{ message: error }}`}
           </p>
         ) : null}
-        <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+        <p className="mt-2 text-2xs leading-relaxed text-muted-foreground">
           <T>
             If Muse reports an empty response while this card says Listening, check that the Muse
-            client opens a Tailscale CONNECT tunnel before sending the request. Sending the full
-            URL straight to the proxy can return an empty response without reaching T3.
+            client opens a Tailscale CONNECT tunnel before sending the request. Sending the full URL
+            straight to the proxy can return an empty response without reaching T3.
           </T>
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -322,6 +370,45 @@ export function MuseControllerCard({ environmentId }: { readonly environmentId: 
             </div>
           </div>
         </details>
+        <div className="mt-4 border-t border-border/70 pt-3" data-testid="muse-activity-section">
+          <p className="text-xs font-medium">
+            <T>Recent operations</T>
+          </p>
+          {activity.length === 0 ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              <T>No operations recorded yet.</T>
+            </p>
+          ) : (
+            <ul data-testid="muse-activity" className="mt-2 space-y-2">
+              {activity.map((entry) => {
+                const model = activityModelLabel(entry);
+                return (
+                  <li
+                    key={entry.id}
+                    className="flex items-start justify-between gap-3 rounded-md border border-border/60 px-2 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium">{entry.threadTitle}</p>
+                      <p className="text-2xs text-muted-foreground">
+                        {activityActionLabel(entry)}
+                        {model === null ? null : ` · ${model}`}
+                        {entry.detail === undefined ? null : ` · ${entry.detail}`}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <Badge size="sm" variant={entry.source === "muse" ? "info" : "outline"}>
+                        {entry.source === "muse" ? <T>Muse controller</T> : <T>User</T>}
+                      </Badge>
+                      <time dateTime={entry.at} className="text-3xs text-muted-foreground">
+                        {entry.at.replace("T", " ").slice(0, 19)}
+                      </time>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </div>
     </section>
   );

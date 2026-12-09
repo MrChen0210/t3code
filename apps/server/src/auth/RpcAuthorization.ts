@@ -85,6 +85,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.magpieImport]: AuthProvidersManageScope,
   [WS_METHODS.museStatus]: AuthProvidersManageScope,
   [WS_METHODS.museConfigure]: AuthProvidersManageScope,
+  [WS_METHODS.museActivity]: AuthOrchestrationReadScope,
   [WS_METHODS.serverUpdateProvider]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthStart]: AuthProvidersManageScope,
   [WS_METHODS.providerConsumeResetCredit]: AuthProvidersManageScope,

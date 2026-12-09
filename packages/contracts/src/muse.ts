@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 
 /** A failure category a person can act on, instead of a generic listener error. */
 export const MuseControllerFailureKind = Schema.Literals([
@@ -20,6 +21,70 @@ export const MuseControllerFailureKind = Schema.Literals([
   "internal",
 ]);
 export type MuseControllerFailureKind = typeof MuseControllerFailureKind.Type;
+
+/** A thread as the Muse controller lists it, including archived and deleted rows. */
+export const MuseThreadSummary = Schema.Struct({
+  threadId: Schema.String,
+  projectId: Schema.String,
+  projectTitle: Schema.String,
+  title: Schema.String,
+  modelSelection: Schema.NullOr(ModelSelection),
+  /** The latest run's status, or "idle" when the thread has never run. */
+  runStatus: Schema.String,
+  visible: Schema.Boolean,
+  archivedAt: Schema.NullOr(Schema.String),
+  deletedAt: Schema.NullOr(Schema.String),
+  lastActivityAt: Schema.String,
+});
+export type MuseThreadSummary = typeof MuseThreadSummary.Type;
+
+export const MuseProjectSummary = Schema.Struct({
+  projectId: Schema.String,
+  title: Schema.String,
+  workspaceRoot: Schema.String,
+});
+export type MuseProjectSummary = typeof MuseProjectSummary.Type;
+
+export const MuseThreadListResult = Schema.Struct({
+  projects: Schema.Array(MuseProjectSummary),
+  threads: Schema.Array(MuseThreadSummary),
+});
+export type MuseThreadListResult = typeof MuseThreadListResult.Type;
+
+export const MuseActivityAction = Schema.Literals([
+  "thread.create",
+  "thread.delete",
+  "thread.archive",
+  "thread.unarchive",
+  "thread.restore",
+  "thread.rename",
+  "thread.message",
+  "thread.switch-model",
+  "thread.interrupt",
+]);
+export type MuseActivityAction = typeof MuseActivityAction.Type;
+
+export const MuseActivitySource = Schema.Literals(["user", "muse"]);
+export type MuseActivitySource = typeof MuseActivitySource.Type;
+
+/** A metadata-only operation record. Message text, prompts and secrets are never included. */
+export const MuseActivityEntry = Schema.Struct({
+  id: Schema.String,
+  at: Schema.String,
+  threadId: Schema.String,
+  threadTitle: Schema.String,
+  projectId: Schema.String,
+  action: MuseActivityAction,
+  source: MuseActivitySource,
+  modelSelection: Schema.optional(ModelSelection),
+  detail: Schema.optional(Schema.String),
+});
+export type MuseActivityEntry = typeof MuseActivityEntry.Type;
+
+export const MuseActivityResult = Schema.Struct({
+  entries: Schema.Array(MuseActivityEntry),
+});
+export type MuseActivityResult = typeof MuseActivityResult.Type;
 
 /**
  * The Muse controller is a private HTTP entrypoint that lets the cloud Muse personal

@@ -31,6 +31,8 @@ const progress: MuseThreadProgress = {
 function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
   return {
     capabilities: async () => ({ projects: [], providers: [], commands: [] }),
+    listThreads: async () => ({ projects: [], threads: [] }),
+    listActivity: async () => ({ entries: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => progress,
     sendMessage: async () => undefined,
@@ -164,6 +166,59 @@ describe("Muse raw HTTP transport", () => {
     expect(audits.some((line) => line.action === "http" && line.status === 401)).toBe(true);
   });
 
+  it("lists threads and activity through the private routes", async () => {
+    const { origin } = await startServer({
+      gateway: gateway({
+        listThreads: async () => ({
+          projects: [{ projectId: "project-1", title: "Project", workspaceRoot: "C:/p" }],
+          threads: [
+            {
+              threadId: "thread-1",
+              projectId: "project-1",
+              projectTitle: "Project",
+              title: "Thread 1",
+              modelSelection: null,
+              runStatus: "running",
+              visible: true,
+              archivedAt: null,
+              deletedAt: null,
+              lastActivityAt: "2026-12-08T00:00:00.000Z",
+            },
+          ],
+        }),
+        listActivity: async () => ({
+          entries: [
+            {
+              id: "1:thread.create:thread-1",
+              at: "2026-12-08T00:00:00.000Z",
+              threadId: "thread-1",
+              threadTitle: "Thread 1",
+              projectId: "project-1",
+              action: "thread.create",
+              source: "muse",
+            },
+          ],
+        }),
+      }),
+    });
+
+    const threads = await fetch(`${origin}/muse/v1/threads`, {
+      headers: sign({ method: "GET", path: "/muse/v1/threads" }),
+    });
+    expect(threads.status).toBe(200);
+    expect(await threads.json()).toMatchObject({
+      threads: [{ threadId: "thread-1", runStatus: "running" }],
+    });
+
+    const activity = await fetch(`${origin}/muse/v1/activity?limit=10`, {
+      headers: sign({ method: "GET", path: "/muse/v1/activity" }),
+    });
+    expect(activity.status).toBe(200);
+    expect(await activity.json()).toMatchObject({
+      entries: [{ action: "thread.create", source: "muse" }],
+    });
+  });
+
   it("reports successful and failed call outcomes without request bodies", async () => {
     const finishes: Array<{ readonly status: number; readonly body: unknown }> = [];
     const { origin } = await startServer({ finishes });
@@ -232,6 +287,8 @@ describe("Muse raw HTTP transport", () => {
             model: input.model,
             options: input.modelOptions,
           } as never,
+          appliesTo: "immediate",
+          switchedRunIds: [],
           messageSent: input.message !== undefined,
           run: { status: "queued", ordinal: 2 },
           messageCount: 2,

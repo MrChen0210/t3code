@@ -2685,6 +2685,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.museStatus]: () => muse.status(),
         [WS_METHODS.museConfigure]: (input) => muse.configure(input),
+        [WS_METHODS.museActivity]: (input) => muse.activity(input),
         [WS_METHODS.magpiePreview]: () =>
           synchronizeMagpie("preview").pipe(
             Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),

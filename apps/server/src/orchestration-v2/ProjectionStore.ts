@@ -565,6 +565,15 @@ export type ActiveThreadListEntry = Pick<
   | "updatedAt"
 >;
 
+/** Every thread, including deleted and archived ones, with its latest run summary. */
+export interface AllThreadListEntry {
+  readonly thread: OrchestrationV2AppThread;
+  readonly latestRun: {
+    readonly status: OrchestrationV2Run["status"];
+    readonly ordinal: number;
+  } | null;
+}
+
 export interface OlderSettledThreadsQuery {
   readonly before: OrchestrationV2OlderSettledCursor;
   readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
@@ -687,6 +696,10 @@ export interface ProjectionStoreV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ProjectionStoreV2Error>;
+  /** Every thread in every lifecycle state, newest activity first. */
+  readonly listAllThreads: (
+    projectId?: ProjectId,
+  ) => Effect.Effect<ReadonlyArray<AllThreadListEntry>, ProjectionStoreV2Error>;
   /** Older settled thread ids below a cursor, newest settle first, and per-project counts. */
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
@@ -10564,6 +10577,49 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listAllThreads = Effect.fn("ProjectionStore.listAllThreads")(function* (
+      projectId?: ProjectId,
+    ) {
+      const rows = yield* sql<{
+        readonly payload_json: string;
+        readonly latest_run_status: string | null;
+        readonly latest_run_ordinal: number | null;
+      }>`
+        SELECT
+          t.payload_json,
+          (
+            SELECT r.status FROM orchestration_v2_projection_runs r
+            WHERE r.thread_id = t.thread_id
+            ORDER BY r.ordinal DESC LIMIT 1
+          ) AS latest_run_status,
+          (
+            SELECT r.ordinal FROM orchestration_v2_projection_runs r
+            WHERE r.thread_id = t.thread_id
+            ORDER BY r.ordinal DESC LIMIT 1
+          ) AS latest_run_ordinal
+        FROM orchestration_v2_projection_threads t
+        ${projectId === undefined ? sql`` : sql` WHERE t.project_id = ${projectId}`}
+        ORDER BY t.updated_at DESC, t.thread_id ASC
+      `;
+      return yield* Effect.forEach(
+        rows,
+        (row) =>
+          decodeThreadPayload(row.payload_json).pipe(
+            Effect.map((thread) => ({
+              thread,
+              latestRun:
+                row.latest_run_status === null || row.latest_run_ordinal === null
+                  ? null
+                  : {
+                      status: row.latest_run_status as OrchestrationV2Run["status"],
+                      ordinal: row.latest_run_ordinal,
+                    },
+            })),
+          ),
+        { concurrency: 1 },
+      );
+    }, Effect.mapError(shellSnapshotReadError));
+
     const getThreadLinkMetadata = Effect.fn("ProjectionStore.getThreadLinkMetadata")(function* (
       threadIds: ReadonlyArray<ThreadId>,
     ) {
@@ -10757,6 +10813,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
+      listAllThreads: readOnReader(listAllThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),

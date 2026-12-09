@@ -44,6 +44,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.magpieImport]: "provider",
   [WS_METHODS.museStatus]: "provider",
   [WS_METHODS.museConfigure]: "provider",
+  [WS_METHODS.museActivity]: "provider",
   [WS_METHODS.toolsList]: "server",
   [WS_METHODS.toolsAgentMcpServers]: "server",
   [WS_METHODS.serverUpdateProvider]: "server",

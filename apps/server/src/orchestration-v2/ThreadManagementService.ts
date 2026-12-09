@@ -4,6 +4,7 @@ import type {
 } from "@t3tools/contracts";
 import type {
   ActiveThreadListEntry,
+  AllThreadListEntry,
   ProjectionRecordField,
   ProjectionRecordFilter,
   ProjectionRecords,
@@ -478,6 +479,9 @@ export interface ThreadManagementServiceShape {
   readonly listActiveSubagentThreadIds: Orchestrator.OrchestratorV2["Service"]["listActiveSubagentThreadIds"];
   readonly countThreads: Orchestrator.OrchestratorV2["Service"]["countThreads"];
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
+  readonly listAllThreads: (
+    projectId?: ProjectId,
+  ) => Effect.Effect<ReadonlyArray<AllThreadListEntry>, ThreadManagementFailure>;
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
   readonly readShellSnapshot: (
     options?: Pick<ShellSnapshotOptions, "location" | "familyOf" | "worktreePath" | "threadIds">,
@@ -570,6 +574,7 @@ export interface ThreadManagementServiceShape {
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
+  readonly readRecentStoredEvents: Orchestrator.OrchestratorV2["Service"]["readRecentStoredEvents"];
 }
 
 export class ThreadManagementService extends Context.Service<
@@ -2045,6 +2050,17 @@ const make = Effect.gen(function* () {
     listActiveSubagentThreadIds: orchestrator.listActiveSubagentThreadIds,
     countThreads: orchestrator.countThreads,
     listActiveShellIndex: orchestrator.listActiveShellIndex,
+    listAllThreads: Effect.fn("ThreadManagementService.listAllThreads")(function (projectId) {
+      return orchestrator.listAllThreads(projectId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadManagementProjectThreadsListError({
+              ...(projectId === undefined ? {} : { projectId }),
+              cause,
+            }),
+        ),
+      );
+    }),
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,
     readShellSnapshot: orchestrator.readShellSnapshot,
     getThreadShell: orchestrator.getThreadShell,
@@ -2079,6 +2095,7 @@ const make = Effect.gen(function* () {
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
     streamDomainEvents: orchestrator.streamDomainEvents,
+    readRecentStoredEvents: orchestrator.readRecentStoredEvents,
   });
 });
 

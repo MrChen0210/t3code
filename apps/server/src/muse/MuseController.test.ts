@@ -21,6 +21,7 @@ import {
   makeMuseControllerCore,
   makeMuseGateway,
   mapCapabilities,
+  mapRecentActivity,
   mapThreadProgress,
   redactAuditLine,
 } from "./MuseController.ts";
@@ -302,6 +303,96 @@ describe("MuseController pure mapping", () => {
     });
     expect(JSON.stringify(record)).not.toContain("secret prompt");
     expect(JSON.stringify(record)).not.toContain("Bearer");
+  });
+
+  it("maps user and Muse operations without message text", () => {
+    const at = DateTime.nowUnsafe();
+    const thread = (id: string, title: string) =>
+      ({
+        id,
+        projectId: "project-1",
+        title,
+        modelSelection: { instanceId: "codex", model: "gpt" },
+        archivedAt: null,
+        deletedAt: null,
+        updatedAt: at,
+      }) as unknown as import("@t3tools/contracts").OrchestrationV2AppThread;
+    const events = [
+      {
+        sequence: 1,
+        commandId: "command:muse:create-1",
+        event: {
+          id: "event-1",
+          type: "thread.created",
+          threadId: "thread-2",
+          occurredAt: at,
+          payload: thread("thread-2", "Muse thread"),
+        },
+      },
+      {
+        sequence: 2,
+        commandId: "command:user-create-1",
+        event: {
+          id: "event-2",
+          type: "thread.created",
+          threadId: "thread-1",
+          occurredAt: at,
+          payload: thread("thread-1", "User thread"),
+        },
+      },
+      {
+        sequence: 3,
+        commandId: "command:user-send-1",
+        event: {
+          id: "event-3",
+          type: "message.updated",
+          threadId: "thread-1",
+          occurredAt: at,
+          payload: {
+            id: "message-1",
+            role: "user",
+            text: "SECRET MESSAGE BODY",
+            createdAt: at,
+            updatedAt: at,
+          },
+        },
+      },
+      {
+        sequence: 4,
+        commandId: "command:muse:switch-1",
+        event: {
+          id: "event-4",
+          type: "thread.model-selection-updated",
+          threadId: "thread-2",
+          occurredAt: at,
+          payload: {
+            ...thread("thread-2", "Muse thread"),
+            modelSelection: { instanceId: "codex", model: "gpt-native" },
+          },
+        },
+      },
+    ] as unknown as Parameters<typeof mapRecentActivity>[0]["events"];
+    const result = mapRecentActivity({
+      events,
+      threads: [
+        { thread: thread("thread-1", "User thread") },
+        { thread: thread("thread-2", "Muse thread") },
+      ],
+      limit: 10,
+    });
+    expect(result.entries.map((entry) => [entry.action, entry.source])).toEqual(
+      expect.arrayContaining([
+        ["thread.create", "muse"],
+        ["thread.create", "user"],
+        ["thread.message", "user"],
+        ["thread.switch-model", "muse"],
+      ]),
+    );
+    expect(JSON.stringify(result)).not.toContain("SECRET MESSAGE BODY");
+    expect(result.entries.find((entry) => entry.action === "thread.switch-model")).toMatchObject({
+      threadTitle: "Muse thread",
+      modelSelection: { instanceId: "codex", model: "gpt-native" },
+    });
   });
 
   it("clamps ports and only recognises Tailscale 100.64/10 addresses", () => {
@@ -610,6 +701,49 @@ describe("MuseGateway against fake services", () => {
       createdBy: "user",
       creationSource: "mcp",
     });
+  });
+
+  it("lists every project and thread with model, run status and visibility", async () => {
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () =>
+        Effect.succeed([{ id: "project-1", title: "Project", workspaceRoot: "C:/p" } as never]),
+      listProviders: Effect.succeed([]),
+      listAllThreads: () =>
+        Effect.succeed([
+          {
+            thread: {
+              id: "thread-1",
+              projectId: "project-1",
+              title: "Archived thread",
+              modelSelection: { instanceId: "codex", model: "gpt" },
+              archivedAt: DateTime.nowUnsafe(),
+              deletedAt: null,
+              updatedAt: DateTime.nowUnsafe(),
+            },
+            latestRun: { status: "completed", ordinal: 3 },
+          } as never,
+        ]),
+      launch: () => Effect.die("list test never launches"),
+      getThreadProjection: () => Effect.die("list test never reads a projection"),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+
+    const result = await gateway.listThreads();
+    expect(result.projects).toEqual([
+      { projectId: "project-1", title: "Project", workspaceRoot: "C:/p" },
+    ]);
+    expect(result.threads[0]).toMatchObject({
+      threadId: "thread-1",
+      projectId: "project-1",
+      projectTitle: "Project",
+      title: "Archived thread",
+      modelSelection: { instanceId: "codex", model: "gpt" },
+      runStatus: "completed",
+      visible: false,
+    });
+    expect(result.threads[0]?.archivedAt).not.toBeNull();
   });
 
   it("saves requested model options and passes them to launch", async () => {
@@ -971,15 +1105,15 @@ describe("MuseGateway against fake services", () => {
         } else if (command.type === "queued-run.edit") {
           current = {
             ...current,
-            runs: current.runs.map((run) =>
-              run.id === command.runId
-                ? {
-                    ...run,
-                    providerInstanceId: command.modelSelection.instanceId,
-                    modelSelection: command.modelSelection,
-                  }
-                : run,
-            ),
+            runs: current.runs.map((run) => {
+              if (run.id !== command.runId) return run;
+              const modelSelection = command.modelSelection ?? run.modelSelection;
+              return {
+                ...run,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+              };
+            }),
             messages: current.messages.map((message) =>
               message.id === current.runs.find((run) => run.id === command.runId)?.userMessageId
                 ? { ...message, text: command.text }
@@ -1329,6 +1463,8 @@ describe("MuseGateway against fake services", () => {
 function unusedGateway(): MuseGateway {
   return {
     capabilities: async () => ({ projects: [], providers: [], commands: [] }),
+    listThreads: async () => ({ projects: [], threads: [] }),
+    listActivity: async () => ({ entries: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => ({
       threadId: "thread-1",
@@ -1351,6 +1487,8 @@ function unusedGateway(): MuseGateway {
       visible: true,
       previousModelSelection: null,
       modelSelection: { instanceId: "codex", model: "gpt" } as never,
+      appliesTo: "immediate",
+      switchedRunIds: [],
       messageSent: false,
       run: null,
       messageCount: 0,

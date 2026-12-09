@@ -1984,6 +1984,10 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.museConfigure,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    museActivity: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:muse:activity",
+      tag: WS_METHODS.museActivity,
+    }),
     refreshProviders: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-providers",
       tag: WS_METHODS.serverRefreshProviders,
