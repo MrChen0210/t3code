@@ -36,6 +36,11 @@ function desktopUpdateProgressStage(
   }
 }
 
+interface DesktopAppUpdateStatus {
+  readonly available: boolean;
+  readonly state: DesktopUpdateState | null;
+}
+
 export class DesktopAppUpdate extends Context.Service<
   DesktopAppUpdate,
   {
@@ -51,6 +56,10 @@ export class DesktopAppUpdate extends Context.Service<
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
+    /** The latest state the desktop app published for its own updater. */
+    readonly status: () => Effect.Effect<DesktopAppUpdateStatus>;
+    /** Check, download and restart into the newest update when the app allows it. */
+    readonly restart: () => Effect.Effect<{ readonly accepted: true }, ServerSelfUpdateError>;
   }
 >()("t3/desktopUpdate/DesktopAppUpdate") {}
 
@@ -239,7 +248,56 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     );
   });
 
-  return DesktopAppUpdate.of({ available, run, commit });
+  const status: DesktopAppUpdate["Service"]["status"] = Effect.fn(
+    "desktopUpdate.desktopAppUpdate.status",
+  )(function* () {
+    const latest = yield* Effect.scoped(
+      receiver.desktopUpdates.pipe(Effect.map(({ latest }) => latest)),
+    );
+    return {
+      available,
+      state: Option.match(latest, {
+        onNone: () => null,
+        onSome: (report) => report.state,
+      }),
+    };
+  });
+
+  const restart: DesktopAppUpdate["Service"]["restart"] = Effect.fn(
+    "desktopUpdate.desktopAppUpdate.restart",
+  )(function* () {
+    if (!available) {
+      return yield* failWith(
+        "This T3 Code host was not started by the desktop app, so it cannot restart to update.",
+      );
+    }
+    const latest = yield* Effect.scoped(
+      receiver.desktopUpdates.pipe(Effect.map(({ latest }) => latest)),
+    );
+    const state = Option.match(latest, {
+      onNone: () => null,
+      onSome: (report) => report.state,
+    });
+    if (state !== null && (!state.enabled || state.status === "disabled")) {
+      return yield* failWith(
+        state.message ?? "Automatic desktop updates are disabled on this machine.",
+      );
+    }
+    yield* run(() => Effect.void).pipe(
+      Effect.flatMap((prepared) =>
+        prepared.desktopUpdateToken === undefined
+          ? Effect.void
+          : commit(prepared.desktopUpdateToken).pipe(Effect.ignore),
+      ),
+      Effect.tapError((error) =>
+        Effect.logWarning("Desktop app restart-to-update failed", { reason: error.reason }),
+      ),
+      Effect.forkDetach,
+    );
+    return { accepted: true as const };
+  });
+
+  return DesktopAppUpdate.of({ available, run, commit, status, restart });
 });
 
 export const layer = Layer.effect(DesktopAppUpdate, make());

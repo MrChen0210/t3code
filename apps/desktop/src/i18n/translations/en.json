@@ -112,8 +112,6 @@
   "bc180ba81f137d59": "Update available",
   "a26766a65f6111e3": "A new version of T3 Code is available.",
   "e63b9fa18a099b0c": ["T3 Code ", ["version"], " is available."],
-  "ea99dc48faea2f7d": ["You're running T3 Code ", ["version"], "."],
-  "716c7a6c7bba40ad": "Download",
   "e821adbeb7085e2f": "Later",
   "6b1b0f96f8c91702": "Update downloading",
   "c9d7dc5db1cde9e3": "A new version of T3 Code is already downloading.",
@@ -183,5 +181,9 @@
   "7b82ecc522028dbb": "Copy Image",
   "a99041bf11de0677": "Desktop config",
   "4188ef53a7b02ef1": "Images",
-  "be2462d657000413": "Skill archives"
+  "be2462d657000413": "Skill archives",
+  "e235eb4c11d98f75": "Update download failed",
+  "57fd19548563bb8b": "Download failed. Please retry.",
+  "e96cc8ca79d63040": "Downloading in the background. The update button will offer a restart when it's ready.",
+  "4fa248240542d3ca": "Retry"
 }

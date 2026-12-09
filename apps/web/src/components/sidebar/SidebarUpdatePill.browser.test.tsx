@@ -135,4 +135,21 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByRole("table")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
   });
+  it("prompts to restart on hover once an update has downloaded", async () => {
+    setup({
+      ...nightlyUpdate([
+        { version: "0.0.50-nightly.2", items: ["fix: downloaded update"], totalItems: 1 },
+      ]),
+      status: "downloaded",
+      downloadedVersion: "0.0.50-nightly.2",
+      downloadPercent: 100,
+    });
+    await using screen = await render(<SidebarUpdatePill />);
+
+    await userEvent.hover(screen.getByRole("button", { name: /Click to restart and install/ }));
+
+    await expect
+      .element(page.getByText("Restart the app from the update button to install it."))
+      .toBeVisible();
+  });
 });

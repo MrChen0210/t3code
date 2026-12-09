@@ -92,6 +92,18 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
       runCount: 1,
     }),
     interrupt: async () => undefined,
+    getUpdateStatus: async () => ({
+      supported: true,
+      currentVersion: "1.2.3",
+      status: "idle",
+      updateAvailable: false,
+      availableVersion: null,
+      downloadedVersion: null,
+      downloadPercent: null,
+      checkedAt: null,
+      message: null,
+    }),
+    restartUpdate: async () => ({ accepted: true }),
     ...overrides,
   };
 }
@@ -168,6 +180,41 @@ describe("Muse auth and controller core", () => {
     expect(result.status).toBe(200);
     expect(JSON.stringify(result.body)).toContain('"providerInstanceId":"codex"');
     expect(JSON.stringify(result.body)).toContain('"usageLimits":"unavailable"');
+  });
+
+  it("reads update status and restarts to update through signed routes", async () => {
+    let restarts = 0;
+    const updateStatus = {
+      supported: true,
+      currentVersion: "1.2.3",
+      status: "downloaded",
+      updateAvailable: true,
+      availableVersion: "1.2.4",
+      downloadedVersion: "1.2.4",
+      downloadPercent: 100,
+      checkedAt: "2026-12-10T00:00:00.000Z",
+      message: null,
+    };
+    const gate = gateway({
+      getUpdateStatus: async () => updateStatus,
+      restartUpdate: async () => {
+        restarts += 1;
+        return { accepted: true };
+      },
+    });
+    const read = await call({ request: signed({ path: "/muse/v1/update" }), gate });
+    expect(read.result).toEqual({ status: 200, body: updateStatus });
+    const restart = await call({
+      request: signed({ method: "POST", path: "/muse/v1/update/restart" }),
+      gate,
+    });
+    expect(restart.result).toEqual({ status: 202, body: { accepted: true } });
+    expect(restarts).toBe(1);
+    expect(restart.audit.at(-1)).toMatchObject({
+      action: "update.restart",
+      path: "/update/restart",
+      result: "accepted",
+    });
   });
 
   it("creates idempotently and reads a thread", async () => {

@@ -85,30 +85,34 @@ function resolveSidebarUpdatePresentation({
   showsEverything,
   run,
   isDownloading,
+  isInstalling,
   showCheckIcon,
 }: {
   readonly action: ReturnType<typeof resolveDesktopUpdateButtonAction>;
   readonly showsEverything: boolean;
   readonly run: UpdateEverythingRun | null;
   readonly isDownloading: boolean;
+  readonly isInstalling: boolean;
   readonly showCheckIcon: boolean;
 }) {
   const showUpdateDetails = action !== "none" || showsEverything || run !== null || isDownloading;
   const iconStatus: DesktopUpdateStatusIconState = showCheckIcon
     ? "checking"
-    : isDownloading
-      ? "downloading"
-      : run !== null
-        ? run.localVersion !== null && action === "install"
-          ? "downloaded"
-          : "everything"
-        : showsEverything
-          ? "everything"
-          : action === "install"
+    : isInstalling
+      ? "installing"
+      : isDownloading
+        ? "downloading"
+        : run !== null
+          ? run.localVersion !== null && action === "install"
             ? "downloaded"
-            : action === "download"
-              ? "available"
-              : "idle";
+            : "everything"
+          : showsEverything
+            ? "everything"
+            : action === "install"
+              ? "downloaded"
+              : action === "download"
+                ? "available"
+                : "idle";
 
   return {
     iconStatus,
@@ -237,6 +241,7 @@ function SidebarUpdateControl() {
 
   const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
   const isDownloading = state?.status === "downloading";
+  const isInstalling = isActionPending && action === "install";
   const localUpdateVersion =
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
   const everything = useUpdateEverything(localUpdateVersion, undefined, isConfirmingEverything);
@@ -260,6 +265,7 @@ function SidebarUpdateControl() {
     showsEverything: runsEverything,
     run,
     isDownloading,
+    isInstalling,
     showCheckIcon,
   });
   const idleTooltip =
@@ -268,13 +274,15 @@ function SidebarUpdateControl() {
       : null;
   const tooltip = runsEverything
     ? everything.summary
-    : showUpdateDetails
-      ? state
-        ? getDesktopUpdateButtonTooltip(state, messages)
-        : gt`Update available`
-      : showCheckIcon
-        ? gt`Checking for updates…`
-        : (idleTooltip?.title ?? gt`Check for updates`);
+    : isInstalling
+      ? gt`Restarting to install update...`
+      : showUpdateDetails
+        ? state
+          ? getDesktopUpdateButtonTooltip(state, messages)
+          : gt`Update available`
+        : showCheckIcon
+          ? gt`Checking for updates…`
+          : (idleTooltip?.title ?? gt`Check for updates`);
   const disabled = showCheckIcon
     ? true
     : runsEverything

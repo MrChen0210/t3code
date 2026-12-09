@@ -253,6 +253,8 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           available: true,
           run: () => Effect.die("unexpected desktop app update run"),
           commit: () => Effect.never,
+          status: () => Effect.succeed({ available: true, state: null }),
+          restart: () => Effect.die("unexpected desktop app restart"),
         },
       });
       for (const harness of [service, desktop]) {
@@ -309,6 +311,8 @@ it.layer(NodeServices.layer)("server self update", (it) => {
               Effect.as({ targetVersion: "1.2.0", method: "desktop-app" as const }),
             ),
           commit: () => Effect.never,
+          status: () => Effect.succeed({ available: true, state: null }),
+          restart: () => Effect.die("unexpected desktop app restart"),
         },
       });
       const result = yield* selfUpdate.update({ targetVersion: "1.1.0" }, (stage) =>

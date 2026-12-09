@@ -109,6 +109,16 @@ describe("desktop update button state", () => {
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
   });
+  it("prompts to restart when the update is downloaded", () => {
+    const state: DesktopUpdateState = {
+      ...baseState,
+      status: "downloaded",
+      availableVersion: "1.1.0",
+      downloadedVersion: "1.1.0",
+      downloadPercent: 100,
+    };
+    expect(getDesktopUpdateButtonTooltip(state)).toContain("Click to restart and install");
+  });
 });
 
 describe("desktop update download progress", () => {

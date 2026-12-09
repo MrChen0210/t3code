@@ -91,19 +91,28 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "available") {
+    const downloadFailed = updateState.errorContext === "download";
     const { response } = yield* electronDialog.showMessageBox({
-      type: "info",
-      title: m(msg("Update available")),
+      type: downloadFailed ? "warning" : "info",
+      title: downloadFailed ? m(msg("Update download failed")) : m(msg("Update available")),
       message:
         updateState.availableVersion === null
           ? m(msg("A new version of T3 Code is available."))
           : m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(msg`You're running T3 Code ${{ version: updateState.currentVersion }}.`),
-      buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
+      detail: downloadFailed
+        ? (updateState.message ?? m(msg("Download failed. Please retry.")))
+        : m(
+            msg(
+              "Downloading in the background. The update button will offer a restart when it's ready.",
+            ),
+          ),
+      buttons: downloadFailed
+        ? [m(msg({ context: "button, retries an app update download" })`Retry`), m(msg("Later"))]
+        : [m(msg("OK"))],
       defaultId: 0,
-      cancelId: 1,
+      cancelId: downloadFailed ? 1 : 0,
     });
-    if (response === 0) yield* updates.download;
+    if (downloadFailed && response === 0) yield* updates.download;
   } else if (updateState.status === "downloading") {
     yield* electronDialog.showMessageBox({
       type: "info",

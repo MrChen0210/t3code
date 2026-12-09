@@ -348,7 +348,9 @@ function AboutVersionSection() {
     ...(appOffTrack ? {} : { "up-to-date": gt`Up to Date` }),
   };
   const buttonLabel =
-    actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
+    isUpdateActionPending && action === "install"
+      ? gt`Installing...`
+      : (actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`);
   const description =
     action === "download" || action === "install"
       ? gt`Update available.`
