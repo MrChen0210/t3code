@@ -51,6 +51,15 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
       runCount: 0,
     }),
     interrupt: async () => undefined,
+    storeAttachments: async (files) =>
+      files.map((file, index) => ({
+        type: file.type,
+        id: `pending-test-${index}`,
+        name: file.name,
+        mimeType: file.mimeType,
+        sizeBytes: file.bytes.byteLength,
+      })) as never,
+    discardAttachment: async () => undefined,
     ...overrides,
   };
 }
@@ -322,6 +331,54 @@ describe("Muse raw HTTP transport", () => {
       run: { status: "queued", ordinal: 2 },
     });
     expect(audits.some((line) => line.action === "thread.switch-model")).toBe(true);
+  });
+
+  it("uploads and discards pending attachments over signed HTTP", async () => {
+    const discarded: Array<string> = [];
+    const { origin, audits } = await startServer({
+      gateway: gateway({
+        storeAttachments: async (files) =>
+          files.map(
+            (file, index) =>
+              ({
+                type: file.type,
+                id: `pending-test-${index}`,
+                name: file.name,
+                mimeType: file.mimeType,
+                sizeBytes: file.bytes.byteLength,
+              }) as never,
+          ),
+        discardAttachment: async (attachmentId) => {
+          discarded.push(attachmentId);
+        },
+      }),
+    });
+    const body = JSON.stringify({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      dataBase64: Buffer.from("hello").toString("base64"),
+    });
+    const upload = await fetch(`${origin}/muse/v1/attachments`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...sign({ method: "POST", path: "/muse/v1/attachments", body }),
+      },
+      body,
+    });
+    expect(upload.status).toBe(201);
+    expect(await upload.json()).toMatchObject({
+      attachments: [{ id: "pending-test-0", name: "notes.txt", sizeBytes: 5 }],
+    });
+    expect(audits.some((line) => line.action === "attachment.upload")).toBe(true);
+
+    const discard = await fetch(`${origin}/muse/v1/attachments/pending-test-0`, {
+      method: "DELETE",
+      headers: sign({ method: "DELETE", path: "/muse/v1/attachments/pending-test-0" }),
+    });
+    expect(discard.status).toBe(200);
+    expect(await discard.json()).toMatchObject({ attachmentId: "pending-test-0", discarded: true });
+    expect(discarded).toEqual(["pending-test-0"]);
   });
 
   it("returns a JSON 408 when a request body stalls", async () => {
