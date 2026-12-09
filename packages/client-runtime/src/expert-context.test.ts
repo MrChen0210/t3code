@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   BUILT_IN_EXPERTS,
   composeExpertContext,
+  expertRecommendationsFor,
   type ExpertPreset,
   type ExpertTeam,
 } from "./expert-context.ts";
@@ -103,5 +104,52 @@ describe("composeExpertContext", () => {
     const before = JSON.stringify(experts);
     composeExpertContext({ selection: { expertId: "builtin.agent-engineer" }, experts });
     expect(JSON.stringify(experts)).toBe(before);
+  });
+
+  it("orders and deduplicates each selected expert's recommendations", () => {
+    const recommending: ExpertPreset = {
+      ...BUILT_IN_EXPERTS[3]!,
+      id: "custom.recommending",
+      skillRefs: ["alpha", "Alpha", " beta ", "alpha"],
+      connectorRefs: ["github", "web-search", "github"],
+    };
+    const recommendations = expertRecommendationsFor({
+      selection: { expertId: recommending.id },
+      experts: [...BUILT_IN_EXPERTS, recommending],
+    });
+    expect(recommendations.skillRefs).toEqual(["alpha", "beta"]);
+    expect(recommendations.connectorRefs).toEqual(["github", "web-search"]);
+
+    const teamRecommendations = expertRecommendationsFor({
+      selection: { teamId: "team.recommend" },
+      experts: [...BUILT_IN_EXPERTS, recommending],
+      teams: [
+        {
+          ...team,
+          id: "team.recommend",
+          memberIds: ["builtin.code-review", recommending.id],
+        },
+      ],
+    });
+    expect(teamRecommendations.skillRefs).toEqual(["alpha", "beta"]);
+    expect(teamRecommendations.connectorRefs).toEqual(["github", "web-search"]);
+  });
+
+  it("lists recommended skills as conditional context without granting tools", () => {
+    const recommending: ExpertPreset = {
+      ...BUILT_IN_EXPERTS[4]!,
+      id: "custom.skills",
+      skillRefs: ["code-review", "code-review"],
+      connectorRefs: ["github"],
+    };
+    const context = composeExpertContext({
+      selection: { expertId: recommending.id },
+      experts: [...BUILT_IN_EXPERTS, recommending],
+    });
+    expect(context.developerPrompt).toContain(
+      "推荐技能（仅当当前 Agent 已导入并启用时可用）：code-review",
+    );
+    expect(context.developerPrompt).not.toContain("已授权");
+    expect(context.developerPrompt).not.toContain("github");
   });
 });

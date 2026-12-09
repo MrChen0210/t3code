@@ -1,17 +1,27 @@
 /* oxlint-disable t3code/no-untranslated-copy -- local Chinese connector manager copy */
-import type { ConnectorView } from "@t3tools/contracts";
+import type {
+  AgentToolsList,
+  ConnectorView,
+  EnvironmentId,
+  ThreadId,
+  ThreadToolOverrides,
+} from "@t3tools/contracts";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import { withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { Link2Icon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
+import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 
-type ConnectorFilter = "all" | "configured" | "unconfigured" | "disabled";
+type ConnectorFilter = "all" | "recommended" | "connected" | "session";
 
 const FILTERS: ReadonlyArray<{ id: ConnectorFilter; label: string }> = [
   { id: "all", label: "全部" },
-  { id: "configured", label: "已配置" },
-  { id: "unconfigured", label: "未配置" },
-  { id: "disabled", label: "已停用" },
+  { id: "recommended", label: "专家推荐" },
+  { id: "connected", label: "已连接" },
+  { id: "session", label: "本会话已启用" },
 ];
 
 function statusLabel(connector: ConnectorView): string {
@@ -19,9 +29,9 @@ function statusLabel(connector: ConnectorView): string {
     case "unconfigured":
       return "未配置";
     case "disabled":
-      return "已停用";
+      return connector.settingsEnabled === true ? "已连接 · 停用" : "已停用";
     case "disconnected":
-      return "未连接";
+      return "已连接";
     case "unavailable":
       return "不可用";
     case "error":
@@ -29,35 +39,64 @@ function statusLabel(connector: ConnectorView): string {
   }
 }
 
-function scopeLabel(connector: ConnectorView): string {
-  if (connector.effectiveSource === "task") return "任务覆盖";
-  if (connector.effectiveSource === "project") return "项目覆盖";
-  if (connector.effectiveSource === "global") return "全局";
-  return "未设置";
+function transportLabel(connector: ConnectorView): string {
+  if (connector.transportType === "stdio") return "本地进程 (stdio)";
+  if (connector.transportType === "http") return "远程服务 (http)";
+  return "未配置传输";
+}
+
+function isConnected(connector: ConnectorView): boolean {
+  return (
+    connector.transportType !== null &&
+    connector.connectionStatus !== "unavailable" &&
+    connector.connectionStatus !== "error"
+  );
+}
+
+function sessionLabel(connector: ConnectorView): string {
+  if (connector.taskEnabled === true) return "本会话已启用";
+  if (connector.taskEnabled === false) return "本会话已停用";
+  return connector.enabled ? "继承启用" : "继承停用";
+}
+
+function settingsEnabledFor(connector: ConnectorView): boolean {
+  return connector.settingsEnabled ?? connector.projectEnabled ?? connector.globalEnabled ?? false;
 }
 
 export function ComposerConnectorsPage({
   open,
   onOpenChange,
   connectors = [],
+  recommendedConnectorIds = [],
+  threadId = null,
+  threadOverrides,
+  onSetThreadToolOverrides,
+  onRefresh,
+  loading = false,
+  loadError = null,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly connectors?: ReadonlyArray<ConnectorView> | undefined;
+  readonly recommendedConnectorIds?: ReadonlyArray<string> | undefined;
+  readonly threadId?: ThreadId | null | undefined;
+  readonly threadOverrides?: ThreadToolOverrides | undefined;
+  readonly onSetThreadToolOverrides?: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+  readonly onRefresh?: (() => void) | undefined;
+  readonly loading?: boolean | undefined;
+  readonly loadError?: string | null | undefined;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ConnectorFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const recommended = new Set(recommendedConnectorIds);
   const normalized = query.trim().toLowerCase();
   const visible = connectors.filter((connector) => {
-    if (
-      filter === "configured" &&
-      connector.globalEnabled === null &&
-      connector.projectEnabled === null
-    )
-      return false;
-    if (filter === "unconfigured" && connector.connectionStatus !== "unconfigured") return false;
-    if (filter === "disabled" && connector.connectionStatus !== "disabled") return false;
+    if (filter === "recommended" && !recommended.has(connector.id)) return false;
+    if (filter === "connected" && !isConnected(connector)) return false;
+    if (filter === "session" && !connector.enabled) return false;
     if (
       normalized.length > 0 &&
       !`${connector.name} ${connector.summary} ${connector.category} ${connector.id}`
@@ -69,6 +108,38 @@ export function ComposerConnectorsPage({
     return true;
   });
   const selected = visible.find((connector) => connector.id === selectedId) ?? null;
+
+  const changeSession = async (connector: ConnectorView, enabled: boolean) => {
+    setActionError(null);
+    if (!threadId || !onSetThreadToolOverrides) {
+      setActionError("请先打开一个对话，再为本会话启用连接器。");
+      return;
+    }
+    if (!isConnected(connector)) {
+      setActionError("该连接器尚未配置，请先在设置中添加并启用。");
+      return;
+    }
+    setSaving(true);
+    const next = withThreadToolOverride(
+      threadOverrides,
+      "mcpServers",
+      connector.id,
+      enabled,
+      settingsEnabledFor(connector),
+    );
+    const saved = await onSetThreadToolOverrides(next);
+    setSaving(false);
+    if (!saved) {
+      setActionError("会话连接器开关保存失败，请重试。");
+      return;
+    }
+    onRefresh?.();
+  };
+
+  const restoreInherited = async (connector: ConnectorView) => {
+    const settingsEnabled = settingsEnabledFor(connector);
+    await changeSession(connector, settingsEnabled);
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -103,16 +174,35 @@ export function ComposerConnectorsPage({
               添加自定义连接器（后续接入）
             </Button>
           </div>
+          <p className="text-2xs text-muted-foreground">
+            「已连接」表示配置可用；当前版本尚未探测真实服务连通性。选中专家只提供推荐，工具授权仍需在此显式启用。
+          </p>
+          {loadError !== null ? (
+            <div className="rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-xs text-destructive">
+              {loadError}
+            </div>
+          ) : null}
+          {actionError !== null ? (
+            <div className="rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-xs text-destructive">
+              {actionError}
+            </div>
+          ) : null}
           <div className="grid min-h-0 flex-1 gap-3 overflow-hidden sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
             <div className="min-h-0 overflow-y-auto rounded border border-border/60 p-2">
-              {visible.length === 0 ? (
+              {loading && connectors.length === 0 ? (
+                <div className="py-10 text-center text-sm text-muted-foreground">
+                  正在加载连接器…
+                </div>
+              ) : connectors.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 py-10 text-center">
                   <Link2Icon className="size-6 text-muted-foreground/60" />
                   <p className="text-sm text-muted-foreground">暂无连接器配置</p>
                   <p className="max-w-sm text-xs text-muted-foreground/80">
-                    当前客户端暂未读取到连接器配置。连接、断开、工具发现与作用域写入将在后续接入。
+                    请先在设置中添加并启用 MCP 连接器，再回到这里为当前会话显式启用。
                   </p>
                 </div>
+              ) : visible.length === 0 ? (
+                <p className="py-10 text-center text-sm text-muted-foreground">没有匹配的连接器</p>
               ) : (
                 visible.map((connector) => (
                   <button
@@ -130,8 +220,16 @@ export function ComposerConnectorsPage({
                     <span className="mt-0.5 line-clamp-1 text-muted-foreground">
                       {connector.summary}
                     </span>
-                    <span className="mt-0.5 block text-2xs text-muted-foreground/80">
-                      {connector.category} · {scopeLabel(connector)}
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      {recommended.has(connector.id) ? (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">专家推荐</span>
+                      ) : null}
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">
+                        {isConnected(connector) ? "已连接" : "未配置"}
+                      </span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">
+                        {sessionLabel(connector)}
+                      </span>
                     </span>
                   </button>
                 ))
@@ -145,31 +243,57 @@ export function ComposerConnectorsPage({
                   <h3 className="text-sm font-medium">{selected.name}</h3>
                   <p className="mt-1 text-muted-foreground">{selected.summary}</p>
                   <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
-                    <dt className="text-muted-foreground">状态</dt>
+                    <dt className="text-muted-foreground">连接状态</dt>
                     <dd>{statusLabel(selected)}</dd>
-                    <dt className="text-muted-foreground">作用域</dt>
-                    <dd>{scopeLabel(selected)}</dd>
+                    <dt className="text-muted-foreground">配置作用域</dt>
+                    <dd>{selected.configScope === "project" ? "项目覆盖" : "全局配置"}</dd>
                     <dt className="text-muted-foreground">传输</dt>
-                    <dd>{selected.transportType ?? "未配置"}</dd>
+                    <dd>{transportLabel(selected)}</dd>
+                    <dt className="text-muted-foreground">本会话</dt>
+                    <dd>{sessionLabel(selected)}</dd>
+                    <dt className="text-muted-foreground">工具授权</dt>
+                    <dd>{selected.enabled ? "已加入当前会话" : "未加入当前会话"}</dd>
                   </dl>
-                  <div className="mt-3 rounded bg-muted/40 p-2">
-                    <p className="font-medium">工具</p>
-                    <p className="mt-1 text-muted-foreground">
-                      {selected.toolsDiscovery === "not-checked"
-                        ? "工具发现：未检查（后续接入）"
-                        : `${selected.tools.length} 个工具`}
+                  {recommended.has(selected.id) ? (
+                    <p className="mt-2 rounded bg-muted/40 px-2 py-1 text-2xs text-muted-foreground">
+                      当前专家推荐此连接器；推荐不会自动授权工具。
                     </p>
-                  </div>
+                  ) : null}
+                  {selected.connectionStatus === "unconfigured" ? (
+                    <p className="mt-2 rounded bg-warning/10 px-2 py-1 text-2xs text-warning-foreground">
+                      该连接器尚未配置。请先在设置中添加同名连接器，再为本会话显式启用。
+                    </p>
+                  ) : null}
+                  {selected.error !== undefined ? (
+                    <p className="mt-2 text-2xs text-destructive">{selected.error}</p>
+                  ) : null}
                   <div className="mt-3 flex flex-wrap gap-1">
-                    <Button type="button" size="xs" variant="ghost" disabled>
-                      连接（后续接入）
-                    </Button>
-                    <Button type="button" size="xs" variant="ghost" disabled>
-                      断开（后续接入）
-                    </Button>
-                    <Button type="button" size="xs" variant="ghost" disabled>
-                      启用/停用（后续接入）
-                    </Button>
+                    {isConnected(selected) ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="secondary"
+                        disabled={saving}
+                        onClick={() => void changeSession(selected, !selected.enabled)}
+                      >
+                        {selected.enabled ? "停用本会话" : "启用本会话"}
+                      </Button>
+                    ) : (
+                      <Button type="button" size="xs" variant="ghost" disabled>
+                        未配置，无法启用
+                      </Button>
+                    )}
+                    {selected.taskEnabled !== null && selected.taskEnabled !== undefined ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={saving}
+                        onClick={() => void restoreInherited(selected)}
+                      >
+                        恢复继承
+                      </Button>
+                    ) : null}
                   </div>
                 </>
               )}
@@ -178,5 +302,128 @@ export function ComposerConnectorsPage({
         </div>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+export function ComposerConnectorsManager({
+  open,
+  onOpenChange,
+  environmentId,
+  threadId,
+  threadOverrides,
+  onSetThreadToolOverrides,
+  recommendedConnectorIds,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId | null;
+  readonly threadOverrides: ThreadToolOverrides | undefined;
+  readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+  readonly recommendedConnectorIds: ReadonlyArray<string>;
+}) {
+  if (!open) {
+    return <ComposerConnectorsPage open={false} onOpenChange={onOpenChange} />;
+  }
+  return (
+    <ComposerConnectorsRegistry
+      onOpenChange={onOpenChange}
+      environmentId={environmentId}
+      threadId={threadId}
+      threadOverrides={threadOverrides}
+      onSetThreadToolOverrides={onSetThreadToolOverrides}
+      recommendedConnectorIds={recommendedConnectorIds}
+    />
+  );
+}
+
+function ComposerConnectorsRegistry({
+  onOpenChange,
+  environmentId,
+  threadId,
+  threadOverrides,
+  onSetThreadToolOverrides,
+  recommendedConnectorIds,
+}: {
+  readonly onOpenChange: (open: boolean) => void;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId | null;
+  readonly threadOverrides: ThreadToolOverrides | undefined;
+  readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+  readonly recommendedConnectorIds: ReadonlyArray<string>;
+}) {
+  const listAtom = serverEnvironment.toolsList({
+    environmentId,
+    input: threadId === null ? {} : { threadId },
+  });
+  const listResult = useAtomValue(listAtom);
+  const refresh = useAtomRefresh(listAtom);
+  const list = AsyncResult.getOrElse(listResult, () => null) as AgentToolsList | null;
+  const views: ConnectorView[] = (list?.mcpServers ?? []).map((server) => ({
+    id: server.name,
+    name: server.name,
+    summary: server.summary,
+    category: server.configScope === "project" ? "项目连接器" : "环境连接器",
+    source: server.definedBy === "project" ? "项目配置" : "全局配置",
+    transportType: server.transportType ?? null,
+    configScope: server.configScope ?? "global",
+    connectionStatus: !server.settingsEnabled
+      ? "disabled"
+      : server.enabled
+        ? "disconnected"
+        : "disabled",
+    enabled: server.enabled,
+    settingsEnabled: server.settingsEnabled,
+    effectiveSource:
+      server.taskEnabled !== null && server.taskEnabled !== undefined
+        ? "task"
+        : server.projectEnabled !== null && server.projectEnabled !== undefined
+          ? "project"
+          : server.globalEnabled !== null && server.globalEnabled !== undefined
+            ? "global"
+            : "default",
+    globalEnabled: server.globalEnabled ?? null,
+    projectEnabled: server.projectEnabled ?? null,
+    taskEnabled: server.taskEnabled ?? null,
+    tools: [],
+    toolsDiscovery: "not-checked",
+    recentUsedAt: null,
+  }));
+  const known = new Set(views.map((view) => view.id));
+  for (const id of recommendedConnectorIds) {
+    if (known.has(id)) continue;
+    views.push({
+      id,
+      name: id,
+      summary: "专家推荐，但当前环境尚未配置同名连接器",
+      category: "专家推荐",
+      source: "专家推荐",
+      transportType: null,
+      configScope: "global",
+      connectionStatus: "unconfigured",
+      enabled: false,
+      settingsEnabled: false,
+      effectiveSource: "default",
+      globalEnabled: null,
+      projectEnabled: null,
+      taskEnabled: null,
+      tools: [],
+      toolsDiscovery: "not-checked",
+      recentUsedAt: null,
+    });
+  }
+  return (
+    <ComposerConnectorsPage
+      open
+      onOpenChange={onOpenChange}
+      connectors={views}
+      recommendedConnectorIds={recommendedConnectorIds}
+      threadId={threadId}
+      threadOverrides={threadOverrides}
+      onSetThreadToolOverrides={onSetThreadToolOverrides}
+      onRefresh={refresh}
+      loading={listResult.waiting && list === null}
+      loadError={listResult._tag === "Failure" ? "连接器加载失败，请重试。" : null}
+    />
   );
 }

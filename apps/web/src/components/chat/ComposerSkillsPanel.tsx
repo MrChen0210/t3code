@@ -91,6 +91,7 @@ export function ComposerSkillsPanel({
   const [query, setQuery] = useState("");
   const [recent, setRecent] = useState<string[]>(readRecentSkills);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId)) as
     | ServerSettings
@@ -156,6 +157,7 @@ export function ComposerSkillsPanel({
 
   const toggle = async (skill: ServerProviderSkill) => {
     setError(null);
+    setNotice(null);
     const enabled = effective(skill);
     const nextEnabled = !enabled;
     if (threadId && onSetThreadToolOverrides) {
@@ -215,6 +217,7 @@ export function ComposerSkillsPanel({
   const clearThreadOverride = async (skill: ServerProviderSkill) => {
     if (!threadId || !onSetThreadToolOverrides) return;
     setError(null);
+    setNotice(null);
     const settingsEnabled = !isSkillDisabled(projectSettings.disabledSkills, skill.name);
     const next = withThreadToolOverride(
       threadOverrides,
@@ -231,6 +234,7 @@ export function ComposerSkillsPanel({
   const clearProjectOverride = async (skill: ServerProviderSkill) => {
     if (!projectId) return;
     setError(null);
+    setNotice(null);
     const entry = resolved.projectSettingsOverrides?.[projectId];
     const nextOverrides = { ...entry?.disabledSkills };
     delete nextOverrides[skill.name];
@@ -265,6 +269,15 @@ export function ComposerSkillsPanel({
           {error}
         </div>
       ) : null}
+      {notice !== null ? (
+        <div className="mx-2 mb-1 rounded-md bg-success/10 px-2 py-1.5 text-xs text-success-foreground">
+          {notice}
+        </div>
+      ) : null}
+      <div className="mx-2 mb-1 text-2xs text-muted-foreground">
+        <T>已导入</T> {libraryRecords?.length ?? 0} <T>项 · 当前会话可用</T> {visible.length}{" "}
+        <T>项</T>
+      </div>
       {skills.length === 0 ? (
         <div className="px-2 py-3 text-xs text-muted-foreground">
           {skillsSupported === false
@@ -306,6 +319,7 @@ export function ComposerSkillsPanel({
                   </span>
                   <span className="mt-0.5 block text-2xs text-muted-foreground/80">
                     {skill.scope ?? skill.path} · {sourceLabel(skill)}
+                    {enabled ? <T> · 本会话可用</T> : <T> · 本会话停用</T>}
                     {libraryRecords?.some(
                       (record) =>
                         record.contentHash !== "" &&
@@ -314,11 +328,13 @@ export function ComposerSkillsPanel({
                       deploymentRecords?.some(
                         (record) => record.skillName.toLowerCase() === skill.name.toLowerCase(),
                       ) ? (
-                        <T> · 已部署</T>
+                        <T> · 已导入 · 当前 Agent 可用</T>
                       ) : (
-                        <T> · 已导入中央库（未部署）</T>
+                        <T> · 已导入 · 未分配到当前 Agent</T>
                       )
-                    ) : null}
+                    ) : (
+                      <T> · 未导入技能库</T>
+                    )}
                   </span>
                   {taskOverride !== undefined ? (
                     <button
@@ -355,15 +371,30 @@ export function ComposerSkillsPanel({
         disabled={onAddSkillFolder === undefined || importing}
         onClick={() => {
           if (!onAddSkillFolder) return;
+          setError(null);
+          setNotice(null);
           setImporting(true);
           void onAddSkillFolder().then((result) => {
             setImporting(false);
-            if (result && !result.ok) setError(result.error ?? gt`技能导入失败`);
+            if (!result) return;
+            if (!result.ok) {
+              setError(result.error ?? gt`技能导入失败`);
+              return;
+            }
+            setNotice(
+              result.duplicate
+                ? gt`「${result.record?.name ?? "技能"}」已在技能库中，已直接复用`
+                : gt`已导入「${result.record?.name ?? "技能"}」`,
+            );
           });
         }}
       >
         <FolderPlusIcon />
-        {onAddSkillFolder === undefined ? <T>从本地添加技能（需桌面端）</T> : <T>从本地添加技能</T>}
+        {onAddSkillFolder === undefined ? (
+          <T>从本地导入 SKILL.md（需桌面端）</T>
+        ) : (
+          <T>从本地导入 SKILL.md</T>
+        )}
       </MenuItem>
       <MenuItem disabled={onManageSkills === undefined} onClick={() => onManageSkills?.()}>
         <Settings2Icon />

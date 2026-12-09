@@ -116,6 +116,7 @@ export function buildConnectorViews(input: ConnectorViewInput): ReadonlyArray<Co
         configScope: "global",
         connectionStatus: "error",
         enabled: false,
+        settingsEnabled: false,
         effectiveSource: "default",
         globalEnabled: null,
         projectEnabled: null,
@@ -163,6 +164,7 @@ export function buildConnectorViews(input: ConnectorViewInput): ReadonlyArray<Co
             ? "disconnected"
             : "disabled",
       enabled,
+      settingsEnabled: projectEnabled ?? globalEnabled ?? false,
       effectiveSource,
       globalEnabled,
       projectEnabled,
@@ -184,6 +186,7 @@ export function buildConnectorViews(input: ConnectorViewInput): ReadonlyArray<Co
       configScope: "global",
       connectionStatus: "unconfigured",
       enabled: false,
+      settingsEnabled: false,
       effectiveSource: "default",
       globalEnabled: null,
       projectEnabled: null,

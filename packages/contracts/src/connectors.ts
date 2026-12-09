@@ -19,6 +19,8 @@ export const ConnectorView = Schema.Struct({
   configScope: Schema.Literals(["global", "project"]),
   connectionStatus: ConnectorConnectionStatus,
   enabled: Schema.Boolean,
+  /** Configured on before any thread switch applies; clients show "connected" by this. */
+  settingsEnabled: Schema.optionalKey(Schema.Boolean),
   effectiveSource: Schema.Literals(["global", "project", "task", "default"]),
   globalEnabled: Schema.NullOr(Schema.Boolean),
   projectEnabled: Schema.NullOr(Schema.Boolean),

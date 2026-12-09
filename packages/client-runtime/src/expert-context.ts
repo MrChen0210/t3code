@@ -9,5 +9,10 @@ export type {
   ExpertSource,
   ComposeExpertContextInput,
   ComposedExpertContext,
+  ExpertRecommendations,
 } from "@t3tools/contracts";
-export { BUILT_IN_EXPERTS, composeExpertContext } from "@t3tools/contracts";
+export {
+  BUILT_IN_EXPERTS,
+  composeExpertContext,
+  expertRecommendationsFor,
+} from "@t3tools/contracts";

@@ -40,7 +40,20 @@ export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
 ): McpProviderSessionTools {
-  const disabledSkills = [...new Set(skills)].toSorted();
+  // Deterministic order and case-insensitive dedupe: the same skill may be named by the
+  // environment, a project, a thread and a provider in different spellings.
+  const uniqueSkills = new Map<string, string>();
+  for (const raw of skills) {
+    const name = raw.trim();
+    if (name.length === 0) continue;
+    const key = name.toLowerCase();
+    if (!uniqueSkills.has(key)) uniqueSkills.set(key, name);
+  }
+  const disabledSkills = [...uniqueSkills.values()].toSorted((left, right) => {
+    const a = left.toLowerCase();
+    const b = right.toLowerCase();
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
   const fingerprint =
     servers.length === 0 && disabledSkills.length === 0
       ? ""
@@ -73,12 +86,19 @@ export function listAgentTools(input: {
   const mcpServers = Object.entries(project.mcpServers)
     .map(([name, server]): AgentToolsMcpServer => {
       const own = projectEntries !== undefined && Object.hasOwn(projectEntries, name);
+      const projectEntry = own ? projectEntries[name] : undefined;
+      const taskEnabled = input.overrides?.mcpServers?.[name];
       return {
         name,
         summary: mcpServerTransportSummary(server.transport),
-        definedBy: own && projectEntries[name]!.transport !== undefined ? "project" : "settings",
+        definedBy: projectEntry?.transport !== undefined ? "project" : "settings",
         settingsEnabled: server.enabled,
         enabled: effective.mcpServers[name]!.enabled,
+        transportType: server.transport.type,
+        configScope: projectEntry?.transport !== undefined ? "project" : "global",
+        globalEnabled: input.settings.mcpServers[name]?.enabled ?? null,
+        projectEnabled: projectEntry?.enabled ?? null,
+        taskEnabled: taskEnabled ?? null,
       };
     })
     .toSorted(byName);

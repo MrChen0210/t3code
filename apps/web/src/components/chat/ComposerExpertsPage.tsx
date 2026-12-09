@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- local Chinese expert page copy */
 import type { EnvironmentId, Expert, ExpertSelection, ExpertTeam } from "@t3tools/contracts";
-import { composeExpertContext } from "@t3tools/contracts";
+import { composeExpertContext, expertRecommendationsFor } from "@t3tools/contracts";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -150,6 +150,11 @@ export function ComposerExpertsPage({
     });
     return context.conflicts.length > 0 ? "所选专家存在冲突，请调整专家选择后再发送。" : null;
   })();
+  const draftRecommendations = expertRecommendationsFor({
+    selection: draftSelection,
+    experts,
+    teams,
+  });
 
   const filterItems = <T extends { readonly name: string; readonly id: string }>(
     items: ReadonlyArray<T>,
@@ -208,14 +213,21 @@ export function ComposerExpertsPage({
   const saveExpert = async () => {
     if (!editingExpert) return;
     setError(null);
+    const skillRefs = (editingExpert.skillRefs ?? []).map((ref) => ref.trim()).filter(Boolean);
+    const connectorRefs = (editingExpert.connectorRefs ?? [])
+      .map((ref) => ref.trim())
+      .filter(Boolean);
+    const { skillRefs: _skillRefs, connectorRefs: _connectorRefs, ...editingRest } = editingExpert;
     const payload: Expert = {
-      ...editingExpert,
+      ...editingRest,
       name: editingExpert.name.trim(),
       description: editingExpert.description.trim(),
       category: editingExpert.category.trim(),
       instructions: editingExpert.instructions.trim(),
       initials: editingExpert.initials.trim() || initialsFor(editingExpert.name),
       tags: editingExpert.tags.map((tag) => tag.trim()).filter(Boolean),
+      ...(skillRefs.length === 0 ? {} : { skillRefs }),
+      ...(connectorRefs.length === 0 ? {} : { connectorRefs }),
       updatedAt: nowIso(),
     };
     if (payload.name.length === 0 || payload.instructions.length === 0) {
@@ -360,6 +372,21 @@ export function ComposerExpertsPage({
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+          {draftSelection !== null &&
+          (draftRecommendations.skillRefs.length > 0 ||
+            draftRecommendations.connectorRefs.length > 0) ? (
+            <div className="rounded-md border border-border/70 bg-muted/30 px-2.5 py-2 text-xs text-muted-foreground">
+              {draftRecommendations.skillRefs.length > 0 ? (
+                <div>推荐技能：{draftRecommendations.skillRefs.join("、")}（需已导入并启用）</div>
+              ) : null}
+              {draftRecommendations.connectorRefs.length > 0 ? (
+                <div className="mt-0.5">
+                  推荐连接器：{draftRecommendations.connectorRefs.join("、")}
+                  （选中专家不会自动授权，请在连接器管理中为当前会话显式启用）
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <input
               className="h-8 min-w-48 flex-1 rounded-md border border-border bg-background px-2 text-sm outline-none focus:ring-2 focus:ring-ring focus:ring-inset"
@@ -604,6 +631,28 @@ export function ComposerExpertsPage({
                     setEditingExpert({
                       ...editingExpert,
                       tags: event.target.value.split(",").map((tag) => tag.trim()),
+                    })
+                  }
+                />
+                <input
+                  className="rounded border px-2 py-1 text-sm"
+                  placeholder="推荐技能（逗号分隔，技能名称）"
+                  value={(editingExpert.skillRefs ?? []).join(", ")}
+                  onChange={(event) =>
+                    setEditingExpert({
+                      ...editingExpert,
+                      skillRefs: event.target.value.split(",").map((ref) => ref.trim()),
+                    })
+                  }
+                />
+                <input
+                  className="rounded border px-2 py-1 text-sm"
+                  placeholder="推荐连接器（逗号分隔，连接器标识）"
+                  value={(editingExpert.connectorRefs ?? []).join(", ")}
+                  onChange={(event) =>
+                    setEditingExpert({
+                      ...editingExpert,
+                      connectorRefs: event.target.value.split(",").map((ref) => ref.trim()),
                     })
                   }
                 />
