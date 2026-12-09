@@ -546,21 +546,33 @@ export const make = Effect.gen(function* () {
     void runPromise(revealMain(window));
   };
 
-  const ensureTray = (window: Electron.BrowserWindow) => {
-    if (tray !== null) return;
-    tray = new Electron.Tray(
-      mainWindowIconPath === null ? Electron.nativeImage.createEmpty() : mainWindowIconPath,
-    );
-    tray.setToolTip("研伴");
-    tray.setContextMenu(
-      Electron.Menu.buildFromTemplate([
-        { label: "打开研伴", click: () => showMainWindow(window) },
-        { type: "separator" },
-        { label: "退出研伴", click: () => quitFromCloseBehavior() },
-      ]),
-    );
-    tray.on("click", () => showMainWindow(window));
-    tray.on("double-click", () => showMainWindow(window));
+  const ensureTray = (window: Electron.BrowserWindow): boolean => {
+    if (tray !== null) return true;
+    if (typeof Electron.Tray !== "function") return false;
+    try {
+      tray = new Electron.Tray(
+        mainWindowIconPath === null ? Electron.nativeImage.createEmpty() : mainWindowIconPath,
+      );
+      tray.setToolTip("研伴");
+      tray.setContextMenu(
+        Electron.Menu.buildFromTemplate([
+          { label: "打开研伴", click: () => showMainWindow(window) },
+          { type: "separator" },
+          { label: "退出研伴", click: () => quitFromCloseBehavior() },
+        ]),
+      );
+      tray.on("click", () => showMainWindow(window));
+      tray.on("double-click", () => showMainWindow(window));
+      return true;
+    } catch (cause) {
+      tray = null;
+      void runPromise(
+        logWindowWarning("failed to create system tray icon", {
+          cause,
+        }),
+      );
+      return false;
+    }
   };
 
   const applyCloseBehavior = (window: Electron.BrowserWindow, behavior: "tray" | "exit") => {
@@ -568,7 +580,7 @@ export const make = Effect.gen(function* () {
       quitFromCloseBehavior();
       return;
     }
-    ensureTray(window);
+    if (!ensureTray(window)) return;
     window.hide();
   };
 
@@ -1298,6 +1310,8 @@ export const make = Effect.gen(function* () {
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
+    // Keep the system tray icon visible during normal use, not only after minimizing to it.
+    ensureTray(window);
     remoteRequestHeaderOwner = window;
     const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
       window.webContents.session,
