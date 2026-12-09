@@ -1,3 +1,5 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
@@ -14,6 +16,56 @@ import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
+
+export class StateDatabaseDamagedError extends Schema.TaggedError<StateDatabaseDamagedError>()(
+  "StateDatabaseDamagedError",
+  {
+    dbPath: Schema.String,
+    details: Schema.String,
+  },
+) {
+  override get message(): string {
+    const details = this.details.trim().length > 0 ? `\n${this.details}` : "";
+    return `研伴数据库完整性检查失败：${this.dbPath}。数据目录已原样保留，未删除、未重建任何文件。请先备份整个数据目录，再将 statev2.sqlite 及其 -wal、-shm 文件移出后重新启动。${details}`;
+  }
+}
+
+/**
+ * Startup must fail loudly on a damaged database instead of opening it read-write and letting
+ * SQLite repair or truncate pages. Nothing in this check mutates the data directory.
+ */
+const assertDatabaseIntegrity = Effect.fn("SqlitePersistence.assertDatabaseIntegrity")(function* (
+  dbPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(dbPath))) return;
+  const rows = yield* Effect.try({
+    try: () => {
+      const database = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+      try {
+        return database.prepare("PRAGMA integrity_check").all() as ReadonlyArray<
+          Readonly<Record<string, unknown>>
+        >;
+      } finally {
+        database.close();
+      }
+    },
+    catch: (cause) =>
+      new StateDatabaseDamagedError({
+        dbPath,
+        details: cause instanceof Error ? cause.message : String(cause),
+      }),
+  });
+  const problems = rows
+    .map((row) => String(Object.values(row)[0] ?? ""))
+    .filter((value) => value.length > 0 && value.trim().toLowerCase() !== "ok");
+  if (problems.length > 0) {
+    return yield* new StateDatabaseDamagedError({
+      dbPath,
+      details: problems.slice(0, 20).join("\n"),
+    });
+  }
+});
 
 export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDatabaseError>()(
   "ServerOwnsDatabaseError",
@@ -141,10 +193,17 @@ export const layerMemory = Layer.provideMerge(
 
 const makeLayerConfig = <E, R>(
   fromPath: (dbPath: string) => Layer.Layer<SqlClient.SqlClient, E, R>,
+  options: { readonly integrityCheck: boolean } = { integrityCheck: true },
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const { dbPath } = yield* ServerConfig.ServerConfig;
+      const { dbPath, stateDir } = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      if (options.integrityCheck) {
+        // Check before any import or migration can open the file read-write.
+        yield* assertDatabaseIntegrity(dbPath);
+        yield* assertDatabaseIntegrity(path.join(stateDir, "state.sqlite"));
+      }
       yield* initializeV2Database(dbPath);
       return fromPath(dbPath);
     }),
@@ -155,4 +214,5 @@ export const layerConfig = makeLayerConfig(layerFromPath);
 /** For CLI commands: pending migrations run only while no server owns the T3 home. */
 export const layerCliConfig = makeLayerConfig(
   makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner())),
+  { integrityCheck: false },
 );

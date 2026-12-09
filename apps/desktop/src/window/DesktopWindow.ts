@@ -84,6 +84,23 @@ function resolveAppForQuitListener(): Electron.App | null {
   }
 }
 
+export type MainWindowCloseDialogChoice = "exit" | "tray" | "cancel";
+
+/** The dialog's X button and Esc resolve to `cancelId` (2), which must never quit or minimize. */
+export function resolveMainWindowCloseDialogChoice(response: number): MainWindowCloseDialogChoice {
+  if (response === 0) return "exit";
+  if (response === 1) return "tray";
+  return "cancel";
+}
+
+export function resolveMainWindowCloseDialogOutcome(
+  response: number,
+  checkboxChecked: boolean,
+): { readonly behavior: MainWindowCloseDialogChoice; readonly remember: boolean } {
+  const behavior = resolveMainWindowCloseDialogChoice(response);
+  return { behavior, remember: behavior !== "cancel" && checkboxChecked };
+}
+
 function resolveHasNativeCloseBehavior(): boolean {
   try {
     return (
@@ -578,9 +595,9 @@ export const make = Effect.gen(function* () {
           title: "关闭研伴",
           message: "要退出研伴，还是最小化到系统托盘？",
           detail: "最小化到系统托盘后，研伴、任务与 Muse 总控会继续运行。",
-          buttons: ["退出研伴", "最小化到系统托盘"],
+          buttons: ["退出研伴", "最小化到系统托盘", "取消"],
           defaultId: 1,
-          cancelId: 1,
+          cancelId: 2,
           noLink: true,
           checkboxLabel: "记住我的选择，下次不再询问",
           checkboxChecked: false,
@@ -594,21 +611,21 @@ export const make = Effect.gen(function* () {
       ),
     );
     closeDialogPending = false;
-    if (result === null) {
-      applyCloseBehavior(window, "tray");
-      return;
-    }
-    const nextBehavior: "exit" | "tray" = result.response === 0 ? "exit" : "tray";
-    if (result.checkboxChecked) {
+    // A dialog failure leaves the window open; it must never imply exit or tray.
+    if (result === null) return;
+    const outcome = resolveMainWindowCloseDialogOutcome(result.response, result.checkboxChecked);
+    if (outcome.behavior === "cancel") return;
+    // Only an explicit exit or tray selection may be remembered.
+    if (outcome.remember) {
       yield* clientSettings
-        .set({ ...settings, closeBehavior: nextBehavior })
+        .set({ ...settings, closeBehavior: outcome.behavior })
         .pipe(
           Effect.catch((error) =>
             logWindowWarning("failed to persist close behavior", { message: error.message }),
           ),
         );
     }
-    applyCloseBehavior(window, nextBehavior);
+    applyCloseBehavior(window, outcome.behavior);
   });
 
   const allowCloseOnAppQuit = () => {

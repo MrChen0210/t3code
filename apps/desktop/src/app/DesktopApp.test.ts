@@ -32,6 +32,7 @@ import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
+import * as DesktopInstanceCoordinator from "./DesktopInstanceCoordinator.ts";
 import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
@@ -137,6 +138,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           register: Effect.void,
           relaunch: () => Effect.void,
         }),
+        Effect.provideService(DesktopInstanceCoordinator.DesktopInstanceCoordinator, {
+          onFocusRequest: () => Effect.void,
+        } as DesktopInstanceCoordinator.DesktopInstanceCoordinator["Service"]),
         Effect.provideService(DesktopClerk.DesktopClerk, {
           configure: Effect.void,
         } as DesktopClerk.DesktopClerk["Service"]),
