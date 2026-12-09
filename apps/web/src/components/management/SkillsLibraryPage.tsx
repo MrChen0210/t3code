@@ -27,7 +27,7 @@ import {
   UploadIcon,
   Wand2Icon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
 import {
@@ -133,6 +133,7 @@ export function SkillsLibraryPage({
   const [query, setQuery] = useState("");
   const [installedQuery, setInstalledQuery] = useState("");
   const [market, setMarket] = useState<SkillMarketResult | null>(null);
+  const [marketLimit, setMarketLimit] = useState(24);
   const [featuredItems, setFeaturedItems] = useState<ReadonlyArray<SkillMarketItem>>([]);
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState<string | null>(null);
@@ -224,7 +225,9 @@ export function SkillsLibraryPage({
     return { record, assignedAgents };
   });
 
-  const normalizedInstalledQuery = installedQuery.trim().toLowerCase();
+  const deferredQuery = useDeferredValue(query);
+  const deferredInstalledQuery = useDeferredValue(installedQuery);
+  const normalizedInstalledQuery = deferredInstalledQuery.trim().toLowerCase();
   const visibleInstalled = installedCards.filter(({ record }) => {
     if (category !== "all" && !record.tags.includes(category)) return false;
     if (normalizedInstalledQuery.length === 0) return true;
@@ -240,7 +243,7 @@ export function SkillsLibraryPage({
         ? market.view.items.filter((item) => item.isOfficial === true)
         : market.view.items;
     const source = items.length > 0 || marketTab !== "recommended" ? items : market.view.items;
-    const normalized = query.trim().toLowerCase();
+    const normalized = deferredQuery.trim().toLowerCase();
     const filtered = source.filter((item) => {
       if (category !== "all" && item.source !== category) return false;
       if (normalized.length === 0) return true;
@@ -252,6 +255,7 @@ export function SkillsLibraryPage({
       return rightValue - leftValue;
     });
   })();
+  const visibleMarketItems = marketItems.slice(0, marketLimit);
 
   const toggleSkill = async (record: SkillLibraryRecord, enabled: boolean) => {
     setError(null);
@@ -517,7 +521,7 @@ export function SkillsLibraryPage({
               </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {marketItems.map((item) => (
+                {visibleMarketItems.map((item) => (
                   <article
                     key={item.id}
                     className="flex min-h-44 flex-col rounded-xl border border-border/70 bg-card p-4 transition-[border-color,box-shadow] hover:border-border hover:shadow-sm"
@@ -567,6 +571,20 @@ export function SkillsLibraryPage({
                 ))}
               </div>
             )
+          ) : null}
+          {!marketLoading &&
+          marketTab !== "bundles" &&
+          marketItems.length > visibleMarketItems.length ? (
+            <div className="flex justify-center pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setMarketLimit((current) => current + 24)}
+              >
+                显示更多技能
+              </Button>
+            </div>
           ) : null}
         </div>
       ) : (

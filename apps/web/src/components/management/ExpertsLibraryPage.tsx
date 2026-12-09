@@ -17,7 +17,7 @@ import {
   UsersIcon,
   WrenchIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useDeferredValue, useState, type ReactNode } from "react";
 
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -217,7 +217,8 @@ export function ExpertsLibraryPage({
     );
   })();
 
-  const normalizedQuery = query.trim().toLowerCase();
+  const deferredQuery = useDeferredValue(query);
+  const normalizedQuery = deferredQuery.trim().toLowerCase();
 
   const matchesQueryExpert = (expert: Expert) => {
     if (category !== "all" && expert.category !== category) return false;

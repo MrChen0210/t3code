@@ -1,7 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- local Chinese connector library copy */
-import type { EnvironmentId, ThreadId, ThreadToolOverrides } from "@t3tools/contracts";
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import {
+  mcpServerTransportSummary,
+  type EnvironmentId,
+  type ThreadId,
+  type ThreadToolOverrides,
+} from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { Link2Icon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
@@ -45,33 +49,26 @@ export function ConnectorsLibraryPage({
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
-  const listAtom = serverEnvironment.toolsList({
-    environmentId,
-    input: threadId === null ? {} : { threadId },
-  });
-  const listResult = useAtomValue(listAtom);
-  const refresh = useAtomRefresh(listAtom);
-  const list = AsyncResult.getOrElse(listResult, () => null);
   const servers = useMcpServerDialog({
     environmentId,
     names,
-    onAdded: () => {
-      refresh();
-      setActionError(null);
-    },
+    onAdded: () => setActionError(null),
   });
 
-  const known: ConnectorCardData[] = (list?.mcpServers ?? []).map((server) => ({
-    id: server.name,
-    name: server.name,
-    summary: server.summary,
-    transportType: server.transportType ?? null,
-    configScope: server.configScope ?? "global",
-    settingsEnabled: server.settingsEnabled,
-    enabled: server.enabled,
-    taskEnabled: server.taskEnabled ?? null,
-    error: undefined,
-  }));
+  const known: ConnectorCardData[] = Object.entries(configs).map(([name, config]) => {
+    const taskEnabled = threadOverrides?.mcpServers?.[name] ?? null;
+    return {
+      id: name,
+      name,
+      summary: mcpServerTransportSummary(config.transport),
+      transportType: config.transport.type,
+      configScope: "global",
+      settingsEnabled: config.enabled,
+      enabled: taskEnabled ?? config.enabled,
+      taskEnabled,
+      error: undefined,
+    };
+  });
   const knownIds = new Set(known.map((connector) => connector.id));
   const recommended = new Set(recommendedConnectorIds);
   const cards: ConnectorCardData[] = [...known];
@@ -114,7 +111,6 @@ export function ConnectorsLibraryPage({
     const saved = await onSetThreadToolOverrides(next);
     setSavingId(null);
     if (!saved) setActionError("会话连接器开关保存失败，请重试。");
-    else refresh();
   };
 
   return (
@@ -154,15 +150,7 @@ export function ConnectorsLibraryPage({
           {actionError}
         </div>
       ) : null}
-      {listResult._tag === "Failure" ? (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive">
-          连接器加载失败，请重试。
-        </div>
-      ) : null}
-
-      {listResult.waiting && list === null ? (
-        <div className="py-16 text-center text-sm text-muted-foreground">正在加载连接器…</div>
-      ) : visible.length === 0 ? (
+      {visible.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border/80 px-6 py-16 text-center">
           <Link2Icon className="size-8 text-muted-foreground/50" />
           <p className="text-sm font-medium">暂无连接器</p>

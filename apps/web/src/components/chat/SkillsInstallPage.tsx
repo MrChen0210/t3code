@@ -63,6 +63,7 @@ export function SkillsInstallPage({
   const [marketQuery, setMarketQuery] = React.useState("");
   const [marketSource, setMarketSource] = React.useState("");
   const [market, setMarket] = React.useState<SkillMarketResult | null>(null);
+  const [marketLimit, setMarketLimit] = React.useState(24);
   const [marketLoading, setMarketLoading] = React.useState(false);
   const [localMode, setLocalMode] = React.useState<LocalMode>("folder");
   const [folderPath, setFolderPath] = React.useState("");
@@ -337,7 +338,7 @@ export function SkillsInstallPage({
             <p className="py-10 text-center text-sm text-muted-foreground">没有匹配的技能</p>
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {(market?.view?.items ?? []).map((item: SkillMarketItem) => (
+            {(market?.view?.items ?? []).slice(0, marketLimit).map((item: SkillMarketItem) => (
               <div
                 key={item.id}
                 className="flex min-h-36 flex-col rounded-lg border border-border bg-card p-3"
@@ -370,6 +371,18 @@ export function SkillsInstallPage({
               </div>
             ))}
           </div>
+          {!marketLoading && (market?.view?.items.length ?? 0) > marketLimit ? (
+            <div className="flex justify-center pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setMarketLimit((current) => current + 24)}
+              >
+                显示更多技能
+              </Button>
+            </div>
+          ) : null}
           {market?.view?.limitations?.length ? (
             <p className="mt-3 text-2xs text-muted-foreground">
               {market.view.limitations.join("；")}

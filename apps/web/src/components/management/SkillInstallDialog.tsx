@@ -61,7 +61,7 @@ export function SkillInstallDialog({
   const install = useAtomCommand(skillLibraryInstall, { reportFailure: false });
   const deploy = useAtomCommand(skillDeploy, { reportFailure: false });
   const [preview, setPreview] = useState<SkillInstallPreview | null>(null);
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(open && target !== null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflictPolicy, setConflictPolicy] = useState<"keep" | "replace" | "rename">("keep");

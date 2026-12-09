@@ -7,7 +7,7 @@ import type {
   ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { BlocksIcon, BotIcon, Link2Icon, Wand2Icon, XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -17,6 +17,10 @@ import { ExpertsLibraryPage } from "./ExpertsLibraryPage";
 import { SkillsLibraryPage } from "./SkillsLibraryPage";
 
 export type ManagementTab = "experts" | "skills" | "connectors";
+
+const MemoExpertsLibraryPage = memo(ExpertsLibraryPage);
+const MemoSkillsLibraryPage = memo(SkillsLibraryPage);
+const MemoConnectorsLibraryPage = memo(ConnectorsLibraryPage);
 
 interface ManagementTabOption {
   readonly id: ManagementTab;
@@ -64,6 +68,19 @@ export function ManagementPage({
   recommendedConnectorIds,
 }: ManagementPageProps) {
   const [tab, setTab] = useState<ManagementTab>(initialTab);
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<ManagementTab>>(
+    () => new Set([initialTab]),
+  );
+
+  const activateTab = (next: ManagementTab) => {
+    setVisitedTabs((current) => {
+      if (current.has(next)) return current;
+      const updated = new Set(current);
+      updated.add(next);
+      return updated;
+    });
+    setTab(next);
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -112,7 +129,7 @@ export function ManagementPage({
                         ? "bg-background text-foreground shadow-xs ring-1 ring-border/60 ring-inset"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
-                    onClick={() => setTab(id)}
+                    onClick={() => activateTab(id)}
                   >
                     <Icon className="size-3.5" />
                     {label}
@@ -133,27 +150,33 @@ export function ManagementPage({
             </div>
           </header>
           <div className="min-h-0 flex-1 overflow-hidden">
-            {tab === "experts" ? (
-              <ExpertsLibraryPage environmentId={environmentId} expertState={expertState} />
+            {visitedTabs.has("experts") ? (
+              <div className="h-full min-h-0" hidden={tab !== "experts"}>
+                <MemoExpertsLibraryPage environmentId={environmentId} expertState={expertState} />
+              </div>
             ) : null}
-            {tab === "skills" ? (
-              <SkillsLibraryPage
-                environmentId={environmentId}
-                projectId={projectId}
-                skills={skills}
-                pickFolder={pickFolder}
-                pickSkillArchive={pickSkillArchive}
-                onSkillsChanged={onSkillsChanged}
-              />
+            {visitedTabs.has("skills") ? (
+              <div className="h-full min-h-0" hidden={tab !== "skills"}>
+                <MemoSkillsLibraryPage
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  skills={skills}
+                  pickFolder={pickFolder}
+                  pickSkillArchive={pickSkillArchive}
+                  onSkillsChanged={onSkillsChanged}
+                />
+              </div>
             ) : null}
-            {tab === "connectors" ? (
-              <ConnectorsLibraryPage
-                environmentId={environmentId}
-                threadId={threadId}
-                threadOverrides={threadOverrides}
-                onSetThreadToolOverrides={onSetThreadToolOverrides}
-                recommendedConnectorIds={recommendedConnectorIds}
-              />
+            {visitedTabs.has("connectors") ? (
+              <div className="h-full min-h-0" hidden={tab !== "connectors"}>
+                <MemoConnectorsLibraryPage
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  threadOverrides={threadOverrides}
+                  onSetThreadToolOverrides={onSetThreadToolOverrides}
+                  recommendedConnectorIds={recommendedConnectorIds}
+                />
+              </div>
             ) : null}
           </div>
         </div>
