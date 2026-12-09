@@ -323,6 +323,8 @@ import {
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import { buildUsageAggregateReport } from "./usage/usageAggregate.ts";
+import { readMagpieUsageSnapshot } from "./provider/MagpieUsageGateway.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
@@ -3223,6 +3225,16 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
+        [WS_METHODS.serverGetUsageAggregate]: (_input) =>
+          Effect.fn("UsageAggregate.read")(function* () {
+            const providers = yield* providerRegistry.getProviders;
+            const magpie = yield* Effect.promise(() => readMagpieUsageSnapshot());
+            return buildUsageAggregateReport({
+              providers,
+              magpie,
+              readAt: DateTime.formatIso(yield* DateTime.now),
+            });
+          })(),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),

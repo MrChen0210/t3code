@@ -288,16 +288,40 @@ function groupModels(catalog: unknown): Omit<MagpieDiscovery, "port"> {
   return { groups: [...groups.values()], skipped };
 }
 
+function magpiePortCandidates(
+  explicitPort: number | undefined,
+  configured: number | undefined,
+): readonly number[] {
+  if (explicitPort !== undefined) return [explicitPort];
+  return configured !== undefined && configured !== DEFAULT_PORT
+    ? [configured, DEFAULT_PORT]
+    : [DEFAULT_PORT];
+}
+
+/**
+ * The loopback port that identifies itself as Magpie. Usage readers call this before querying
+ * the gateway's usage endpoints, so they do not probe unrelated local services.
+ */
+export async function discoverMagpieGatewayPort(options?: { port?: number }): Promise<number> {
+  const explicitPort = options?.port;
+  if (explicitPort !== undefined && !validPort(explicitPort)) throw new Error(UNAVAILABLE);
+  const configured = explicitPort === undefined ? await configuredPort() : undefined;
+  for (const port of magpiePortCandidates(explicitPort, configured)) {
+    try {
+      const hello = record(await requestJson(port, "/api/hello", MAX_HELLO_BYTES));
+      if (hello?.name === "magpie") return port;
+    } catch {
+      continue;
+    }
+  }
+  throw new Error(UNAVAILABLE);
+}
+
 export async function discoverMagpie(options?: { port?: number }): Promise<MagpieDiscovery> {
   const explicitPort = options?.port;
   if (explicitPort !== undefined && !validPort(explicitPort)) throw new Error(UNAVAILABLE);
   const configured = explicitPort === undefined ? await configuredPort() : undefined;
-  const ports =
-    explicitPort !== undefined
-      ? [explicitPort]
-      : configured !== undefined && configured !== DEFAULT_PORT
-        ? [configured, DEFAULT_PORT]
-        : [DEFAULT_PORT];
+  const ports = magpiePortCandidates(explicitPort, configured);
 
   for (const port of ports) {
     try {

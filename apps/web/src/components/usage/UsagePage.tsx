@@ -78,6 +78,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
+import { UsageAggregateSection } from "./UsageAggregate";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -201,8 +202,10 @@ export function UsagePage() {
   }));
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
+  const showingAggregate = metric === "aggregate";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
+  const [aggregateRefreshToken, setAggregateRefreshToken] = useState(0);
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
@@ -317,6 +320,12 @@ export function UsagePage() {
   const refreshWindow = () => {
     if (refreshingRef.current) return;
 
+    if (showingAggregate) {
+      refreshingRef.current = true;
+      setIsRefreshing(true);
+      setAggregateRefreshToken((token) => token + 1);
+      return;
+    }
     if (showingLimits) {
       refreshingRef.current = true;
       setIsRefreshing(true);
@@ -452,7 +461,13 @@ export function UsagePage() {
         </ToggleGroup>
         <Button
           onClick={refreshWindow}
-          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
+          aria-label={
+            showingLimits
+              ? gt`Refresh limits`
+              : showingAggregate
+                ? gt`Refresh quotas`
+                : gt`Refresh usage`
+          }
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
           size="icon-sm"
@@ -509,7 +524,13 @@ export function UsagePage() {
         </Select>
         <Button
           onClick={refreshWindow}
-          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
+          aria-label={
+            showingLimits
+              ? gt`Refresh limits`
+              : showingAggregate
+                ? gt`Refresh quotas`
+                : gt`Refresh usage`
+          }
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
           size="icon-sm"
@@ -538,11 +559,34 @@ export function UsagePage() {
                 {environments.length === 0
                   ? showingLimits
                     ? gt`Connect an environment to see limits.`
-                    : gt`Connect an environment to see usage.`
+                    : showingAggregate
+                      ? gt`Connect an environment to see quotas.`
+                      : gt`Connect an environment to see usage.`
                   : showingLimits
                     ? gt`Select an environment to see limits.`
-                    : gt`Select an environment to see usage.`}
+                    : showingAggregate
+                      ? gt`Select an environment to see quotas.`
+                      : gt`Select an environment to see usage.`}
               </p>
+            ) : showingAggregate ? (
+              <UsageAggregateSection
+                environments={selectedEnvironments
+                  .filter(
+                    (environment) => environment.isConnected && environment.canReadDiagnostics,
+                  )
+                  .map((environment) => ({
+                    environmentId: environment.environmentId,
+                    label: environment.label,
+                  }))}
+                merged={merged}
+                days={windowDays}
+                hour12={hour12}
+                refreshToken={aggregateRefreshToken}
+                onBusyChange={(busy) => {
+                  setIsRefreshing(busy);
+                  if (!busy) refreshingRef.current = false;
+                }}
+              />
             ) : showingLimits ? (
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
@@ -580,7 +624,7 @@ export function UsagePage() {
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
-      {showingLimits ? null : (
+      {showingLimits || showingAggregate ? null : (
         <UsageModelDialogHost
           models={merged.models}
           environments={shown?.environments ?? selectedEnvironments}
