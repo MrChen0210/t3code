@@ -88,6 +88,7 @@ export const BUILT_IN_EXPERTS: ReadonlyArray<Expert> = [
     source: "builtin",
     createdAt: BUILT_AT,
     updatedAt: BUILT_AT,
+    connectorRefs: ["github"],
     exclusiveScopes: ["implementation"],
   },
   {
@@ -118,6 +119,7 @@ export const BUILT_IN_EXPERTS: ReadonlyArray<Expert> = [
     source: "builtin",
     createdAt: BUILT_AT,
     updatedAt: BUILT_AT,
+    connectorRefs: ["github"],
     exclusiveScopes: ["implementation"],
   },
   {
@@ -133,6 +135,7 @@ export const BUILT_IN_EXPERTS: ReadonlyArray<Expert> = [
     source: "builtin",
     createdAt: BUILT_AT,
     updatedAt: BUILT_AT,
+    connectorRefs: ["github"],
     exclusiveScopes: ["implementation"],
   },
   {
@@ -148,6 +151,7 @@ export const BUILT_IN_EXPERTS: ReadonlyArray<Expert> = [
     source: "builtin",
     createdAt: BUILT_AT,
     updatedAt: BUILT_AT,
+    connectorRefs: ["github"],
     exclusiveScopes: ["review"],
   },
   {
@@ -163,9 +167,66 @@ export const BUILT_IN_EXPERTS: ReadonlyArray<Expert> = [
     source: "builtin",
     createdAt: BUILT_AT,
     updatedAt: BUILT_AT,
+    connectorRefs: ["web-search"],
     exclusiveScopes: ["research"],
   },
 ];
+
+function dedupeRefs(values: ReadonlyArray<string>, caseInsensitive: boolean): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of values) {
+    const value = raw.trim();
+    if (value.length === 0) continue;
+    const key = caseInsensitive ? value.toLowerCase() : value;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(value);
+  }
+  return result;
+}
+
+function selectedExpertMembers(input: ComposeExpertContextInput): Expert[] {
+  const selection = input.selection ?? null;
+  if (!selection || (!selection.expertId && !selection.teamId)) return [];
+  const experts = new Map(input.experts.map((expert) => [expert.id, expert]));
+  if (selection.teamId) {
+    const team = (input.teams ?? []).find((candidate) => candidate.id === selection.teamId);
+    if (!team) return [];
+    return team.memberIds.flatMap((id) => {
+      const expert = experts.get(id);
+      return expert ? [expert] : [];
+    });
+  }
+  const expert = selection.expertId ? experts.get(selection.expertId) : undefined;
+  return expert ? [expert] : [];
+}
+
+export interface ExpertRecommendations {
+  /** Ordered, deduplicated skill names the selected expert or team recommends. */
+  readonly skillRefs: ReadonlyArray<string>;
+  /** Ordered, deduplicated connector ids the selected expert or team recommends. */
+  readonly connectorRefs: ReadonlyArray<string>;
+}
+
+/**
+ * Expert recommendations are data, never permissions: selecting a member only makes these
+ * visible. Skills still need an import/enablement and connectors still need the user's explicit
+ * session switch before an agent can use them.
+ */
+export function expertRecommendationsFor(input: ComposeExpertContextInput): ExpertRecommendations {
+  const members = selectedExpertMembers(input);
+  return {
+    skillRefs: dedupeRefs(
+      members.flatMap((member) => member.skillRefs ?? []),
+      true,
+    ),
+    connectorRefs: dedupeRefs(
+      members.flatMap((member) => member.connectorRefs ?? []),
+      false,
+    ),
+  };
+}
 
 export interface ComposeExpertContextInput {
   readonly selection?: ExpertSelection | null | undefined;
@@ -204,6 +265,13 @@ function expertConflictsFor(members: ReadonlyArray<Expert>): string[] {
   return conflicts;
 }
 
+function recommendedSkillsSection(skillRefs: ReadonlyArray<string> | undefined): string {
+  const refs = dedupeRefs(skillRefs ?? [], true);
+  return refs.length === 0
+    ? ""
+    : `推荐技能（仅当当前 Agent 已导入并启用时可用）：${refs.join("、")}`;
+}
+
 /**
  * Turns the selected expert or ordered team into developer instructions. A team keeps each
  * member's section separate and in order, so conflicting roles are visible rather than merged.
@@ -225,11 +293,15 @@ export function composeExpertContext(input: ComposeExpertContextInput): Composed
     const sections = members.map(
       (member, index) => `## 成员 ${index + 1}：${member.name}\n${member.instructions.trim()}`,
     );
+    const recommended = recommendedSkillsSection(
+      members.flatMap((member) => member.skillRefs ?? []),
+    );
     return {
       developerPrompt: [
         `# 专家团：${team.name}`,
         team.description.trim(),
         ...sections,
+        ...(recommended.length === 0 ? [] : [recommended]),
         "以上成员按顺序协作；若职责冲突，以用户最新指令为准，不要静默覆盖其他成员的分工。",
       ].join("\n\n"),
       memberIds: members.map((member) => member.id),
@@ -239,8 +311,13 @@ export function composeExpertContext(input: ComposeExpertContextInput): Composed
 
   const expert = selection.expertId ? experts.get(selection.expertId) : undefined;
   if (!expert) return EMPTY_EXPERT_CONTEXT;
+  const recommended = recommendedSkillsSection(expert.skillRefs);
   return {
-    developerPrompt: `# 专家：${expert.name}\n${expert.instructions.trim()}`,
+    developerPrompt: [
+      `# 专家：${expert.name}`,
+      expert.instructions.trim(),
+      ...(recommended.length === 0 ? [] : [recommended]),
+    ].join("\n\n"),
     memberIds: [expert.id],
     conflicts: [],
   };

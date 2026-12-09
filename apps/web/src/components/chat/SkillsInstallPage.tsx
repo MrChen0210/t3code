@@ -362,19 +362,20 @@ export function SkillsInstallPage({
                 className={`rounded px-3 py-1.5 text-sm ${localMode === mode ? "bg-accent font-medium" : "text-muted-foreground"}`}
                 onClick={() => setLocalMode(mode)}
               >
-                {mode === "folder" ? "本地文件夹" : "ZIP 安装"}
+                {mode === "folder" ? "本地 SKILL.md" : "ZIP 安装"}
               </button>
             ))}
           </div>
           {localMode === "folder" ? (
             <div className="space-y-2 rounded-lg border border-border p-4">
               <p className="text-sm">
-                选择一个包含 SKILL.md 的技能文件夹。安装前会扫描文件数量、大小、脚本与符号链接。
+                选择一个包含 SKILL.md 的技能文件夹，也可直接填写 SKILL.md
+                的绝对路径。安装前会扫描文件数量、大小、脚本与符号链接。
               </p>
               <div className="flex gap-2">
                 <input
                   className="h-8 flex-1 rounded-md border border-border bg-background px-2 text-sm"
-                  placeholder="技能文件夹绝对路径"
+                  placeholder="技能文件夹或 SKILL.md 绝对路径"
                   value={folderPath}
                   onChange={(event) => setFolderPath(event.target.value)}
                 />
@@ -382,13 +383,19 @@ export function SkillsInstallPage({
                   type="button"
                   size="sm"
                   onClick={() =>
-                    void (pickFolder
-                      ? scanFolder()
-                      : scan({ kind: "folder", path: folderPath.trim() }))
+                    void (folderPath.trim().length > 0
+                      ? scan({ kind: "folder", path: folderPath.trim() })
+                      : pickFolder
+                        ? scanFolder()
+                        : scan({ kind: "folder", path: "" }))
                   }
                   disabled={busy}
                 >
-                  {pickFolder ? "选择文件夹" : "扫描路径"}
+                  {folderPath.trim().length > 0
+                    ? "扫描路径"
+                    : pickFolder
+                      ? "选择文件夹"
+                      : "扫描路径"}
                 </Button>
               </div>
             </div>

@@ -14,6 +14,8 @@ import type {
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   Globe2Icon,
   LayoutGridIcon,
@@ -114,8 +116,8 @@ export function ComposerSkillsPage({
   onOpenChange,
   environmentId,
   projectId,
-  threadId: _threadId,
-  threadOverrides: _threadOverrides,
+  threadId,
+  threadOverrides,
   onSetThreadToolOverrides: _onSetThreadToolOverrides,
   skills,
   pickFolder,
@@ -145,6 +147,11 @@ export function ComposerSkillsPage({
     | ServerSettings
     | undefined;
   const resolved = settings ?? DEFAULT_SERVER_SETTINGS;
+  const projectSettings = resolveProjectSettings(resolved, projectId).settings;
+  const effectiveDisabled = applyThreadToolOverrides(
+    projectSettings,
+    threadOverrides,
+  ).disabledSkills;
   const libraryAtom = skillLibraryQuery({ environmentId, input: {} });
   const targetsAtom = skillDeploymentTargetsQuery({ environmentId, input: {} });
   const recordsAtom = skillDeploymentRecordsQuery({ environmentId, input: {} });
@@ -169,6 +176,17 @@ export function ComposerSkillsPage({
   const agents = buildSkillsManagerAgents(targets, deployments);
   const cards = buildSkillsManagerCards({ records, skills, deployments });
   const scopeCards = cardsForScope(cards, selectedAgent);
+  const sessionAvailableFor = (card: SkillsManagerCard) => {
+    const deployed =
+      selectedAgent !== null
+        ? card.deployments[selectedAgent] !== undefined
+        : Object.keys(card.deployments).length > 0;
+    return (card.skill !== undefined || deployed) && !isSkillDisabled(effectiveDisabled, card.name);
+  };
+  const sessionEnabledCount = scopeCards.filter(sessionAvailableFor).length;
+  const sessionDisabledCount = scopeCards.filter(
+    (card) => !sessionAvailableFor(card) && (card.skill !== undefined || card.record !== undefined),
+  ).length;
   const selectedAgentInfo =
     selectedAgent === null
       ? null
@@ -623,6 +641,13 @@ export function ComposerSkillsPage({
                   </div>
                 ) : null}
 
+                <div className="mx-1 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border bg-muted/20 px-2.5 py-2 text-xs text-muted-foreground">
+                  <span>已导入 {records.length} 项</span>
+                  <span>
+                    {threadId === null ? "新会话" : "当前会话"}可用 {sessionEnabledCount} 项
+                  </span>
+                  <span>本会话停用或未分配 {sessionDisabledCount} 项</span>
+                </div>
                 {multiSelect && selectedAgent !== null ? (
                   <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-1 py-1.5 text-xs">
                     已选择 {selectedVisibleCount} 个
@@ -725,6 +750,15 @@ export function ComposerSkillsPage({
                         <div className="mt-2 flex items-center gap-2">
                           <Badge variant="outline" size="sm">
                             {cardStatus(card)}
+                          </Badge>
+                          <Badge variant="outline" size="sm">
+                            {card.record ? "已导入" : "未导入"}
+                          </Badge>
+                          <Badge
+                            variant={sessionAvailableFor(card) ? "secondary" : "outline"}
+                            size="sm"
+                          >
+                            {sessionAvailableFor(card) ? "当前会话可用" : "当前会话不可用"}
                           </Badge>
                           {card.tags.slice(0, 2).map((tag) => (
                             <Badge key={tag} variant="secondary" size="sm">

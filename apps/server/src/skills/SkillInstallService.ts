@@ -22,6 +22,7 @@ import type {
 
 import {
   createSkillLibraryService,
+  resolveSkillFolderRoot,
   scanSkillFolder,
   type SkillFolderScan,
 } from "./SkillLibraryService.ts";
@@ -331,7 +332,7 @@ async function extractZipSafe(
 
 async function resolveSource(source: SkillInstallSource): Promise<SourceResolution> {
   if (source.kind === "folder") {
-    const root = await NodeFSP.realpath(source.path);
+    const root = await resolveSkillFolderRoot(source.path);
     return { root, cleanup: undefined, sourceType: "local-folder", sourcePath: root };
   }
   if (source.kind === "zip") {

@@ -16,6 +16,7 @@ const connector: ConnectorView = {
   configScope: "global",
   connectionStatus: "disconnected",
   enabled: true,
+  settingsEnabled: true,
   effectiveSource: "global",
   globalEnabled: true,
   projectEnabled: null,
@@ -29,7 +30,7 @@ it("shows honest connector empty state and filters", async () => {
   await using _screen = await render(<ComposerConnectorsPage open onOpenChange={vi.fn()} />);
   await expect.element(page.getByText("连接器管理")).toBeVisible();
   await expect.element(page.getByPlaceholder("搜索连接器")).toBeVisible();
-  for (const label of ["全部", "已配置", "未配置", "已停用"]) {
+  for (const label of ["全部", "专家推荐", "已连接", "本会话已启用"]) {
     await expect.element(page.getByRole("button", { name: label })).toBeVisible();
   }
   await expect.element(page.getByText("暂无连接器配置")).toBeVisible();
@@ -46,6 +47,35 @@ it("searches and shows connector detail without fake tools", async () => {
   await expect.element(page.getByText("示例连接器")).toBeVisible();
   await expect.element(page.getByText("请选择连接器查看详情")).toBeVisible();
   expect(page.getByText("连接成功").elements()).toHaveLength(0);
+});
+
+it("shows expert recommendations and only toggles the session on explicit action", async () => {
+  const setOverrides = vi.fn(async () => true);
+  await using _screen = await render(
+    <ComposerConnectorsPage
+      open
+      onOpenChange={vi.fn()}
+      connectors={[connector]}
+      recommendedConnectorIds={["example"]}
+      threadId={"thread-1" as never}
+      onSetThreadToolOverrides={setOverrides}
+    />,
+  );
+  await expect.element(page.getByText("专家推荐", { exact: true }).first()).toBeVisible();
+  await expect.element(page.getByText("已连接", { exact: true }).first()).toBeVisible();
+  page
+    .getByRole("button", { name: /示例连接器/ })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await expect
+    .element(page.getByText("当前专家推荐此连接器；推荐不会自动授权工具。"))
+    .toBeVisible();
+  expect(setOverrides).toHaveBeenCalledTimes(0);
+  page
+    .getByRole("button", { name: "停用本会话" })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(setOverrides).toHaveBeenCalledWith({ mcpServers: { example: false } });
 });
 
 function DraftHarness() {

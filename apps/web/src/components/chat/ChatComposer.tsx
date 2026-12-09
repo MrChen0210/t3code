@@ -53,6 +53,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   composeExpertContext,
+  expertRecommendationsFor,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -339,7 +340,7 @@ import {
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { ComposerExpertChip } from "./ComposerExpertChip";
-import { ComposerConnectorsPage } from "./ComposerConnectorsPage";
+import { ComposerConnectorsManager } from "./ComposerConnectorsPage";
 import { ComposerExpertsPage } from "./ComposerExpertsPage";
 import { ComposerExpertsPanel } from "./ComposerExpertsPanel";
 import { ComposerSkillsPanel } from "./ComposerSkillsPanel";
@@ -1166,6 +1167,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     expertConflicts.length > 0 ? gt`所选专家存在冲突，请调整专家选择后再发送。` : null;
   const expertUnsupportedProvider =
     selectedProvider === "kiro" || selectedProvider === "muse" ? selectedProvider : null;
+  const recommendedConnectorIds =
+    expertCatalog === null
+      ? []
+      : expertRecommendationsFor({
+          selection: expertSelection,
+          experts: expertCatalog.experts,
+          teams: expertCatalog.teams,
+        }).connectorRefs;
   const skillLibraryAtom = skillLibraryQuery({ environmentId, input: {} });
   const skillLibraryResult = useAtomValue(skillLibraryAtom);
   const skillLibraryRecords = AsyncResult.getOrElse(skillLibraryResult, () => null)?.records ?? [];
@@ -4659,7 +4668,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         taskId={activeThreadId}
         expertState={expertState}
       />
-      <ComposerConnectorsPage open={connectorPageOpen} onOpenChange={setConnectorPageOpen} />
+      <ComposerConnectorsManager
+        open={connectorPageOpen}
+        onOpenChange={setConnectorPageOpen}
+        environmentId={environmentId}
+        threadId={activeThreadId}
+        threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
+        onSetThreadToolOverrides={setSkillTaskOverridesStable}
+        recommendedConnectorIds={recommendedConnectorIds}
+      />
       <ComposerSkillsPage
         open={skillManagerOpen}
         onOpenChange={setSkillManagerOpen}

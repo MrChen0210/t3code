@@ -200,6 +200,14 @@ export const AgentToolsMcpServer = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
+  /** The transport the effective configuration uses, null when it has none. */
+  transportType: Schema.optionalKey(Schema.NullOr(Schema.Literals(["stdio", "http"]))),
+  /** Which layer supplies the transport: the environment or a project override. */
+  configScope: Schema.optionalKey(Schema.Literals(["global", "project"])),
+  /** The three switch layers, so a client can show what the thread override changes. */
+  globalEnabled: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  projectEnabled: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  taskEnabled: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 

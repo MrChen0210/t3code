@@ -56,17 +56,37 @@ describe("SkillLibraryService", () => {
     expect((await service.list()).records).toHaveLength(1);
   });
 
+  it("imports the SKILL.md file path itself and reports duplicate content", async () => {
+    const base = await temp();
+    const source = await temp();
+    await writeSkill(source, "直接文件导入");
+    const service = createSkillLibraryService(base);
+    const first = await service.importFolder(NodePath.join(source, "SKILL.md"));
+    expect(first.ok).toBe(true);
+    expect(first.record?.name).toBe("直接文件导入");
+    const again = await service.importFolder(NodePath.join(source, "SKILL.md"));
+    expect(again.ok).toBe(true);
+    expect(again.duplicate).toBe(true);
+    expect(again.record?.id).toBe(first.record?.id);
+  });
+
   it("rejects missing SKILL.md and malformed frontmatter without leaving a record", async () => {
     const base = await temp();
     const source = await temp();
     await NodeFSP.writeFile(NodePath.join(source, "README.md"), "no skill", "utf8");
     const service = createSkillLibraryService(base);
-    expect((await service.importFolder(source)).ok).toBe(false);
+    const missing = await service.importFolder(source);
+    expect(missing.ok).toBe(false);
+    expect(missing.error).toContain("SKILL.md");
+    expect(missing.error).toContain(source);
     expect((await service.list()).records).toHaveLength(0);
 
     const bad = await temp();
     await writeSkill(bad, "坏技能", { skill: "---\nname: 坏技能\n" });
-    expect((await service.importFolder(bad)).ok).toBe(false);
+    const malformed = await service.importFolder(bad);
+    expect(malformed.ok).toBe(false);
+    expect(malformed.error).toContain("frontmatter");
+    expect(malformed.error).toContain(NodePath.join(bad, "SKILL.md"));
     expect((await service.list()).records).toHaveLength(0);
   });
 

@@ -94,10 +94,13 @@ function fileKind(relativePath: string): ScannedFile["kind"] {
   return "text";
 }
 
-function parseFrontmatter(text: string): { name: string; description: string; tags: string[] } {
-  if (!text.startsWith("---")) throw new Error("SKILL.md 缺少 frontmatter");
+function parseFrontmatter(
+  text: string,
+  skillMdPath: string,
+): { name: string; description: string; tags: string[] } {
+  if (!text.startsWith("---")) throw new Error(`SKILL.md 缺少 frontmatter：${skillMdPath}`);
   const end = text.indexOf("\n---", 3);
-  if (end < 0) throw new Error("SKILL.md frontmatter 未闭合");
+  if (end < 0) throw new Error(`SKILL.md frontmatter 未闭合：${skillMdPath}`);
   const body = text.slice(3, end).split(/\r?\n/);
   let name = "";
   let description = "";
@@ -117,14 +120,25 @@ function parseFrontmatter(text: string): { name: string; description: string; ta
         .filter(Boolean);
     }
   }
-  if (name.length === 0) throw new Error("SKILL.md frontmatter 缺少名称");
+  if (name.length === 0) throw new Error(`SKILL.md frontmatter 缺少名称：${skillMdPath}`);
   return { name, description, tags };
 }
 
+/** A skill import may name its folder or the SKILL.md inside it; both resolve to the folder. */
+export async function resolveSkillFolderRoot(sourcePath: string): Promise<string> {
+  const real = await NodeFSP.realpath(sourcePath);
+  const stat = await NodeFSP.lstat(real);
+  if (stat.isFile() && NodePath.basename(real).toLowerCase() === "skill.md") {
+    return NodePath.dirname(real);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error(`请选择技能文件夹或 SKILL.md：${sourcePath}`);
+  }
+  return real;
+}
+
 export async function scanSkillFolder(sourcePath: string): Promise<SkillFolderScan> {
-  const root = await NodeFSP.realpath(sourcePath);
-  const rootStat = await NodeFSP.lstat(root);
-  if (!rootStat.isDirectory()) throw new Error("请选择一个技能文件夹");
+  const root = await resolveSkillFolderRoot(sourcePath);
   const files: ScannedFile[] = [];
   let totalBytes = 0;
   const walk = async (directory: string) => {
@@ -149,9 +163,10 @@ export async function scanSkillFolder(sourcePath: string): Promise<SkillFolderSc
   await walk(root);
   files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
   const skillMdEntry = files.find((file) => file.relativePath.toLowerCase() === "skill.md");
-  if (!skillMdEntry) throw new Error("技能缺少 SKILL.md，已拒绝");
-  const skillMdText = await NodeFSP.readFile(NodePath.join(root, "SKILL.md"), "utf8");
-  const frontmatter = parseFrontmatter(skillMdText);
+  const skillMdPath = NodePath.join(root, "SKILL.md");
+  if (!skillMdEntry) throw new Error(`技能缺少 SKILL.md，已拒绝：${skillMdPath}`);
+  const skillMdText = await NodeFSP.readFile(skillMdPath, "utf8");
+  const frontmatter = parseFrontmatter(skillMdText, skillMdPath);
   const hash = NodeCrypto.createHash("sha256");
   for (const file of files) {
     hash.update(file.relativePath);
@@ -339,7 +354,7 @@ export function createSkillLibraryService(baseDir: string) {
 
     async importFolder(sourcePath: string): Promise<SkillLibraryImportResult> {
       try {
-        const source = await NodeFSP.realpath(sourcePath);
+        const source = await resolveSkillFolderRoot(sourcePath);
         const existingView = await readRecords(recordsFile);
         const scan = await scanSkillFolder(source);
         const duplicate = existingView.records.find(

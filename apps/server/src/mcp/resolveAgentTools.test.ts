@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
+import { agentTools, listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
 
 const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -64,6 +64,11 @@ describe("listAgentTools", () => {
         definedBy: "settings",
         settingsEnabled: true,
         enabled: false,
+        transportType: "stdio",
+        configScope: "global",
+        globalEnabled: true,
+        projectEnabled: null,
+        taskEnabled: false,
       },
       {
         name: "github",
@@ -71,6 +76,11 @@ describe("listAgentTools", () => {
         definedBy: "settings",
         settingsEnabled: false,
         enabled: true,
+        transportType: "http",
+        configScope: "global",
+        globalEnabled: false,
+        projectEnabled: null,
+        taskEnabled: true,
       },
       {
         name: "tracker",
@@ -78,6 +88,11 @@ describe("listAgentTools", () => {
         definedBy: "project",
         settingsEnabled: true,
         enabled: true,
+        transportType: "stdio",
+        configScope: "project",
+        globalEnabled: null,
+        projectEnabled: true,
+        taskEnabled: null,
       },
     ]);
     // Skills are one row per name across providers; one a provider turned off is not offered.
@@ -89,5 +104,14 @@ describe("listAgentTools", () => {
     expect(
       resolveAgentTools(settings, projectId, overrides).servers.map((server) => server.name),
     ).toEqual(["github", "tracker"]);
+  });
+});
+
+describe("agentTools", () => {
+  it("assembles disabled skills in a deterministic, case-insensitive unique order", () => {
+    const tools = agentTools([], [" Review ", "review", "alpha", "Alpha", ""]);
+    expect(tools.disabledSkills.map((name) => name.toLowerCase())).toEqual(["alpha", "review"]);
+    expect(tools.disabledSkills).toHaveLength(2);
+    expect(tools.fingerprint).toContain('"alpha"');
   });
 });
