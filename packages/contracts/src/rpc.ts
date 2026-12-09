@@ -1,4 +1,9 @@
-import { MuseConfigureInput, MuseControllerError, MuseControllerStatus } from "./muse.ts";
+import {
+  MuseActivityResult,
+  MuseConfigureInput,
+  MuseControllerError,
+  MuseControllerStatus,
+} from "./muse.ts";
 import { Expert, ExpertRecentEntry, ExpertSelection, ExpertTeam } from "./experts.ts";
 import {
   SkillDeploymentRecordsView,
@@ -675,6 +680,7 @@ export const WS_METHODS = {
   skillsLibraryUpdateAll: "server.skillsLibraryUpdateAll",
   museStatus: "muse.status",
   museConfigure: "muse.configure",
+  museActivity: "muse.activity",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
@@ -1023,6 +1029,14 @@ const WsMuseStatusRpc = Rpc.make(WS_METHODS.museStatus, {
 const WsMuseConfigureRpc = Rpc.make(WS_METHODS.museConfigure, {
   payload: MuseConfigureInput,
   success: MuseControllerStatus,
+  error: MuseRpcError,
+});
+const WsMuseActivityRpc = Rpc.make(WS_METHODS.museActivity, {
+  payload: Schema.Struct({
+    limit: Schema.optional(Schema.Number),
+    since: Schema.optional(Schema.String),
+  }),
+  success: MuseActivityResult,
   error: MuseRpcError,
 });
 
@@ -2957,6 +2971,7 @@ export const WsRpcGroupPart1Rpcs = [
 export const WsRpcGroupPart2Rpcs = [
   WsMuseStatusRpc,
   WsMuseConfigureRpc,
+  WsMuseActivityRpc,
   WsMagpiePreviewRpc,
   WsMagpieImportRpc,
   WsExpertsListRpc,
@@ -3219,6 +3234,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSkillsLibraryCheckUpdatesRpc,
   WsSkillsLibraryUpdateAllRpc,
   WsMuseStatusRpc,
+  WsMuseActivityRpc,
   WsServerUpdateProviderRpc,
   WsChatGptReconnectProfileRpc,
   WsProviderAuthCancelRpc,

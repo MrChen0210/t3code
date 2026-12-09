@@ -11,6 +11,11 @@ import {
   type MuseControllerStatus,
   MessageId as MessageIdSchema,
   type ModelSelection,
+  type MuseActivityEntry,
+  type MuseActivityResult,
+  type MuseThreadListResult,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2StoredEvent,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   type OrchestrationProjectShell,
@@ -24,6 +29,7 @@ import {
   type ThreadId,
   type CommandId,
 } from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { DateTime } from "effect";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -47,6 +53,7 @@ import {
   MUSE_MAX_CALLS_PER_MINUTE,
   MUSE_PATH_PREFIX,
   type MuseControllerConfig,
+  type MuseControllerFailureKind,
   type MuseGateway,
   MuseGatewayError,
   museFingerprint,
@@ -59,6 +66,10 @@ export interface MuseControllerService {
   readonly status: () => Effect.Effect<MuseControllerStatus>;
   readonly configure: (input: MuseConfigureInput) => Effect.Effect<MuseControllerStatus>;
   readonly reload: () => Effect.Effect<MuseControllerStatus>;
+  readonly activity: (input?: {
+    readonly limit?: number | undefined;
+    readonly since?: string | undefined;
+  }) => Effect.Effect<MuseActivityResult>;
 }
 
 export class MuseController extends Context.Service<MuseController, MuseControllerService>()(
@@ -98,6 +109,38 @@ export function isTailscaleIpv4(address: string): boolean {
 }
 
 /** Audit records carry only routing and outcome fields — never prompts, files or credentials. */
+const MUSE_HEALTH_PROBE_TIMEOUT_MS = 1_500;
+
+/** A loopback probe through the bound Tailscale address, so a dead socket is not reported as up. */
+function probeMuseHealth(address: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const request = NodeHttp.get(
+      {
+        host: address,
+        port,
+        path: `${MUSE_PATH_PREFIX}/health`,
+        timeout: MUSE_HEALTH_PROBE_TIMEOUT_MS,
+        headers: { connection: "close" },
+      },
+      (response) => {
+        response.resume();
+        finish(response.statusCode === 200);
+      },
+    );
+    request.on("timeout", () => {
+      request.destroy();
+      finish(false);
+    });
+    request.on("error", () => finish(false));
+  });
+}
+
 export function redactAuditLine(
   line: Record<string, unknown>,
   nowIso: string,
@@ -172,6 +215,158 @@ export function mapThreadProgress(
     waitingFor,
     error,
     latestMessage: latest === undefined ? null : latest.text.slice(0, 8_000),
+  };
+}
+
+interface ActivityThreadInfo {
+  readonly title: string;
+  readonly projectId: string;
+}
+
+/**
+ * Builds metadata-only operation records from the shared event store. Message bodies and
+ * credentials are never read: entries keep thread title, action, source, time and model only.
+ */
+export function mapRecentActivity(input: {
+  readonly events: ReadonlyArray<OrchestrationV2StoredEvent>;
+  readonly threads: ReadonlyArray<{ readonly thread: OrchestrationV2AppThread }>;
+  readonly limit?: number;
+  readonly since?: string;
+}): MuseActivityResult {
+  const threadInfo = new Map<string, ActivityThreadInfo>(
+    input.threads.map(({ thread }) => [
+      String(thread.id),
+      { title: thread.title, projectId: String(thread.projectId) },
+    ]),
+  );
+  const previousRunStatus = new Map<string, string>();
+  const seen = new Set<string>();
+  const entries: Array<MuseActivityEntry> = [];
+
+  const sourceOf = (commandId: string | null): "user" | "muse" | null => {
+    if (commandId?.startsWith("command:muse:")) return "muse";
+    if (
+      commandId === null ||
+      commandId.startsWith("server:") ||
+      commandId.startsWith("provider:")
+    ) {
+      return null;
+    }
+    return "user";
+  };
+  const push = (
+    stored: OrchestrationV2StoredEvent,
+    action: MuseActivityEntry["action"],
+    extra?: {
+      readonly modelSelection?: MuseActivityEntry["modelSelection"];
+      readonly detail?: string;
+    },
+  ) => {
+    const event = stored.event;
+    const source = sourceOf(stored.commandId);
+    if (source === null) return;
+    const key = `${stored.sequence}:${action}:${String(event.threadId)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const info = threadInfo.get(String(event.threadId));
+    entries.push({
+      id: key,
+      at: DateTime.formatIso(event.occurredAt),
+      threadId: String(event.threadId),
+      threadTitle: info?.title ?? "Unknown thread",
+      projectId: info?.projectId ?? "",
+      action,
+      source,
+      ...(extra?.modelSelection === undefined ? {} : { modelSelection: extra.modelSelection }),
+      ...(extra?.detail === undefined ? {} : { detail: extra.detail }),
+    });
+  };
+
+  for (const stored of input.events) {
+    const event = stored.event;
+    switch (event.type) {
+      case "thread.created": {
+        threadInfo.set(String(event.threadId), {
+          title: event.payload.title,
+          projectId: String(event.payload.projectId),
+        });
+        push(stored, "thread.create");
+        break;
+      }
+      case "thread.archived":
+      case "thread.unarchived":
+      case "thread.restored":
+      case "thread.deleted": {
+        threadInfo.set(String(event.threadId), {
+          title: event.payload.title,
+          projectId: String(event.payload.projectId),
+        });
+        push(
+          stored,
+          event.type === "thread.archived"
+            ? "thread.archive"
+            : event.type === "thread.unarchived" || event.type === "thread.restored"
+              ? "thread.restore"
+              : "thread.delete",
+        );
+        break;
+      }
+      case "thread.metadata-updated": {
+        const previous = threadInfo.get(String(event.threadId))?.title;
+        threadInfo.set(String(event.threadId), {
+          title: event.payload.title,
+          projectId: String(event.payload.projectId),
+        });
+        if (previous !== undefined && previous !== event.payload.title) {
+          push(stored, "thread.rename", {
+            detail: `${previous} ? ${event.payload.title}`,
+          });
+        }
+        break;
+      }
+      case "thread.model-selection-updated":
+      case "thread.provider-switched": {
+        push(stored, "thread.switch-model", { modelSelection: event.payload.modelSelection });
+        break;
+      }
+      case "message.updated": {
+        if (event.payload.role !== "user") break;
+        if (seen.has(`message:${String(event.payload.id)}`)) break;
+        seen.add(`message:${String(event.payload.id)}`);
+        push(stored, "thread.message");
+        break;
+      }
+      case "turn-item.updated": {
+        if (event.payload.type !== "run_interrupt_request") break;
+        push(stored, "thread.interrupt");
+        break;
+      }
+      case "run.updated": {
+        const previous = previousRunStatus.get(String(event.payload.id));
+        previousRunStatus.set(String(event.payload.id), event.payload.status);
+        if (
+          event.payload.status === "cancelled" &&
+          (previous === "queued" || previous === "preparing" || previous === "starting")
+        ) {
+          const key = `interrupt:${String(event.payload.id)}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            push(stored, "thread.interrupt");
+          }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  const since = input.since;
+  return {
+    entries: entries
+      .filter((entry) => since === undefined || entry.at >= since)
+      .toSorted((left, right) => right.at.localeCompare(left.at))
+      .slice(0, Math.min(Math.max(input.limit ?? 200, 1), 1_000)),
   };
 }
 
@@ -344,33 +539,56 @@ function withDefaultReasoningOption(input: {
 const errorText = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
-const BUSY_RUN_STATUSES: ReadonlySet<string> = new Set([
-  "queued",
+const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "starting",
   "running",
   "waiting",
 ]);
 
-function latestBusyRun(
+function latestRunOf(
   projection: OrchestrationV2ThreadProjection,
-): { readonly status: string; readonly ordinal: number } | undefined {
-  const runs = projection.runs
-    .filter((run) => BUSY_RUN_STATUSES.has(run.status))
-    .toSorted((left, right) => right.ordinal - left.ordinal);
-  const run = runs[0];
-  return run === undefined ? undefined : { status: run.status, ordinal: run.ordinal };
+): OrchestrationV2ThreadProjection["runs"][number] | undefined {
+  return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
+}
+
+function latestActiveRunOf(
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection["runs"][number] | undefined {
+  return projection.runs
+    .filter((run) => ACTIVE_RUN_STATUSES.has(run.status))
+    .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+}
+
+/** Delivery order, so an in-place switch retargets the run that will start next first. */
+function queuedRunsInOrder(
+  projection: OrchestrationV2ThreadProjection,
+): ReadonlyArray<OrchestrationV2ThreadProjection["runs"][number]> {
+  return projection.runs
+    .filter((run) => run.status === "queued")
+    .toSorted(
+      (left, right) =>
+        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+    );
+}
+
+function runHead(run: { readonly status: string; readonly ordinal: number }): {
+  readonly status: string;
+  readonly ordinal: number;
+} {
+  return { status: run.status, ordinal: run.ordinal };
 }
 
 function busyThreadError(
   threadId: string,
   run: { readonly status: string; readonly ordinal: number },
   projection: OrchestrationV2ThreadProjection,
+  hint = "Wait for the run to finish, then retry; a queued run can be switched in place, and an active run keeps running while the new model applies to its next turn.",
 ): MuseGatewayError {
   return new MuseGatewayError(
     "threadBusy",
-    `Thread '${threadId}' has a queued or active run (status: ${run.status}, ordinal: ${run.ordinal}); switch models after it settles or interrupt it first.`,
-    "Wait for the run to finish, or POST /threads/THREAD/interrupt and confirm the run is terminal, then retry.",
+    `Thread '${threadId}' has an active run (status: ${run.status}, ordinal: ${run.ordinal}); this model change would interrupt it.`,
+    hint,
     409,
     {
       threadId,
@@ -433,6 +651,16 @@ export interface MuseGatewayServices {
     ReadonlyArray<OrchestrationProjectShell>,
     MuseGatewayError
   >;
+  readonly listAllThreads?: () => Effect.Effect<
+    ReadonlyArray<{
+      readonly thread: OrchestrationV2AppThread;
+      readonly latestRun: { readonly status: string; readonly ordinal: number } | null;
+    }>,
+    MuseGatewayError
+  >;
+  readonly readRecentStoredEvents?: (
+    limit?: number,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, MuseGatewayError>;
   readonly listProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly launch: (
     input: ThreadLaunchInput,
@@ -457,6 +685,51 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
         deps.runEffect(deps.listProviders),
       ]);
       return mapCapabilities({ shells, providers });
+    },
+    listThreads: async () => {
+      const [shells, entries] = await Promise.all([
+        deps.runEffect(deps.listProjects()),
+        deps.listAllThreads === undefined
+          ? Promise.resolve([])
+          : deps.runEffect(deps.listAllThreads()),
+      ]);
+      const projects: MuseThreadListResult["projects"] = shells.map((shell) => ({
+        projectId: String(shell.id),
+        title: shell.title,
+        workspaceRoot: shell.workspaceRoot,
+      }));
+      const projectTitle = new Map(projects.map((project) => [project.projectId, project.title]));
+      return {
+        projects,
+        threads: entries.map(({ thread, latestRun }) => ({
+          threadId: String(thread.id),
+          projectId: String(thread.projectId),
+          projectTitle: projectTitle.get(String(thread.projectId)) ?? "",
+          title: thread.title,
+          modelSelection: thread.modelSelection ?? null,
+          runStatus: latestRun?.status ?? "idle",
+          visible: thread.deletedAt === null && thread.archivedAt === null,
+          archivedAt: thread.archivedAt === null ? null : DateTime.formatIso(thread.archivedAt),
+          deletedAt: thread.deletedAt === null ? null : DateTime.formatIso(thread.deletedAt),
+          lastActivityAt: DateTime.formatIso(thread.updatedAt),
+        })),
+      } satisfies MuseThreadListResult;
+    },
+    listActivity: async (input) => {
+      const [entries, events] = await Promise.all([
+        deps.listAllThreads === undefined
+          ? Promise.resolve([])
+          : deps.runEffect(deps.listAllThreads()),
+        deps.readRecentStoredEvents === undefined
+          ? Promise.resolve([])
+          : deps.runEffect(deps.readRecentStoredEvents(5_000)),
+      ]);
+      return mapRecentActivity({
+        events,
+        threads: entries.map(({ thread }) => ({ thread })),
+        ...(input?.limit === undefined ? {} : { limit: input.limit }),
+        ...(input?.since === undefined ? {} : { since: input.since }),
+      });
     },
     createThread: async (input) => {
       const providers = await deps.runEffect(deps.listProviders);
@@ -563,12 +836,89 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       const typedThreadId = ThreadIdSchema.make(input.threadId);
       const before = await deps.runEffect(deps.getThreadProjection(typedThreadId));
       const visibleProjection = await ensureMuseThreadVisible(deps, typedThreadId, before);
-      const busy = latestBusyRun(visibleProjection);
-      if (busy !== undefined) throw busyThreadError(input.threadId, busy, visibleProjection);
       const previousModelSelection = visibleProjection.thread.modelSelection;
+      const activeRun = latestActiveRunOf(visibleProjection);
+      const queuedRuns = queuedRunsInOrder(visibleProjection);
       const message = input.message;
+      const switchedRunIds: Array<string> = [];
+      let appliesTo: MuseSwitchModelResult["appliesTo"] | undefined;
+
       try {
-        if (message === undefined) {
+        if (queuedRuns.length > 0) {
+          // A queued run has not started, so retarget its message and model in place. This keeps
+          // the original message exactly once instead of cancelling and racing a re-enqueue.
+          for (const run of queuedRuns) {
+            const queuedMessage = visibleProjection.messages.find(
+              (candidate) => candidate.id === run.userMessageId && candidate.role === "user",
+            );
+            if (
+              queuedMessage === undefined ||
+              queuedMessage.delegatedCompletion !== undefined ||
+              queuedMessage.notification !== undefined ||
+              queuedMessage.context?.guest !== undefined
+            ) {
+              continue;
+            }
+            await deps.runEffect(
+              deps.dispatch({
+                type: "queued-run.edit",
+                commandId: CommandIdSchema.make(
+                  `command:muse:switch-queued:${NodeCrypto.randomUUID()}`,
+                ),
+                threadId: typedThreadId,
+                runId: run.id,
+                text: queuedMessage.text,
+                attachments: [...queuedMessage.attachments],
+                ...(queuedMessage.context === undefined ? {} : { context: queuedMessage.context }),
+                modelSelection,
+              }),
+            );
+            switchedRunIds.push(String(run.id));
+          }
+          if (switchedRunIds.length === 0 && activeRun === undefined) {
+            throw new MuseGatewayError(
+              "switchModelFailed",
+              `Thread '${input.threadId}' has no editable queued run to switch.`,
+              "Interrupt the queued run, then send the message again with the new model.",
+              409,
+              { threadId: input.threadId, run: latestRunOf(visibleProjection) ?? null },
+            );
+          }
+          if (switchedRunIds.length > 0) {
+            // A different provider cannot own the live thread while its current run is active;
+            // the queued run itself already carries the new selection and will hand off when it
+            // starts. Same-provider changes may also update the live session for later turns.
+            if (
+              activeRun === undefined ||
+              String(activeRun.providerInstanceId) === input.providerInstanceId
+            ) {
+              if (!modelSelectionsEqual(previousModelSelection, modelSelection)) {
+                await deps.runEffect(
+                  deps.dispatch({
+                    type: "thread.model-selection.set",
+                    commandId: CommandIdSchema.make(
+                      `command:muse:switch:${NodeCrypto.randomUUID()}`,
+                    ),
+                    threadId: typedThreadId,
+                    modelSelection,
+                  }),
+                );
+              }
+            }
+            appliesTo = "queuedRun";
+          }
+        }
+        if (appliesTo === undefined && activeRun !== undefined) {
+          if (String(activeRun.providerInstanceId) !== input.providerInstanceId) {
+            throw busyThreadError(
+              input.threadId,
+              runHead(activeRun),
+              visibleProjection,
+              "The current run is not interrupted. Wait for it to settle before switching providers, or pick a model on the same provider to apply it to the next turn.",
+            );
+          }
+          // Same-provider changes are applied to the live session when the adapter supports it;
+          // otherwise the thread keeps the new selection for its next turn.
           await deps.runEffect(
             deps.dispatch({
               type: "thread.model-selection.set",
@@ -577,7 +927,22 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
               modelSelection,
             }),
           );
-        } else {
+          appliesTo = "nextTurn";
+        }
+        if (appliesTo === undefined && message === undefined) {
+          await deps.runEffect(
+            deps.dispatch({
+              type: "thread.model-selection.set",
+              commandId: CommandIdSchema.make(`command:muse:switch:${NodeCrypto.randomUUID()}`),
+              threadId: typedThreadId,
+              modelSelection,
+            }),
+          );
+          appliesTo = "immediate";
+        }
+        if (appliesTo === undefined) appliesTo = "immediate";
+
+        if (message !== undefined) {
           await deps.runEffect(
             deps.dispatch({
               type: "message.dispatch",
@@ -606,17 +971,17 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
           );
         }
       } catch (cause) {
-        // A run may have started between the idle check and the dispatch. Report that race as busy
-        // instead of letting the caller guess whether a partial switch landed.
+        // A queued run may have started between the projection read and the edit. Report the
+        // active run instead of leaving the caller unsure whether a partial switch landed.
         let after: OrchestrationV2ThreadProjection | null = null;
         try {
           after = await deps.runEffect(deps.getThreadProjection(typedThreadId));
         } catch {
           after = null;
         }
-        const raced = after === null ? undefined : latestBusyRun(after);
-        if (raced !== undefined && after !== null) {
-          throw busyThreadError(input.threadId, raced, after);
+        const raced = after === null ? undefined : latestActiveRunOf(after);
+        if (raced !== undefined && after !== null && activeRun === undefined) {
+          throw busyThreadError(input.threadId, runHead(raced), after);
         }
         if (cause instanceof MuseGatewayError) {
           if (message === undefined && cause.code === "sendFailed") {
@@ -639,9 +1004,11 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
         title: progress.title,
         visible: progress.visible,
         previousModelSelection,
-        // The dispatched command carries this selection into the new run. The thread projection
+        // The dispatched command carries this selection into the run. The thread projection
         // catches up when the run starts, so return the requested value instead of a stale read.
         modelSelection,
+        appliesTo,
+        switchedRunIds,
         messageSent: message !== undefined,
         run: progress.run,
         messageCount: after.messages.length,
@@ -650,15 +1017,33 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       return result;
     },
     interrupt: async (threadId) => {
-      const projection = await deps.runEffect(
-        deps.getThreadProjection(ThreadIdSchema.make(threadId)),
-      );
+      const typedThreadId = ThreadIdSchema.make(threadId);
+      const projection = await deps.runEffect(deps.getThreadProjection(typedThreadId));
       try {
+        const activeRun = latestActiveRunOf(projection);
+        const queuedRuns = queuedRunsInOrder(projection);
+        if (activeRun === undefined && queuedRuns.length > 0) {
+          // An accepted interrupt that leaves a queued run behind is a lie: cancel every queued
+          // run so the thread actually leaves the queue and can be continued on a new model.
+          for (const run of queuedRuns) {
+            await deps.runEffect(
+              deps.dispatch({
+                type: "queued-run.cancel",
+                commandId: CommandIdSchema.make(
+                  `command:muse:interrupt-queued:${NodeCrypto.randomUUID()}`,
+                ),
+                threadId: typedThreadId,
+                runId: run.id,
+              }),
+            );
+          }
+          return;
+        }
         await deps.runEffect(
           deps.interrupt({
             projectId: projection.thread.projectId,
             commandId: CommandIdSchema.make(`command:muse:interrupt:${NodeCrypto.randomUUID()}`),
-            threadId: ThreadIdSchema.make(threadId),
+            threadId: typedThreadId,
           }),
         );
       } catch (cause) {
@@ -676,12 +1061,16 @@ export interface MuseControllerCoreDeps {
   readonly bodyReadTimeoutMs?: number;
   readonly pickAddress?: () => string | undefined;
   readonly now?: () => number;
-  /** Test seams: replace the real Tailscale listener bind/unbind. */
+  /** Test seams: replace the real Tailscale listener bind/unbind and health probe. */
   readonly bind?: (address: string, port: number) => Promise<void>;
   readonly unbind?: () => Promise<void>;
+  readonly probe?: (address: string, port: number) => Promise<boolean>;
+  /** Zero disables the periodic self-check; tests call checkHealth directly. */
+  readonly selfCheckIntervalMs?: number;
 }
 
 export interface MuseControllerRuntime extends MuseControllerService {
+  readonly checkHealth: () => Promise<void>;
   readonly shutdown: () => Promise<void>;
 }
 
@@ -710,6 +1099,16 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     publicKeyX: persisted.publicKeyX,
     address: undefined as string | undefined,
     lastCallAt: undefined as string | undefined,
+    lastSuccessAt: undefined as string | undefined,
+    lastFailureAt: undefined as string | undefined,
+    lastFailureKind: undefined as MuseControllerFailureKind | undefined,
+    lastFailureMessage: undefined as string | undefined,
+    reachable: undefined as boolean | undefined,
+    healthCheckedAt: undefined as string | undefined,
+    healthError: undefined as string | undefined,
+    recoveredAt: undefined as string | undefined,
+    addressChangedFrom: undefined as string | undefined,
+    portChangedFrom: undefined as number | undefined,
     error: undefined as string | undefined,
   };
   const seenNonces = new Map<string, number>();
@@ -718,6 +1117,8 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
 
   let server: NodeHttp.Server | null = null;
   let pendingStart: Promise<void> | null = null;
+  let consecutiveProbeFailures = 0;
+  let selfCheckTimer: ReturnType<typeof setInterval> | null = null;
 
   function readPersisted(): PersistedConfig {
     try {
@@ -777,6 +1178,13 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
         listening: state.listening,
         port: state.port,
         ...(state.address === undefined ? {} : { address: state.address }),
+        ...(state.lastCallAt === undefined ? {} : { lastCallAt: state.lastCallAt }),
+        ...(state.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt }),
+        ...(state.lastFailureAt === undefined ? {} : { lastFailureAt: state.lastFailureAt }),
+        ...(state.lastFailureKind === undefined ? {} : { lastFailureKind: state.lastFailureKind }),
+        ...(state.reachable === undefined ? {} : { reachable: state.reachable }),
+        ...(state.healthCheckedAt === undefined ? {} : { healthCheckedAt: state.healthCheckedAt }),
+        ...(state.recoveredAt === undefined ? {} : { recoveredAt: state.recoveredAt }),
       }),
       now,
       seenNonces,
@@ -793,6 +1201,25 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
         callTimestamps.push(nowMs);
         return true;
       },
+      finishCall: ({ status, body }) => {
+        // @effect-diagnostics-next-line globalDate:off - renders the injected clock.
+        const at = new Date(now()).toISOString();
+        if (status < 400) {
+          state.lastSuccessAt = at;
+          return;
+        }
+        state.lastFailureAt = at;
+        state.lastFailureKind =
+          status === 401 ? "signature" : status >= 500 ? "internal" : "request";
+        const record =
+          typeof body === "object" && body !== null
+            ? (body as { readonly error?: { readonly message?: unknown } }).error
+            : undefined;
+        state.lastFailureMessage =
+          typeof record?.message === "string" && record.message.length > 0
+            ? record.message.slice(0, 300)
+            : `HTTP ${status}`;
+      },
     });
 
   const defaultBind = async (address: string, port: number): Promise<void> => {
@@ -808,6 +1235,24 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     }
     const activeServer = createTransportServer();
     server = activeServer;
+    // The socket can die after a successful listen (Tailscale restart, OS sleep). Clear the
+    // reported state and let the self-check rebind instead of claiming we are still listening.
+    activeServer.on("close", () => {
+      if (server !== activeServer) return;
+      state.listening = false;
+      state.address = undefined;
+      state.reachable = false;
+    });
+    activeServer.on("error", (cause) => {
+      if (server !== activeServer) return;
+      state.listening = false;
+      state.address = undefined;
+      state.reachable = false;
+      // @effect-diagnostics-next-line globalDate:off - renders the injected clock.
+      state.lastFailureAt = new Date(now()).toISOString();
+      state.lastFailureKind = "binding";
+      state.lastFailureMessage = errorText(cause).slice(0, 300);
+    });
     try {
       await new Promise<void>((resolve, reject) => {
         const onError = (cause: Error) => {
@@ -869,10 +1314,22 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
         state.address = address;
         state.listening = true;
         state.error = undefined;
+        // The next self-check decides reachability; do not claim health from bind alone.
+        state.reachable = undefined;
+        state.healthError = undefined;
       } catch (cause) {
         state.listening = false;
         state.address = undefined;
+        state.reachable = false;
         state.error = errorText(cause);
+        // @effect-diagnostics-next-line globalDate:off - renders the injected clock.
+        state.lastFailureAt = new Date(now()).toISOString();
+        state.lastFailureKind =
+          errorText(cause).toLowerCase().includes("eaddrinuse") ||
+          errorText(cause).toLowerCase().includes("address already in use")
+            ? "portInUse"
+            : "binding";
+        state.lastFailureMessage = errorText(cause).slice(0, 300);
       }
     })();
     try {
@@ -885,6 +1342,7 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
   const stop = async (): Promise<void> => {
     if (!state.listening) {
       state.address = undefined;
+      state.reachable = false;
       return;
     }
     try {
@@ -894,6 +1352,62 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     }
     state.listening = false;
     state.address = undefined;
+    state.reachable = false;
+    state.healthError = undefined;
+  };
+
+  const checkHealth = async (): Promise<void> => {
+    if (!state.enabled) return;
+    // @effect-diagnostics-next-line globalDate:off - renders the injected clock.
+    const checkedAt = new Date(now()).toISOString();
+    state.healthCheckedAt = checkedAt;
+    const expectedAddress = (deps.pickAddress ?? pickTailscaleAddress)();
+    if (expectedAddress === undefined || !isTailscaleIpv4(expectedAddress)) {
+      state.reachable = false;
+      state.healthError =
+        "No Tailscale (100.64.0.0/10) IPv4 address is available; refusing to bind a non-Tailscale address.";
+      state.lastFailureAt = checkedAt;
+      state.lastFailureKind = "notReached";
+      state.lastFailureMessage = state.healthError;
+      if (state.listening) await stop();
+      return;
+    }
+    if (state.address !== undefined && state.address !== expectedAddress) {
+      const previousAddress = state.address;
+      state.addressChangedFrom = previousAddress;
+      state.lastFailureAt = checkedAt;
+      state.lastFailureKind = "addressChanged";
+      state.lastFailureMessage = `Tailscale address changed from ${previousAddress} to ${expectedAddress}; rebinding.`;
+      await stop();
+      await start();
+      return;
+    }
+    if (!state.listening) {
+      await start();
+      return;
+    }
+    const reachable = await (deps.probe ?? probeMuseHealth)(expectedAddress, state.port);
+    state.reachable = reachable;
+    if (reachable) {
+      consecutiveProbeFailures = 0;
+      state.healthError = undefined;
+      return;
+    }
+    consecutiveProbeFailures += 1;
+    state.healthError = `Self-check could not reach http://${expectedAddress}:${state.port}${MUSE_PATH_PREFIX}/health.`;
+    state.lastFailureAt = checkedAt;
+    state.lastFailureKind = "notReached";
+    state.lastFailureMessage = state.healthError;
+    if (consecutiveProbeFailures >= 2) {
+      // Two failures in a row: treat the listener as dead and rebind it once.
+      consecutiveProbeFailures = 0;
+      await stop();
+      await start();
+      if (state.listening) {
+        // @effect-diagnostics-next-line globalDate:off - renders the injected clock.
+        state.recoveredAt = new Date(now()).toISOString();
+      }
+    }
   };
 
   const buildStatus = (): MuseControllerStatus => {
@@ -907,13 +1421,29 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     };
     if (state.address !== undefined) status.address = state.address;
     if (state.lastCallAt !== undefined) status.lastCallAt = state.lastCallAt;
+    if (state.lastSuccessAt !== undefined) status.lastSuccessAt = state.lastSuccessAt;
+    if (state.lastFailureAt !== undefined) status.lastFailureAt = state.lastFailureAt;
+    if (state.lastFailureKind !== undefined) status.lastFailureKind = state.lastFailureKind;
+    if (state.lastFailureMessage !== undefined)
+      status.lastFailureMessage = state.lastFailureMessage;
+    if (state.reachable !== undefined) status.reachable = state.reachable;
+    if (state.healthCheckedAt !== undefined) status.healthCheckedAt = state.healthCheckedAt;
+    if (state.healthError !== undefined) status.healthError = state.healthError;
+    if (state.recoveredAt !== undefined) status.recoveredAt = state.recoveredAt;
+    if (state.addressChangedFrom !== undefined)
+      status.addressChangedFrom = state.addressChangedFrom;
+    if (state.portChangedFrom !== undefined) status.portChangedFrom = state.portChangedFrom;
     if (state.error !== undefined) status.error = state.error;
     return status;
   };
 
   const applyConfigure = async (input: MuseConfigureInput): Promise<MuseControllerStatus> => {
     try {
-      if (input.port !== undefined) state.port = clampMusePort(input.port);
+      if (input.port !== undefined) {
+        const nextPort = clampMusePort(input.port);
+        if (nextPort !== state.port) state.portChangedFrom = state.port;
+        state.port = nextPort;
+      }
       if (input.publicKeyX !== undefined && input.publicKeyX.trim().length > 0) {
         state.publicKeyX = input.publicKeyX.trim();
       }
@@ -935,6 +1465,7 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
   const applyReload = async (): Promise<MuseControllerStatus> => {
     try {
       const latest = readPersisted();
+      if (latest.port !== state.port) state.portChangedFrom = state.port;
       state.port = latest.port;
       state.publicKeyX = latest.publicKeyX;
       state.enabled = latest.enabled;
@@ -954,15 +1485,37 @@ export function makeMuseControllerCore(deps: MuseControllerCoreDeps): MuseContro
     void start().catch((cause) => {
       state.listening = false;
       state.address = undefined;
+      state.reachable = false;
       state.error = errorText(cause);
+      // @effect-diagnostics-next-line globalDate:off - renders the injected clock.
+      state.lastFailureAt = new Date(now()).toISOString();
+      state.lastFailureKind = "binding";
+      state.lastFailureMessage = errorText(cause).slice(0, 300);
     });
+  }
+
+  const selfCheckIntervalMs = deps.selfCheckIntervalMs ?? 15_000;
+  if (selfCheckIntervalMs > 0) {
+    // @effect-diagnostics-next-line globalTimers:off - periodic self-check of the controller listener.
+    selfCheckTimer = setInterval(() => {
+      void checkHealth();
+    }, selfCheckIntervalMs);
+    selfCheckTimer.unref?.();
   }
 
   return {
     status: () => Effect.sync(buildStatus),
     configure: (input) => Effect.promise(() => applyConfigure(input)),
     reload: () => Effect.promise(applyReload),
-    shutdown: () => stop(),
+    activity: (input) => Effect.promise(() => deps.gateway.listActivity(input)),
+    checkHealth,
+    shutdown: async () => {
+      if (selfCheckTimer !== null) {
+        clearInterval(selfCheckTimer);
+        selfCheckTimer = null;
+      }
+      await stop();
+    },
   };
 }
 
@@ -976,6 +1529,13 @@ export interface MuseHttpTransportDeps {
     readonly listening: boolean;
     readonly port: number;
     readonly address?: string;
+    readonly lastCallAt?: string;
+    readonly lastSuccessAt?: string;
+    readonly lastFailureAt?: string;
+    readonly lastFailureKind?: MuseControllerFailureKind;
+    readonly reachable?: boolean;
+    readonly healthCheckedAt?: string;
+    readonly recoveredAt?: string;
   };
   readonly now: () => number;
   readonly seenNonces: Map<string, number>;
@@ -983,6 +1543,8 @@ export interface MuseHttpTransportDeps {
   readonly audit: (line: Record<string, unknown>) => Promise<void>;
   /** Reserves a rate-limit slot and records that a request arrived, before its body is read. */
   readonly beginCall: (nowMs: number) => boolean;
+  /** Records the final outcome of a signed request, without its body or credentials. */
+  readonly finishCall: (input: { readonly status: number; readonly body: unknown }) => void;
   readonly bodyReadTimeoutMs?: number | undefined;
 }
 
@@ -1100,6 +1662,13 @@ function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestLis
             429,
             jsonError("rateLimited", "Too many Muse controller requests; retry after a minute."),
           );
+          deps.finishCall({
+            status: 429,
+            body: jsonError(
+              "rateLimited",
+              "Too many Muse controller requests; retry after a minute.",
+            ),
+          });
           await deps.audit({
             action: "http",
             method: request.method ?? "GET",
@@ -1116,6 +1685,7 @@ function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestLis
         );
         if (!body.ok) {
           respondJson(response, body.status, jsonError(body.code, body.message));
+          deps.finishCall({ status: body.status, body: jsonError(body.code, body.message) });
           await deps.audit({
             action: "http",
             method: request.method ?? "GET",
@@ -1145,6 +1715,7 @@ function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestLis
           audit: deps.audit,
         });
         respondJson(response, result.status, result.body);
+        deps.finishCall({ status: result.status, body: result.body });
         await deps.audit({
           action: "http",
           method: request.method ?? "GET",
@@ -1158,6 +1729,10 @@ function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestLis
           500,
           jsonError("requestFailed", "The Muse controller request failed."),
         );
+        deps.finishCall({
+          status: 500,
+          body: jsonError("requestFailed", "The Muse controller request failed."),
+        });
         await deps.audit({
           action: "http",
           method: request.method ?? "GET",
@@ -1245,6 +1820,22 @@ export const layer = Layer.effect(
             ),
           ),
       listProviders: registry.getProviders,
+      listAllThreads: () =>
+        threads
+          .listAllThreads()
+          .pipe(
+            Effect.mapError(
+              (cause) => new MuseGatewayError("capabilitiesFailed", errorText(cause)),
+            ),
+          ),
+      readRecentStoredEvents: (limit) =>
+        threads
+          .readRecentStoredEvents(limit)
+          .pipe(
+            Effect.mapError(
+              (cause) => new MuseGatewayError("capabilitiesFailed", errorText(cause)),
+            ),
+          ),
       launch: (input) =>
         launches
           .launch(input)
@@ -1287,4 +1878,5 @@ export const unavailableService: MuseControllerService = {
   status: () => Effect.succeed(defaultMuseStatus()),
   configure: () => Effect.succeed(defaultMuseStatus()),
   reload: () => Effect.succeed(defaultMuseStatus()),
+  activity: () => Effect.succeed({ entries: [] }),
 };

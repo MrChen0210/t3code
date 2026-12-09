@@ -21,6 +21,7 @@ import {
   makeMuseControllerCore,
   makeMuseGateway,
   mapCapabilities,
+  mapRecentActivity,
   mapThreadProgress,
   redactAuditLine,
 } from "./MuseController.ts";
@@ -46,8 +47,21 @@ const projection = (input: {
   ordinal: number;
   requests?: ReadonlyArray<{ status: string; kind: string }>;
   messages?: ReadonlyArray<string>;
-}): OrchestrationV2ThreadProjection =>
-  ({
+}): OrchestrationV2ThreadProjection => {
+  const now = DateTime.nowUnsafe();
+  const messages = (input.messages ?? []).map((text, index) => ({
+    id: `message-${index + 1}`,
+    threadId: "thread-1",
+    role: "user" as const,
+    text,
+    attachments: [],
+    streaming: false,
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  return {
     thread: {
       id: ThreadId.make("thread-1"),
       projectId: "project-1",
@@ -56,17 +70,25 @@ const projection = (input: {
       deletedAt: null,
       modelSelection: { instanceId: "codex", model: "gpt" },
     },
-    runs: [{ status: input.status, ordinal: input.ordinal }],
+    runs: [
+      {
+        id: "run-1",
+        status: input.status,
+        ordinal: input.ordinal,
+        providerInstanceId: "codex",
+        modelSelection: { instanceId: "codex", model: "gpt" },
+        userMessageId: messages[0]?.id ?? "message-1",
+        queuePosition: input.status === "queued" ? 1 : null,
+      },
+    ],
     runtimeRequests: (input.requests ?? []).map((request, index) => ({
       id: `req-${index}`,
       status: request.status,
       kind: request.kind,
     })),
-    messages: (input.messages ?? []).map((text) => ({
-      text,
-      createdAt: DateTime.nowUnsafe(),
-    })),
-  }) as unknown as OrchestrationV2ThreadProjection;
+    messages,
+  } as unknown as OrchestrationV2ThreadProjection;
+};
 
 describe("MuseController pure mapping", () => {
   it("lists native and Magpie-split providers as separate entries with usage honesty", () => {
@@ -283,6 +305,96 @@ describe("MuseController pure mapping", () => {
     expect(JSON.stringify(record)).not.toContain("Bearer");
   });
 
+  it("maps user and Muse operations without message text", () => {
+    const at = DateTime.nowUnsafe();
+    const thread = (id: string, title: string) =>
+      ({
+        id,
+        projectId: "project-1",
+        title,
+        modelSelection: { instanceId: "codex", model: "gpt" },
+        archivedAt: null,
+        deletedAt: null,
+        updatedAt: at,
+      }) as unknown as import("@t3tools/contracts").OrchestrationV2AppThread;
+    const events = [
+      {
+        sequence: 1,
+        commandId: "command:muse:create-1",
+        event: {
+          id: "event-1",
+          type: "thread.created",
+          threadId: "thread-2",
+          occurredAt: at,
+          payload: thread("thread-2", "Muse thread"),
+        },
+      },
+      {
+        sequence: 2,
+        commandId: "command:user-create-1",
+        event: {
+          id: "event-2",
+          type: "thread.created",
+          threadId: "thread-1",
+          occurredAt: at,
+          payload: thread("thread-1", "User thread"),
+        },
+      },
+      {
+        sequence: 3,
+        commandId: "command:user-send-1",
+        event: {
+          id: "event-3",
+          type: "message.updated",
+          threadId: "thread-1",
+          occurredAt: at,
+          payload: {
+            id: "message-1",
+            role: "user",
+            text: "SECRET MESSAGE BODY",
+            createdAt: at,
+            updatedAt: at,
+          },
+        },
+      },
+      {
+        sequence: 4,
+        commandId: "command:muse:switch-1",
+        event: {
+          id: "event-4",
+          type: "thread.model-selection-updated",
+          threadId: "thread-2",
+          occurredAt: at,
+          payload: {
+            ...thread("thread-2", "Muse thread"),
+            modelSelection: { instanceId: "codex", model: "gpt-native" },
+          },
+        },
+      },
+    ] as unknown as Parameters<typeof mapRecentActivity>[0]["events"];
+    const result = mapRecentActivity({
+      events,
+      threads: [
+        { thread: thread("thread-1", "User thread") },
+        { thread: thread("thread-2", "Muse thread") },
+      ],
+      limit: 10,
+    });
+    expect(result.entries.map((entry) => [entry.action, entry.source])).toEqual(
+      expect.arrayContaining([
+        ["thread.create", "muse"],
+        ["thread.create", "user"],
+        ["thread.message", "user"],
+        ["thread.switch-model", "muse"],
+      ]),
+    );
+    expect(JSON.stringify(result)).not.toContain("SECRET MESSAGE BODY");
+    expect(result.entries.find((entry) => entry.action === "thread.switch-model")).toMatchObject({
+      threadTitle: "Muse thread",
+      modelSelection: { instanceId: "codex", model: "gpt-native" },
+    });
+  });
+
   it("clamps ports and only recognises Tailscale 100.64/10 addresses", () => {
     expect(clampMusePort(3426)).toBe(3426);
     expect(clampMusePort(-1)).toBe(3426);
@@ -350,6 +462,106 @@ describe("MuseController listener binding", () => {
     expect(unbind).toHaveBeenCalledTimes(1);
     expect(disabled).toMatchObject({ enabled: false, listening: false });
     expect(disabled.address).toBeUndefined();
+  });
+
+  it("detects two consecutive failed health probes and rebinds the listener", async () => {
+    const bound: Array<{ address: string; port: number }> = [];
+    let probes = 0;
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind: async (address, port) => {
+        bound.push({ address, port });
+      },
+      unbind: async () => undefined,
+      probe: async () => {
+        probes += 1;
+        return probes > 2;
+      },
+      selfCheckIntervalMs: 0,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    await Effect.runPromise(core.configure({ enabled: true }));
+    await core.checkHealth();
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    expect(await Effect.runPromise(core.status())).toMatchObject({ reachable: false });
+    await core.checkHealth();
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const recovered = await Effect.runPromise(core.status());
+    expect(bound).toHaveLength(2);
+    expect(recovered.recoveredAt).toBeDefined();
+    await core.checkHealth();
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    expect(await Effect.runPromise(core.status())).toMatchObject({ reachable: true });
+    await core.shutdown();
+  });
+
+  it("rebinds the listener when the Tailscale address changes", async () => {
+    let address = "100.101.2.3";
+    const bound: Array<{ address: string; port: number }> = [];
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => address,
+      bind: async (nextAddress, port) => {
+        bound.push({ address: nextAddress, port });
+      },
+      unbind: async () => undefined,
+      probe: async () => true,
+      selfCheckIntervalMs: 0,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    await Effect.runPromise(core.configure({ enabled: true }));
+    address = "100.101.2.4";
+    await core.checkHealth();
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.status());
+    expect(bound.map((entry) => entry.address)).toEqual(["100.101.2.3", "100.101.2.4"]);
+    expect(status).toMatchObject({
+      address: "100.101.2.4",
+      addressChangedFrom: "100.101.2.3",
+      listening: true,
+    });
+    await core.shutdown();
+  });
+
+  it("reports a port conflict as a distinct failure kind", async () => {
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind: async () => {
+        const cause = new Error("listen EADDRINUSE: address already in use");
+        (cause as Error & { code?: string }).code = "EADDRINUSE";
+        throw cause;
+      },
+      selfCheckIntervalMs: 0,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.configure({ enabled: true }));
+    expect(status).toMatchObject({
+      listening: false,
+      lastFailureKind: "portInUse",
+    });
+    expect(status.lastFailureMessage).toContain("EADDRINUSE");
+  });
+
+  it("shows a port change so Muse can update its target", async () => {
+    const core = makeMuseControllerCore({
+      stateDir: tempDir(),
+      gateway: unusedGateway(),
+      pickAddress: () => "100.101.2.3",
+      bind: async () => undefined,
+      unbind: async () => undefined,
+      selfCheckIntervalMs: 0,
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    await Effect.runPromise(core.configure({ enabled: true, port: 3426 }));
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- exercises the controller core directly
+    const status = await Effect.runPromise(core.configure({ enabled: true, port: 3500 }));
+    expect(status).toMatchObject({ port: 3500, portChangedFrom: 3426 });
+    await core.shutdown();
   });
 });
 
@@ -489,6 +701,49 @@ describe("MuseGateway against fake services", () => {
       createdBy: "user",
       creationSource: "mcp",
     });
+  });
+
+  it("lists every project and thread with model, run status and visibility", async () => {
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () =>
+        Effect.succeed([{ id: "project-1", title: "Project", workspaceRoot: "C:/p" } as never]),
+      listProviders: Effect.succeed([]),
+      listAllThreads: () =>
+        Effect.succeed([
+          {
+            thread: {
+              id: "thread-1",
+              projectId: "project-1",
+              title: "Archived thread",
+              modelSelection: { instanceId: "codex", model: "gpt" },
+              archivedAt: DateTime.nowUnsafe(),
+              deletedAt: null,
+              updatedAt: DateTime.nowUnsafe(),
+            },
+            latestRun: { status: "completed", ordinal: 3 },
+          } as never,
+        ]),
+      launch: () => Effect.die("list test never launches"),
+      getThreadProjection: () => Effect.die("list test never reads a projection"),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+
+    const result = await gateway.listThreads();
+    expect(result.projects).toEqual([
+      { projectId: "project-1", title: "Project", workspaceRoot: "C:/p" },
+    ]);
+    expect(result.threads[0]).toMatchObject({
+      threadId: "thread-1",
+      projectId: "project-1",
+      projectTitle: "Project",
+      title: "Archived thread",
+      modelSelection: { instanceId: "codex", model: "gpt" },
+      runStatus: "completed",
+      visible: false,
+    });
+    expect(result.threads[0]?.archivedAt).not.toBeNull();
   });
 
   it("saves requested model options and passes them to launch", async () => {
@@ -847,6 +1102,31 @@ describe("MuseGateway against fake services", () => {
               modelSelection: command.modelSelection,
             },
           };
+        } else if (command.type === "queued-run.edit") {
+          current = {
+            ...current,
+            runs: current.runs.map((run) => {
+              if (run.id !== command.runId) return run;
+              const modelSelection = command.modelSelection ?? run.modelSelection;
+              return {
+                ...run,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+              };
+            }),
+            messages: current.messages.map((message) =>
+              message.id === current.runs.find((run) => run.id === command.runId)?.userMessageId
+                ? { ...message, text: command.text }
+                : message,
+            ),
+          };
+        } else if (command.type === "queued-run.cancel") {
+          current = {
+            ...current,
+            runs: current.runs.map((run) =>
+              run.id === command.runId ? { ...run, status: "cancelled", queuePosition: null } : run,
+            ),
+          };
         } else if (command.type === "message.dispatch" && command.modelSelection !== undefined) {
           const ordinal = (current.runs[current.runs.length - 1]?.ordinal ?? 0) + 1;
           current = {
@@ -978,30 +1258,110 @@ describe("MuseGateway against fake services", () => {
     expect(commands).toEqual([]);
   });
 
-  it.each(["queued", "running"] as const)(
-    "rejects switching while a %s run owns the thread and returns its status",
-    async (status) => {
-      const initial = projection({ status, ordinal: 7 });
-      const { gateway, commands } = switchTestGateway({ initial });
-      await expect(
-        gateway.switchModel({
-          threadId: "thread-1",
-          providerInstanceId: "magpie-codearts",
-          model: "deepseek-v4",
-          modelOptions: [],
-          message: "Continue",
-        }),
-      ).rejects.toMatchObject({
-        code: "threadBusy",
-        status: 409,
-        details: {
-          threadId: "thread-1",
-          run: { status, ordinal: 7 },
-        },
-      });
-      expect(commands).toEqual([]);
-    },
-  );
+  it("retargets a queued run in place so its message runs exactly once on the new model", async () => {
+    const initial = projection({ status: "queued", ordinal: 7, messages: ["Original request"] });
+    const { gateway, commands, current } = switchTestGateway({ initial });
+
+    const result = await gateway.switchModel({
+      threadId: "thread-1",
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+    });
+
+    expect(result).toMatchObject({
+      appliesTo: "queuedRun",
+      switchedRunIds: ["run-1"],
+      messageSent: false,
+      messageCount: 1,
+      runCount: 1,
+      run: { status: "queued", ordinal: 7 },
+    });
+    expect(commands.map((command) => command.type)).toEqual([
+      "queued-run.edit",
+      "thread.model-selection.set",
+    ]);
+    expect(commands[0]).toMatchObject({
+      type: "queued-run.edit",
+      runId: "run-1",
+      text: "Original request",
+      modelSelection: {
+        instanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        options: [{ id: "reasoningEffort", value: "max" }],
+      },
+    });
+    // No cancel plus re-enqueue: the same single queued message remains.
+    expect(current().messages).toHaveLength(1);
+    expect(current().messages[0]?.text).toBe("Original request");
+    expect(current().runs).toHaveLength(1);
+    expect(current().runs[0]?.status).toBe("queued");
+  });
+
+  it("switches a running thread without interrupting it and applies the model to the next turn", async () => {
+    const initial = projection({ status: "running", ordinal: 7, messages: ["In flight"] });
+    const { gateway, commands } = switchTestGateway({ initial });
+
+    const result = await gateway.switchModel({
+      threadId: "thread-1",
+      providerInstanceId: "codex",
+      model: "gpt-native",
+      modelOptions: [{ id: "reasoningEffort", value: "high" }],
+    });
+
+    expect(result).toMatchObject({
+      appliesTo: "nextTurn",
+      switchedRunIds: [],
+      messageSent: false,
+      run: { status: "running", ordinal: 7 },
+    });
+    expect(commands.map((command) => command.type)).toEqual(["thread.model-selection.set"]);
+  });
+
+  it("switches a paused (waiting) thread so its resumed turn uses the new model", async () => {
+    const initial = projection({ status: "waiting", ordinal: 3, messages: ["Need input"] });
+    const { gateway, commands } = switchTestGateway({ initial });
+
+    const result = await gateway.switchModel({
+      threadId: "thread-1",
+      providerInstanceId: "codex",
+      model: "gpt-native",
+      modelOptions: [],
+    });
+
+    expect(result).toMatchObject({ appliesTo: "nextTurn", run: { status: "waiting", ordinal: 3 } });
+    expect(commands.map((command) => command.type)).toEqual(["thread.model-selection.set"]);
+  });
+
+  it("rejects a provider switch during an active run without interrupting or dispatching", async () => {
+    const initial = projection({ status: "running", ordinal: 7, messages: ["In flight"] });
+    const { gateway, commands } = switchTestGateway({ initial });
+
+    await expect(
+      gateway.switchModel({
+        threadId: "thread-1",
+        providerInstanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        modelOptions: [],
+      }),
+    ).rejects.toMatchObject({
+      code: "threadBusy",
+      status: 409,
+      details: { run: { status: "running", ordinal: 7 } },
+    });
+    expect(commands).toEqual([]);
+  });
+
+  it("cancels a queued run on interrupt instead of leaving it queued", async () => {
+    const initial = projection({ status: "queued", ordinal: 7, messages: ["Original request"] });
+    const { gateway, commands, current } = switchTestGateway({ initial });
+
+    await gateway.interrupt("thread-1");
+
+    expect(commands.map((command) => command.type)).toEqual(["queued-run.cancel"]);
+    expect(commands[0]).toMatchObject({ type: "queued-run.cancel", runId: "run-1" });
+    expect(current().runs[0]?.status).toBe("cancelled");
+  });
 
   it("refuses to switch an archived thread without dispatching", async () => {
     const base = projection({ status: "completed", ordinal: 1 });
@@ -1103,6 +1463,8 @@ describe("MuseGateway against fake services", () => {
 function unusedGateway(): MuseGateway {
   return {
     capabilities: async () => ({ projects: [], providers: [], commands: [] }),
+    listThreads: async () => ({ projects: [], threads: [] }),
+    listActivity: async () => ({ entries: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => ({
       threadId: "thread-1",
@@ -1125,6 +1487,8 @@ function unusedGateway(): MuseGateway {
       visible: true,
       previousModelSelection: null,
       modelSelection: { instanceId: "codex", model: "gpt" } as never,
+      appliesTo: "immediate",
+      switchedRunIds: [],
       messageSent: false,
       run: null,
       messageCount: 0,

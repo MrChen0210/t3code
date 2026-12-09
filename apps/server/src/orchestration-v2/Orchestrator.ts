@@ -207,6 +207,7 @@ import {
   type OlderSettledThreadsListing,
   type ActiveShellIndexEntry,
   type ActiveThreadListEntry,
+  type AllThreadListEntry,
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
@@ -579,6 +580,13 @@ export interface OrchestratorV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, OrchestratorV2Error>;
+  readonly listAllThreads: (
+    projectId?: ProjectId,
+  ) => Effect.Effect<ReadonlyArray<AllThreadListEntry>, OrchestratorV2Error>;
+  /** The most recent stored events, for read-only activity views. */
+  readonly readRecentStoredEvents: (
+    limit?: number,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, OrchestratorV2Error>;
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, OrchestratorV2Error>;
@@ -19000,6 +19008,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return projectionStore
         .listActiveThreads(projectId)
         .pipe(Effect.mapError(shellProjectionError));
+    }),
+    listAllThreads: Effect.fn("OrchestratorV2.listAllThreads")(function (projectId) {
+      return projectionStore.listAllThreads(projectId).pipe(Effect.mapError(shellProjectionError));
+    }),
+    readRecentStoredEvents: Effect.fn("OrchestratorV2.readRecentStoredEvents")(function (limit) {
+      const bound = Math.min(Math.max(Math.trunc(limit ?? 1_000), 1), 5_000);
+      return Effect.gen(function* () {
+        const latest = yield* eventSink.latestSequence();
+        const afterSequence = Math.max(0, latest - bound * 2);
+        const stored = yield* eventSink
+          .stream({ afterSequence, throughSequence: latest, bounded: true })
+          .pipe(Stream.runCollect);
+        return Array.from(stored).slice(-bound);
+      }).pipe(Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })));
     }),
     listOlderSettledThreads: Effect.fn("OrchestratorV2.listOlderSettledThreads")(function (query) {
       return projectionStore

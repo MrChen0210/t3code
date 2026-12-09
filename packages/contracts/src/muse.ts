@@ -1,6 +1,90 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
+
+/** A failure category a person can act on, instead of a generic listener error. */
+export const MuseControllerFailureKind = Schema.Literals([
+  /** The bound address did not answer the controller's own health probe. */
+  "notReached",
+  /** The request reached the server but its Ed25519 signature was missing or invalid. */
+  "signature",
+  /** Another process owns the configured port. */
+  "portInUse",
+  /** The Tailscale address changed and the listener was rebound. */
+  "addressChanged",
+  /** The controller could not bind its listener for another reason. */
+  "binding",
+  /** A request reached the controller and was rejected. */
+  "request",
+  /** The controller failed while handling a request. */
+  "internal",
+]);
+export type MuseControllerFailureKind = typeof MuseControllerFailureKind.Type;
+
+/** A thread as the Muse controller lists it, including archived and deleted rows. */
+export const MuseThreadSummary = Schema.Struct({
+  threadId: Schema.String,
+  projectId: Schema.String,
+  projectTitle: Schema.String,
+  title: Schema.String,
+  modelSelection: Schema.NullOr(ModelSelection),
+  /** The latest run's status, or "idle" when the thread has never run. */
+  runStatus: Schema.String,
+  visible: Schema.Boolean,
+  archivedAt: Schema.NullOr(Schema.String),
+  deletedAt: Schema.NullOr(Schema.String),
+  lastActivityAt: Schema.String,
+});
+export type MuseThreadSummary = typeof MuseThreadSummary.Type;
+
+export const MuseProjectSummary = Schema.Struct({
+  projectId: Schema.String,
+  title: Schema.String,
+  workspaceRoot: Schema.String,
+});
+export type MuseProjectSummary = typeof MuseProjectSummary.Type;
+
+export const MuseThreadListResult = Schema.Struct({
+  projects: Schema.Array(MuseProjectSummary),
+  threads: Schema.Array(MuseThreadSummary),
+});
+export type MuseThreadListResult = typeof MuseThreadListResult.Type;
+
+export const MuseActivityAction = Schema.Literals([
+  "thread.create",
+  "thread.delete",
+  "thread.archive",
+  "thread.unarchive",
+  "thread.restore",
+  "thread.rename",
+  "thread.message",
+  "thread.switch-model",
+  "thread.interrupt",
+]);
+export type MuseActivityAction = typeof MuseActivityAction.Type;
+
+export const MuseActivitySource = Schema.Literals(["user", "muse"]);
+export type MuseActivitySource = typeof MuseActivitySource.Type;
+
+/** A metadata-only operation record. Message text, prompts and secrets are never included. */
+export const MuseActivityEntry = Schema.Struct({
+  id: Schema.String,
+  at: Schema.String,
+  threadId: Schema.String,
+  threadTitle: Schema.String,
+  projectId: Schema.String,
+  action: MuseActivityAction,
+  source: MuseActivitySource,
+  modelSelection: Schema.optional(ModelSelection),
+  detail: Schema.optional(Schema.String),
+});
+export type MuseActivityEntry = typeof MuseActivityEntry.Type;
+
+export const MuseActivityResult = Schema.Struct({
+  entries: Schema.Array(MuseActivityEntry),
+});
+export type MuseActivityResult = typeof MuseActivityResult.Type;
 
 /**
  * The Muse controller is a private HTTP entrypoint that lets the cloud Muse personal
@@ -16,6 +100,22 @@ export const MuseControllerStatus = Schema.Struct({
   publicKeyFingerprint: Schema.String,
   /** ISO timestamp of the most recent controller request, if any this session. */
   lastCallAt: Schema.optional(Schema.String),
+  /** ISO timestamp of the most recent successful signed controller request. */
+  lastSuccessAt: Schema.optional(Schema.String),
+  /** ISO timestamp of the most recent failed controller request or health check. */
+  lastFailureAt: Schema.optional(Schema.String),
+  lastFailureKind: Schema.optional(MuseControllerFailureKind),
+  lastFailureMessage: Schema.optional(Schema.String),
+  /** Result of the controller's own loopback health probe; absent before the first check. */
+  reachable: Schema.optional(Schema.Boolean),
+  healthCheckedAt: Schema.optional(Schema.String),
+  healthError: Schema.optional(Schema.String),
+  /** ISO timestamp of a successful rebind after a failed health check. */
+  recoveredAt: Schema.optional(Schema.String),
+  /** Set when the bound Tailscale address changed and was rebound automatically. */
+  addressChangedFrom: Schema.optional(Schema.String),
+  /** Set when the configured port changed; Muse must target the new port. */
+  portChangedFrom: Schema.optional(Schema.Number),
   /** Why the listener could not start, such as a missing Tailscale address. */
   error: Schema.optional(Schema.String),
 });

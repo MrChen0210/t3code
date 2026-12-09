@@ -31,6 +31,8 @@ const progress: MuseThreadProgress = {
 function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
   return {
     capabilities: async () => ({ projects: [], providers: [], commands: [] }),
+    listThreads: async () => ({ projects: [], threads: [] }),
+    listActivity: async () => ({ entries: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => progress,
     sendMessage: async () => undefined,
@@ -41,6 +43,8 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
       visible: true,
       previousModelSelection: { instanceId: "codex", model: "gpt" } as never,
       modelSelection: { instanceId: input.providerInstanceId, model: input.model } as never,
+      appliesTo: "immediate",
+      switchedRunIds: [],
       messageSent: input.message !== undefined,
       run: progress.run,
       messageCount: 0,
@@ -94,8 +98,10 @@ async function startServer(input: {
   readonly bodyReadTimeoutMs?: number;
   readonly beginCall?: MuseHttpTransportDeps["beginCall"];
   readonly audits?: Array<Record<string, unknown>>;
+  readonly finishes?: Array<{ readonly status: number; readonly body: unknown }>;
 }) {
   const audits = input.audits ?? [];
+  const finishes = input.finishes ?? [];
   let port = 0;
   const server = createMuseHttpServer({
     gateway: input.gateway ?? gateway(),
@@ -108,6 +114,9 @@ async function startServer(input: {
       audits.push(line);
     },
     beginCall: input.beginCall ?? (() => true),
+    finishCall: (outcome) => {
+      finishes.push(outcome);
+    },
     bodyReadTimeoutMs: input.bodyReadTimeoutMs ?? 200,
   });
   servers.push(server);
@@ -115,7 +124,7 @@ async function startServer(input: {
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("Server has no port");
   port = address.port;
-  return { origin: `http://127.0.0.1:${port}`, port, audits };
+  return { origin: `http://127.0.0.1:${port}`, port, audits, finishes };
 }
 
 function rawRequest(port: number, payload: string, timeoutMs = 2_000): Promise<string> {
@@ -155,6 +164,74 @@ describe("Muse raw HTTP transport", () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
     expect(audits.some((line) => line.action === "http" && line.status === 401)).toBe(true);
+  });
+
+  it("lists threads and activity through the private routes", async () => {
+    const { origin } = await startServer({
+      gateway: gateway({
+        listThreads: async () => ({
+          projects: [{ projectId: "project-1", title: "Project", workspaceRoot: "C:/p" }],
+          threads: [
+            {
+              threadId: "thread-1",
+              projectId: "project-1",
+              projectTitle: "Project",
+              title: "Thread 1",
+              modelSelection: null,
+              runStatus: "running",
+              visible: true,
+              archivedAt: null,
+              deletedAt: null,
+              lastActivityAt: "2026-12-08T00:00:00.000Z",
+            },
+          ],
+        }),
+        listActivity: async () => ({
+          entries: [
+            {
+              id: "1:thread.create:thread-1",
+              at: "2026-12-08T00:00:00.000Z",
+              threadId: "thread-1",
+              threadTitle: "Thread 1",
+              projectId: "project-1",
+              action: "thread.create",
+              source: "muse",
+            },
+          ],
+        }),
+      }),
+    });
+
+    const threads = await fetch(`${origin}/muse/v1/threads`, {
+      headers: sign({ method: "GET", path: "/muse/v1/threads" }),
+    });
+    expect(threads.status).toBe(200);
+    expect(await threads.json()).toMatchObject({
+      threads: [{ threadId: "thread-1", runStatus: "running" }],
+    });
+
+    const activity = await fetch(`${origin}/muse/v1/activity?limit=10`, {
+      headers: sign({ method: "GET", path: "/muse/v1/activity" }),
+    });
+    expect(activity.status).toBe(200);
+    expect(await activity.json()).toMatchObject({
+      entries: [{ action: "thread.create", source: "muse" }],
+    });
+  });
+
+  it("reports successful and failed call outcomes without request bodies", async () => {
+    const finishes: Array<{ readonly status: number; readonly body: unknown }> = [];
+    const { origin } = await startServer({ finishes });
+
+    const unauthorized = await fetch(`${origin}/muse/v1/capabilities`);
+    expect(unauthorized.status).toBe(401);
+    const authorized = await fetch(`${origin}/muse/v1/capabilities`, {
+      headers: sign({ method: "GET", path: "/muse/v1/capabilities" }),
+    });
+    expect(authorized.status).toBe(200);
+
+    expect(finishes.map((outcome) => outcome.status)).toEqual([401, 200]);
+    expect(JSON.stringify(finishes)).not.toContain("secret");
   });
 
   it("handles signed GET and POST requests with JSON", async () => {
@@ -210,6 +287,8 @@ describe("Muse raw HTTP transport", () => {
             model: input.model,
             options: input.modelOptions,
           } as never,
+          appliesTo: "immediate",
+          switchedRunIds: [],
           messageSent: input.message !== undefined,
           run: { status: "queued", ordinal: 2 },
           messageCount: 2,
