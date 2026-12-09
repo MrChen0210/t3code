@@ -103,6 +103,32 @@ it.effect("fails startup on a damaged database and leaves every data file untouc
     ),
   ),
 );
+
+it.effect(
+  "opens state with WAL, NORMAL synchronous, and a busy timeout for concurrent task writes",
+  () => {
+    const layerConfig = SqlitePersistence.layerConfig.pipe(
+      Layer.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-pragmas-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+      Layer.provide(NodeServices.layer),
+    );
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const journal = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
+      const synchronous = yield* sql<{ readonly synchronous: number }>`PRAGMA synchronous`;
+      const busy = yield* sql<{ readonly timeout: number }>`PRAGMA busy_timeout`;
+      const foreignKeys = yield* sql<{ readonly foreign_keys: number }>`PRAGMA foreign_keys`;
+      assert.equal(journal[0]?.journal_mode.toLowerCase(), "wal");
+      // NORMAL = 1: commits survive app crashes, while only a power loss can roll back the newest commits.
+      assert.equal(synchronous[0]?.synchronous, 1);
+      assert.equal(busy[0]?.timeout, 5000);
+      assert.equal(foreignKeys[0]?.foreign_keys, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerConfig));
+  },
+);
 const ownT3Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.

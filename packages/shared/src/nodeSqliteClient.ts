@@ -28,6 +28,7 @@ import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
+const BUSY_TIMEOUT_MS = 5000;
 
 export interface SqliteClientConfig {
   readonly filename: string;
@@ -213,7 +214,7 @@ try {
     readOnly: workerData.readOnly,
     allowExtension: workerData.allowExtension,
   });
-  next.exec("PRAGMA busy_timeout = 5000;");
+  next.exec("PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};");
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
   // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
@@ -683,7 +684,7 @@ let idle;
 const check = (force) => {
   if (db === undefined) {
     db = new DatabaseSync(workerData.filename);
-    db.exec("PRAGMA busy_timeout = 5000;");
+    db.exec("PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};");
     // macOS requires F_FULLFSYNC to flush the drive cache.
     db.exec("PRAGMA checkpoint_fullfsync = ON;");
     frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
@@ -812,6 +813,13 @@ const make = Effect.fn("makeWithDatabase")(function* (
           }),
       }).pipe(Effect.orDie),
     );
+    yield* Effect.try({
+      try: () => db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`),
+      catch: (cause) =>
+        new SqlError({
+          reason: classifyError(cause, "Failed to configure database", "configure"),
+        }),
+    });
     const statementReaderCache = new WeakMap<NodeSqlite.StatementSync, boolean>();
     const hasRows = (statement: NodeSqlite.StatementSync): boolean => {
       const cached = statementReaderCache.get(statement);
