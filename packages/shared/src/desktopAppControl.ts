@@ -18,18 +18,21 @@ export function resolveDesktopAppControlAddress(input: {
   readonly tempDir: string;
   readonly userId: number | undefined;
   readonly joinPath: (...segments: readonly string[]) => string;
+  /** Distinguishes independent control channels that share one state directory. */
+  readonly namePrefix?: string;
 }): DesktopAppControlAddress {
   const stateHash = shortHash(input.stateDir);
+  const namePrefix = input.namePrefix;
   if (input.platform === "win32") {
     return {
-      address: `\\\\.\\pipe\\t3code-app-${stateHash}`,
+      address: `\\\\.\\pipe\\${namePrefix ?? "t3code-app"}-${stateHash}`,
       directory: null,
     };
   }
 
   const userKey =
     input.userId === undefined ? shortHash(input.stateDir).slice(0, 12) : input.userId;
-  const socketName = `${stateHash}.sock`;
+  const socketName = stateHash + (namePrefix === undefined ? "" : `-${namePrefix}`) + ".sock";
   const maxPathBytes = input.platform === "linux" ? 107 : 103;
   let directory = input.joinPath(input.tempDir, `t3code-${userKey}`);
   if (new TextEncoder().encode(input.joinPath(directory, socketName)).byteLength > maxPathBytes) {

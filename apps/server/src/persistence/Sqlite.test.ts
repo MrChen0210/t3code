@@ -72,6 +72,37 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   );
 });
 
+it.effect("fails startup on a damaged database and leaves every data file untouched", () =>
+  Effect.gen(function* () {
+    const { dbPath, stateDir } = yield* ServerConfig.ServerConfig;
+    const walPath = `${dbPath}-wal`;
+    const shmPath = `${dbPath}-shm`;
+    NodeFS.mkdirSync(stateDir, { recursive: true });
+    NodeFS.writeFileSync(dbPath, "this is not a sqlite database");
+    NodeFS.writeFileSync(walPath, "wal bytes");
+    NodeFS.writeFileSync(shmPath, "shm bytes");
+
+    const error = yield* Effect.flip(
+      Effect.void.pipe(Effect.provide(SqlitePersistence.layerConfig)),
+    );
+    assert.instanceOf(error, SqlitePersistence.StateDatabaseDamagedError);
+    assert.include(error.message, dbPath);
+    assert.include(error.message, "数据目录已原样保留");
+    assert.equal(NodeFS.readFileSync(dbPath, "utf8"), "this is not a sqlite database");
+    assert.equal(NodeFS.readFileSync(walPath, "utf8"), "wal bytes");
+    assert.isTrue(NodeFS.existsSync(shmPath));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-damaged-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+    ),
+  ),
+);
 const ownT3Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.

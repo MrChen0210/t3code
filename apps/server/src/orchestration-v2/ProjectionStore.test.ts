@@ -6640,13 +6640,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
           WHERE thread_id = ${laterThreadId}`;
       yield* setPayload("{}");
-      const failure = yield* sql
-        .withTransaction(projectionStore.readShellSnapshot())
-        .pipe(
-          Effect.flatMap(Effect.flip),
-          Effect.ensuring(Effect.orDie(setPayload(stored!.payload_json))),
-        );
-      assert.strictEqual(failure._tag, "ProjectionStoreReadError");
+      const decodePartial = yield* sql.withTransaction(projectionStore.readShellSnapshot());
+      const partial = yield* decodePartial.pipe(
+        Effect.ensuring(Effect.orDie(setPayload(stored!.payload_json))),
+      );
+      // One unreadable thread must not hide every other window's shell.
+      assert.include(shellIds(partial), readThreadId);
+      assert.notInclude(shellIds(partial), laterThreadId);
+      yield* setPayload("{not json");
+      const decodeInvalidJson = yield* sql.withTransaction(projectionStore.readShellSnapshot());
+      const invalidJson = yield* decodeInvalidJson.pipe(
+        Effect.ensuring(Effect.orDie(setPayload(stored!.payload_json))),
+      );
+      assert.include(shellIds(invalidJson), readThreadId);
+      assert.notInclude(shellIds(invalidJson), laterThreadId);
     }),
   );
 
@@ -6666,10 +6673,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           WHERE thread_id = ${otherThreadId}`;
       yield* setPayload("{}");
       const [unscoped, scoped] = yield* Effect.all([
-        projectionStore.getShellSnapshot().pipe(Effect.flip),
+        projectionStore.getShellSnapshot(),
         projectionStore.getShellSnapshot({ projectId, location: "active" }),
       ]).pipe(Effect.ensuring(Effect.orDie(setPayload(stored!.payload_json))));
-      assert.strictEqual(unscoped._tag, "ProjectionStoreReadError");
+      // The bad thread is skipped; the readable windows remain visible in both scopes.
+      const unscopedIds = unscoped.threads.map((thread) => thread.id);
+      assert.include(unscopedIds, activeThreadId);
+      assert.include(unscopedIds, forkThreadId);
+      assert.notInclude(unscopedIds, otherThreadId);
       assert.sameMembers(
         scoped.threads.map((thread) => thread.id),
         [activeThreadId, forkThreadId],

@@ -28,6 +28,7 @@ import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironment
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
+import * as DesktopInstanceCoordinator from "./DesktopInstanceCoordinator.ts";
 import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
@@ -364,6 +365,8 @@ const startup = Effect.gen(function* () {
   const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
   const electronApp = yield* ElectronApp.ElectronApp;
   const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+  const instanceCoordinator = yield* DesktopInstanceCoordinator.DesktopInstanceCoordinator;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
   const clerk = yield* DesktopClerk.DesktopClerk;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
@@ -415,6 +418,16 @@ const startup = Effect.gen(function* () {
 
   yield* appIdentity.configure;
   yield* lifecycle.register;
+  const runFocus = Effect.runForkWith(yield* Effect.context<never>());
+  yield* instanceCoordinator.onFocusRequest(() => {
+    runFocus(
+      desktopWindow.activate.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("failed to focus the existing main window", { cause }),
+        ),
+      ),
+    );
+  });
   yield* clerk.configure;
 
   yield* electronApp.whenReady.pipe(

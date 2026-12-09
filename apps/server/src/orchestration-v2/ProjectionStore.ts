@@ -97,6 +97,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -9278,42 +9279,43 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 candidate.ordinal DESC, candidate.run_id DESC
               LIMIT 1
             ) AND blocked.status = 'failed'
-            WHERE ${includeDeleted ? sql`1 = 1` : sql`t.deleted_at IS NULL`}${
-              listedOnly
-                ? sql` AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+            WHERE ${includeDeleted ? sql`1 = 1` : sql`t.deleted_at IS NULL`}
+              AND json_valid(t.payload_json)${
+                listedOnly
+                  ? sql` AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
                     AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1`
-                : sql``
-            }${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
-              projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`
-            }${
-              location === "active"
-                ? sql` AND t.archived_at IS NULL`
-                : location === "archive"
-                  ? sql` AND t.archived_at IS NOT NULL`
                   : sql``
-            }${
-              unsettledOnly
-                ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`
-                : sql``
-            }${
-              familyOf === undefined
-                ? sql``
-                : sql` AND CASE WHEN json_valid(t.payload_json)
+              }${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
+                projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`
+              }${
+                location === "active"
+                  ? sql` AND t.archived_at IS NULL`
+                  : location === "archive"
+                    ? sql` AND t.archived_at IS NOT NULL`
+                    : sql``
+              }${
+                unsettledOnly
+                  ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`
+                  : sql``
+              }${
+                familyOf === undefined
+                  ? sql``
+                  : sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
                     SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
                     FROM orchestration_v2_projection_threads member
                     WHERE member.thread_id = ${familyOf}
                   )`
-            }${
-              worktreePath === undefined
-                ? sql``
-                : // Matches orchestration_v2_projection_threads_worktree_path_key_idx, so this never
-                  // scans. SQLite lower() folds only ASCII: Windows paths differing only in the case
-                  // of another letter are not found. readShellSnapshotRows keeps the exact comparison.
-                  sql` AND CASE WHEN json_valid(t.payload_json)
+              }${
+                worktreePath === undefined
+                  ? sql``
+                  : // Matches orchestration_v2_projection_threads_worktree_path_key_idx, so this never
+                    // scans. SQLite lower() folds only ASCII: Windows paths differing only in the case
+                    // of another letter are not found. readShellSnapshotRows keeps the exact comparison.
+                    sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
-            }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
+              }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
 
@@ -9527,7 +9529,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Array<OrchestrationV2ThreadProjection["providerThreads"][number]>
       >();
       for (const row of input.providerThreadRows) {
-        const providerThread = yield* decodeProviderThreadPayload(row.payload_json);
+        const decoded = yield* decodeProviderThreadPayload(row.payload_json).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("skipping unreadable provider thread in shell projection", {
+              threadId: row.thread_id,
+              cause,
+            }),
+          ),
+          Effect.exit,
+        );
+        if (!Exit.isSuccess(decoded)) continue;
+        const providerThread = decoded.value;
         const threadId =
           row.thread_id.length > 0 ? ThreadId.make(row.thread_id) : providerThread.appThreadId;
         if (threadId === null) {
@@ -9540,8 +9552,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
       const pendingTurnItemsByThreadId = new Map<ThreadId, Array<OrchestrationV2TurnItem>>();
       for (const row of input.pendingTurnItemRows) {
+        const decoded = yield* decodeTurnItemPayload(row.payload_json).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("skipping unreadable pending item in shell projection", {
+              threadId: row.thread_id,
+              cause,
+            }),
+          ),
+          Effect.exit,
+        );
+        if (!Exit.isSuccess(decoded)) continue;
         const turnItem = {
-          ...(yield* decodeTurnItemPayload(row.payload_json)),
+          ...decoded.value,
           ...(row.owning_provider_instance_id === null
             ? {}
             : {
@@ -10148,7 +10170,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const shellItemCountsByThreadId = shellItemCountMap(shellItemCountRows);
       const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
         yield* pendingBackgroundDataByThreadId({ providerThreadRows, pendingTurnItemRows });
-      const states = yield* Effect.forEach(threadRows, (row) =>
+      const decodedStates = yield* Effect.forEach(threadRows, (row) =>
         shellThreadStateFromRow({
           row,
           runsByThreadId,
@@ -10156,8 +10178,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           shellItemCountsByThreadId,
           providerThreadsByThreadId,
           pendingTurnItemsByThreadId,
-        }),
+        }).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("skipping thread with unreadable shell projection", {
+              threadId: row.thread_id,
+              cause,
+            }),
+          ),
+          Effect.exit,
+        ),
       );
+      const states = decodedStates.flatMap((entry) => (Exit.isSuccess(entry) ? [entry.value] : []));
       const statesByThreadId = new Map(states.map((state) => [state.thread.id, state]));
 
       const shells = states
@@ -10193,7 +10224,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.gen(function* () {
           const rows = yield* sql<PayloadRow>`
           SELECT t.payload_json FROM orchestration_v2_projection_threads t
-          WHERE t.deleted_at IS NULL${
+          WHERE t.deleted_at IS NULL AND json_valid(t.payload_json)${
             threadId === undefined
               ? sql` AND t.archived_at IS NULL`
               : sql` AND t.thread_id = ${threadId}`
@@ -10213,10 +10244,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }),
       );
       // Decode after releasing the reader, keeping rows and sequence from the same transaction.
-      const threads = yield* Effect.forEach(rows, (row) =>
+      // One unreadable thread only removes its own row from this snapshot.
+      const decodedThreads = yield* Effect.forEach(rows, (row) =>
         decodePullRequestThread(row.payload_json).pipe(
           Effect.map((thread) => ({ ...thread, pullRequests: threadPullRequestsOf(thread) })),
+          Effect.tapError((cause) =>
+            Effect.logWarning("skipping unreadable thread in pull request projection", { cause }),
+          ),
+          Effect.exit,
         ),
+      );
+      const threads = decodedThreads.flatMap((entry) =>
+        Exit.isSuccess(entry) ? [entry.value] : [],
       );
       return { snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0, threads };
     }, Effect.mapError(shellSnapshotReadError));
@@ -10248,7 +10287,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         );
         const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
           yield* pendingBackgroundDataByThreadId({ providerThreadRows, pendingTurnItemRows });
-        const threads = yield* Effect.forEach(threadRows, (row) =>
+        const decodedThreads = yield* Effect.forEach(threadRows, (row) =>
           shellThreadStateFromRow({
             row,
             // Awareness never consumes timeline counts or inherited fork history.
@@ -10285,7 +10324,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               pendingRuntimeRequest: state.pendingRuntimeRequest,
               pendingBackgroundTasks: state.pendingBackgroundTasks,
             })),
+            Effect.tapError((cause) =>
+              Effect.logWarning("skipping thread with unreadable agent awareness projection", {
+                threadId: row.thread_id,
+                cause,
+              }),
+            ),
+            Effect.exit,
           ),
+        );
+        const threads = decodedThreads.flatMap((entry) =>
+          Exit.isSuccess(entry) ? [entry.value] : [],
         );
         return { threads };
       },

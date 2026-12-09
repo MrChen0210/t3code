@@ -1011,3 +1011,25 @@ describe("DesktopWindow", () => {
     }),
   );
 });
+
+it.effect("treats the close dialog's X and Esc as cancel, never as exit or tray", () =>
+  Effect.sync(() => {
+    assert.equal(DesktopWindow.resolveMainWindowCloseDialogChoice(0), "exit");
+    assert.equal(DesktopWindow.resolveMainWindowCloseDialogChoice(1), "tray");
+    assert.equal(DesktopWindow.resolveMainWindowCloseDialogChoice(2), "cancel");
+    assert.equal(DesktopWindow.resolveMainWindowCloseDialogChoice(-1), "cancel");
+    // A checked memory box must not persist a cancel or dialog-dismissal.
+    assert.deepEqual(DesktopWindow.resolveMainWindowCloseDialogOutcome(2, true), {
+      behavior: "cancel",
+      remember: false,
+    });
+    assert.deepEqual(DesktopWindow.resolveMainWindowCloseDialogOutcome(0, true), {
+      behavior: "exit",
+      remember: true,
+    });
+    assert.deepEqual(DesktopWindow.resolveMainWindowCloseDialogOutcome(1, false), {
+      behavior: "tray",
+      remember: false,
+    });
+  }),
+);
