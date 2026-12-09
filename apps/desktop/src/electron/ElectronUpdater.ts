@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
+import { AppImageUpdater, autoUpdater, CancellationToken, DebUpdater } from "electron-updater";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -194,6 +194,7 @@ export class ElectronUpdater extends Context.Service<
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
     readonly checkForUpdates: Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
+    readonly cancelDownload: Effect.Effect<void>;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
@@ -206,6 +207,8 @@ export class ElectronUpdater extends Context.Service<
 >()("@t3tools/desktop/electron/ElectronUpdater") {}
 
 /** @public */
+let activeDownloadCancellation: CancellationToken | null = null;
+
 export const make = ElectronUpdater.of({
   setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function (options) {
     return Effect.suspend(() => {
@@ -267,10 +270,24 @@ export const make = ElectronUpdater.of({
   }),
   downloadUpdate: Effect.suspend(() => {
     const channel = autoUpdater.channel;
+    const cancellation = new CancellationToken();
+    activeDownloadCancellation = cancellation;
     return Effect.tryPromise({
-      try: () => autoUpdater.downloadUpdate(),
+      try: () => autoUpdater.downloadUpdate(cancellation),
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
-    }).pipe(Effect.asVoid);
+    }).pipe(
+      Effect.asVoid,
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (activeDownloadCancellation === cancellation) activeDownloadCancellation = null;
+        }),
+      ),
+    );
+  }),
+  cancelDownload: Effect.suspend(() => {
+    activeDownloadCancellation?.cancel();
+    activeDownloadCancellation = null;
+    return Effect.void;
   }),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,

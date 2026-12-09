@@ -50,9 +50,12 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
+  type DesktopUpdateProgressSample,
   reduceDesktopUpdateStateOnCheckStart,
+  reduceDesktopUpdateStateOnDownloadCancelled,
   reduceDesktopUpdateStateOnDownloadComplete,
   reduceDesktopUpdateStateOnDownloadFailure,
+  reduceDesktopUpdateStateOnDownloadFallback,
   reduceDesktopUpdateStateOnDownloadLost,
   reduceDesktopUpdateStateOnDownloadProgress,
   reduceDesktopUpdateStateOnDownloadStart,
@@ -85,10 +88,14 @@ const UpdateInfo = Schema.Struct({
   releaseName: Schema.optional(Schema.NullOr(Schema.String)),
   releaseDate: Schema.optional(Schema.String),
   downloadedFile: Schema.optional(Schema.String),
+  files: Schema.optional(Schema.Array(Schema.Struct({ size: Schema.optional(Schema.Number) }))),
 });
 
 const DownloadProgressInfo = Schema.Struct({
   percent: Schema.Number,
+  transferred: Schema.optional(Schema.Number),
+  total: Schema.optional(Schema.Number),
+  bytesPerSecond: Schema.optional(Schema.Number),
 });
 export const DESKTOP_UPDATE_INSTALL_RECORD_FILE = "desktop-update-install.json";
 const DesktopUpdateInstallRecord = Schema.fromJsonString(
@@ -222,6 +229,7 @@ export class DesktopUpdates extends Context.Service<
       options?: { readonly allowDowngrade?: boolean },
     ) => Effect.Effect<DesktopUpdateCheckResult>;
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
+    readonly cancelDownload: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
       expectedVersion: string,
@@ -330,24 +338,6 @@ function isOffered(state: DesktopUpdateState): boolean {
   return state.status === "available" || state.status === "downloaded";
 }
 
-function shouldBroadcastDownloadProgress(
-  currentState: DesktopUpdateState,
-  nextPercent: number,
-): boolean {
-  if (currentState.status !== "downloading") {
-    return true;
-  }
-
-  const currentPercent = currentState.downloadPercent;
-  if (currentPercent === null) {
-    return true;
-  }
-
-  const previousStep = Math.floor(currentPercent / 10);
-  const nextStep = Math.floor(nextPercent / 10);
-  return nextStep !== previousStep || nextPercent === 100;
-}
-
 function getAutoUpdateDisabledReason(args: {
   policy: DesktopUpdatePolicy.UpdatePolicy;
   isDevelopment: boolean;
@@ -412,6 +402,8 @@ export const make = Effect.gen(function* () {
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastCheckFailedRef = yield* Ref.make(false);
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
+  const downloadCancelledRef = yield* Ref.make(false);
+  const autoDownloadQueue = yield* Queue.unbounded<DesktopUpdateState>();
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   // The release a track switch's database check cleared. A build crosses to another track only
@@ -610,12 +602,14 @@ export const make = Effect.gen(function* () {
     reason: string,
     actionReservation: "acquire" | "held" = "acquire",
     allowDowngrade = false,
+    autoDownload = false,
   ) {
     yield* Effect.annotateCurrentSpan({ reason });
     if (yield* Ref.get(desktopState.quitting)) return false;
     if (!(yield* Ref.get(updaterConfiguredRef))) return false;
 
     const state = yield* Ref.get(updateStateRef);
+    const offeredBeforeCheck = isOffered(state);
     // A configured updater is disabled only by a channel the managed policy blocks.
     if (state.status === "disabled") return false;
     if (state.status === "downloading") {
@@ -651,7 +645,11 @@ export const make = Effect.gen(function* () {
               // A failed check does not withdraw the offer an earlier check found.
               current.status === "available"
                 ? { ...current, checkedAt: failedAt }
-                : reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
+                : reduceDesktopUpdateStateOnCheckFailure(
+                    current,
+                    `${error.message} ${describeUpdateErrorCause(error.cause)}`,
+                    failedAt,
+                  ),
             );
             yield* logUpdaterError(error.message, {
               errorTag: error._tag,
@@ -664,12 +662,22 @@ export const make = Effect.gen(function* () {
       );
     });
 
-    return yield* actionReservation === "held"
+    const autoDownloadAfterCheck = Effect.gen(function* () {
+      if (offeredBeforeCheck) return;
+      const current = yield* Ref.get(updateStateRef);
+      if (current.status === "available") {
+        yield* Queue.offer(autoDownloadQueue, current);
+      }
+    });
+
+    const checked = yield* actionReservation === "held"
       ? check
       : check.pipe(
           Effect.onInterrupt(() => setState(state)),
           Effect.ensuring(finishUpdateAction("check")),
         );
+    if (checked && autoDownload) yield* autoDownloadAfterCheck;
+    return checked;
   });
 
   const failDownload = Effect.fn("desktop.updates.failDownload")(function* (message: string) {
@@ -743,30 +751,80 @@ export const make = Effect.gen(function* () {
       if (state.status !== "available") {
         return { accepted: true, completed: false };
       }
+
+      yield* Ref.set(downloadCancelledRef, false);
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
-      yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
-      );
-      yield* logUpdaterInfo("downloading update");
-      yield* electronUpdater.downloadUpdate;
-      return { accepted: true, completed: true };
+      const differentialDisabledByArch = isArm64HostRunningIntelBuild(environment.runtimeInfo);
+      let fallbackAttempted = false;
+
+      const downloadAttempt = Effect.fn("desktop.updates.downloadAttempt")(function* (
+        differentialDisabled: boolean,
+        isFallback: boolean,
+      ) {
+        yield* electronUpdater.setDisableDifferentialDownload(differentialDisabled);
+        yield* logUpdaterInfo("downloading update", {
+          differential: !differentialDisabled,
+          fallback: isFallback,
+        });
+        yield* electronUpdater.downloadUpdate;
+        return { ok: true, cancelled: false };
+      });
+
+      const attempt = (
+        differentialDisabled: boolean,
+        isFallback: boolean,
+      ): Effect.Effect<{ readonly ok: boolean; readonly cancelled: boolean }> =>
+        downloadAttempt(differentialDisabled, isFallback).pipe(
+          Effect.catchTags({
+            ElectronUpdaterDownloadUpdateError: Effect.fn("desktop.updates.downloadAttemptError")(
+              function* (error) {
+                const cancelled = yield* Ref.get(downloadCancelledRef);
+                if (cancelled) {
+                  yield* updateState(reduceDesktopUpdateStateOnDownloadCancelled);
+                  yield* logUpdaterWarning("download cancelled", { reason: "user" });
+                  return { ok: false, cancelled: true };
+                }
+                const current = yield* Ref.get(updateStateRef);
+                // A blockmap failure falls back to a full download once, never silently.
+                if (!isFallback && !differentialDisabledByArch) {
+                  fallbackAttempted = true;
+                  yield* setState(
+                    reduceDesktopUpdateStateOnDownloadFallback(
+                      current,
+                      "差分下载失败，已自动切换为全量下载。",
+                    ),
+                  );
+                  yield* logUpdaterWarning("differential download failed; retrying full download", {
+                    errorTag: error._tag,
+                    cause: describeUpdateErrorCause(error.cause),
+                  });
+                  return yield* attempt(true, true);
+                }
+                const cause = describeUpdateErrorCause(error.cause);
+                yield* updateState((latest) =>
+                  reduceDesktopUpdateStateOnDownloadFailure(latest, `${error.message} ${cause}`),
+                );
+                yield* logUpdaterError(error.message, {
+                  errorTag: error._tag,
+                  cause,
+                  channel: error.channel,
+                });
+                return { ok: false, cancelled: false };
+              },
+            ),
+          }),
+        );
+
+      const result = yield* attempt(differentialDisabledByArch, false);
+      yield* electronUpdater.setDisableDifferentialDownload(differentialDisabledByArch);
+      if (fallbackAttempted && result.ok) {
+        yield* logUpdaterInfo("full download completed after differential fallback");
+      }
+      return {
+        accepted: true,
+        completed: result.ok,
+      };
     }).pipe(
-      Effect.catchTags({
-        ElectronUpdaterDownloadUpdateError: Effect.fn("desktop.updates.handleDownloadFailure")(
-          function* (error) {
-            const cause = describeUpdateErrorCause(error.cause);
-            yield* updateState((current) =>
-              reduceDesktopUpdateStateOnDownloadFailure(current, `${error.message} ${cause}`),
-            );
-            yield* logUpdaterError(error.message, {
-              errorTag: error._tag,
-              cause,
-              channel: error.channel,
-            });
-            return { accepted: true, completed: false };
-          },
-        ),
-      }),
       Effect.onInterrupt(() =>
         updateState((current) => (current.status === "downloading" ? state : current)).pipe(
           Effect.asVoid,
@@ -1128,7 +1186,7 @@ export const make = Effect.gen(function* () {
   const pollForUpdates = Effect.fn("desktop.updates.pollForUpdates")(function* (
     poller: DesktopUpdatePollerError["poller"],
   ) {
-    if (!(yield* checkForUpdates(poller))) return;
+    if (!(yield* checkForUpdates(poller, "acquire", false, true))) return;
     if (!(yield* Ref.get(lastCheckFailedRef))) return;
     yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
     if (yield* Ref.get(lastCheckFailedRef)) yield* checkForUpdates(`${poller}-retry`);
@@ -1208,6 +1266,7 @@ export const make = Effect.gen(function* () {
               checkedAt,
               releaseNotes,
               omittedReleaseCount,
+              info.files?.[0]?.size ?? null,
             ),
           );
           yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
@@ -1266,7 +1325,7 @@ export const make = Effect.gen(function* () {
       yield* updateState(({ trackMismatch: _trackMismatch, ...current }) => ({
         ...current,
         status: "error",
-        message: error.message,
+        message: `${error.message} ${describeUpdateErrorCause(error.cause)}`,
         checkedAt,
         downloadPercent: null,
         errorContext: current.errorContext,
@@ -1289,9 +1348,12 @@ export const make = Effect.gen(function* () {
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
           const state = yield* Ref.get(updateStateRef);
           const percent = Math.floor(progress.percent);
-          if (shouldBroadcastDownloadProgress(state, progress.percent) || state.message !== null) {
-            yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));
-          }
+          yield* setState(
+            reduceDesktopUpdateStateOnDownloadProgress(
+              state,
+              progress as DesktopUpdateProgressSample,
+            ),
+          );
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
           if (milestone > lastLoggedMilestone) {
@@ -1455,6 +1517,11 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdateDownloaded(info));
       });
 
+      yield* Stream.fromQueue(autoDownloadQueue).pipe(
+        Stream.runForEach(() => downloadAvailableUpdate(false).pipe(Effect.asVoid)),
+        Effect.forkScoped,
+      );
+
       yield* startUpdatePollers;
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     setChannel: Effect.fn("desktop.updates.setChannel")(function* (
@@ -1549,6 +1616,19 @@ export const make = Effect.gen(function* () {
         state: yield* Ref.get(updateStateRef),
       };
     }).pipe(Effect.withSpan("desktop.updates.download")),
+    cancelDownload: Effect.gen(function* () {
+      yield* Ref.set(downloadCancelledRef, true);
+      yield* electronUpdater.cancelDownload;
+      const state = yield* Ref.get(updateStateRef);
+      if (state.status === "downloading") {
+        yield* setState(reduceDesktopUpdateStateOnDownloadCancelled(state));
+      }
+      return {
+        accepted: true,
+        completed: false,
+        state: yield* Ref.get(updateStateRef),
+      };
+    }).pipe(Effect.withSpan("desktop.updates.cancelDownload")),
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),

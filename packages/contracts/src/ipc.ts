@@ -290,6 +290,13 @@ export interface DesktopUpdateState {
   releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote>;
   omittedReleaseCount: number;
   downloadPercent: number | null;
+  /** Full installer size from the feed, so the UI can tell a differential transfer apart. */
+  updateSizeBytes?: number | null;
+  downloadTransferredBytes?: number | null;
+  downloadTotalBytes?: number | null;
+  downloadBytesPerSecond?: number | null;
+  /** How the current/last transfer fetched bytes; absent before the first progress event. */
+  downloadMode?: "differential" | "full" | null;
   checkedAt: string | null;
   message: string | null;
   errorContext: "check" | "download" | "install" | null;
@@ -337,6 +344,11 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   releaseNotes: Schema.Array(DesktopUpdateReleaseNoteSchema),
   omittedReleaseCount: Schema.Number,
   downloadPercent: Schema.NullOr(Schema.Number),
+  updateSizeBytes: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  downloadTransferredBytes: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  downloadTotalBytes: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  downloadBytesPerSecond: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  downloadMode: Schema.optionalKey(Schema.NullOr(Schema.Literals(["differential", "full"]))),
   checkedAt: Schema.NullOr(Schema.String),
   message: Schema.NullOr(Schema.String),
   errorContext: Schema.NullOr(Schema.Literals(["check", "download", "install"])),
@@ -1246,6 +1258,8 @@ export interface DesktopBridge {
   ) => Promise<DesktopUpdateState>;
   checkForUpdate: () => Promise<DesktopUpdateCheckResult>;
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
+  /** Cancels the active download and keeps the offer for a retry. */
+  cancelUpdateDownload: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;

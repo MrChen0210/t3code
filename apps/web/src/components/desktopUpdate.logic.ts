@@ -300,3 +300,55 @@ export function getDesktopUpdateIdleTooltip(
     detail: state?.status === "error" ? getDesktopUpdateButtonTooltip(state, resolve) : null,
   };
 }
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+export function formatSpeed(bytesPerSecond: number | null | undefined): string {
+  const formatted = formatBytes(bytesPerSecond);
+  return formatted ? `${formatted}/s` : "";
+}
+
+export function getDesktopUpdateDownloadProgress(state: DesktopUpdateState) {
+  return {
+    percent:
+      typeof state.downloadPercent === "number" && Number.isFinite(state.downloadPercent)
+        ? Math.min(100, Math.max(0, state.downloadPercent))
+        : 0,
+    transferredBytes: state.downloadTransferredBytes ?? null,
+    totalBytes: state.downloadTotalBytes ?? null,
+    bytesPerSecond: state.downloadBytesPerSecond ?? null,
+    mode: state.downloadMode ?? null,
+    fullSizeBytes: state.updateSizeBytes ?? null,
+  };
+}
+
+/** A checksum failure means the package was downloaded but did not verify. */
+export function isDesktopUpdateChecksumError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /sha512|sha256|checksum|blockmap|verify/i.test(message);
+}
+
+/** The retry action depends on which stage failed. */
+export function getDesktopUpdateRetryAction(
+  state: DesktopUpdateState,
+): "check" | "download" | "install" | "none" {
+  if (state.status === "error") {
+    if (state.errorContext === "check") return "check";
+    if (state.errorContext === "download") return "download";
+    if (state.errorContext === "install") return "install";
+    return "check";
+  }
+  if (state.status === "available" || state.errorContext === "download") return "download";
+  if (state.status === "downloaded") return "install";
+  return "none";
+}
