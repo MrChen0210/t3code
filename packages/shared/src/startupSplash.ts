@@ -1,39 +1,28 @@
-export const startupSplashBackground = { light: "#f4f8fe", dark: "#0c1423" } as const;
+import { startupSplashScript } from "./startupSplashScript.ts";
+
+export { startupSplashScript };
+
+export const startupSplashBackground = { light: "#000000", dark: "#000000" } as const;
 
 export const startupSplashMarkup = `
   <div class="startup-content" lang="zh-CN">
-    <div class="startup-art" aria-hidden="true">
-      <div class="startup-grid"></div>
-      <div class="startup-horizon"></div>
-      <div class="startup-spread">
-        <div class="startup-page">
-          <i></i><i></i><i></i><i></i><i></i>
-        </div>
-        <div class="startup-page">
-          <i></i><i></i><i></i><i></i><i></i>
-        </div>
-      </div>
-      <div class="startup-sparks"><i></i><i></i><i></i><i></i><i></i></div>
-      <div class="startup-origin"></div>
-    </div>
-    <h1>欢迎回来</h1>
+    <canvas class="startup-ink" aria-hidden="true"></canvas>
+    <h1 class="startup-title">欢迎回来</h1>
     <p class="startup-subtitle">与智能同行，把想法一步步做成现实。</p>
     <div class="startup-status" role="status">
-      <p>正在准备你的工作台…</p>
+      <p class="startup-status-line"><span class="startup-status-dot" aria-hidden="true"></span><span>正在准备你的工作台…</span></p>
       <p id="boot-shell-progress" hidden></p>
     </div>
+    <button class="startup-skip" type="button" aria-label="跳过启动动画">跳过</button>
+    <script>${startupSplashScript}</script>
   </div>
 `;
 
 export const startupSplashCss = `
   #boot-shell {
-    --startup-blue: #245ee2;
-    --startup-line: #6298f0;
-    --startup-light: #b4d7ff;
-    --startup-ink: #162847;
-    --startup-muted: #4c607d;
     --startup-paper: ${startupSplashBackground.light};
-    --startup-halo: #d8e9ff;
+    --startup-ink: #ffffff;
+    --startup-muted: rgba(255, 255, 255, 0.42);
     position: fixed;
     inset: 0;
     z-index: 100;
@@ -43,217 +32,181 @@ export const startupSplashCss = `
     place-items: center;
     overflow: hidden;
     padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
-    background: var(--boot-background, var(--startup-paper));
-    color: var(--boot-foreground, var(--startup-ink));
+    background: #000000;
+    color: var(--startup-ink);
+    font-family: "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
   }
 
   html.dark #boot-shell {
-    --startup-blue: #8fb9ff;
-    --startup-line: #5c9dff;
-    --startup-light: #c3e1ff;
-    --startup-ink: #eef5ff;
-    --startup-muted: #a6b7d1;
     --startup-paper: ${startupSplashBackground.dark};
-    --startup-halo: #182f54;
+  }
+
+  #boot-shell:has(> #boot-error) {
+    background: var(--boot-background, #ffffff);
+    color: var(--boot-foreground, #262626);
   }
 
   #boot-shell[data-leaving] {
     pointer-events: none;
   }
 
-  #boot-shell::before {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: radial-gradient(ellipse 420px 285px at 50% 46%, var(--startup-halo), transparent);
-    content: "";
-  }
-
-  #boot-shell:has(> #boot-error)::before {
-    content: none;
-  }
-
   .startup-content {
-    display: grid;
-    justify-items: center;
-    text-align: center;
-    font-family: system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif;
-  }
-
-  .startup-art {
-    position: relative;
-    width: min(448px, 84vw);
-    height: clamp(112px, 23vmin, 186px);
-    margin-bottom: 20px;
-  }
-
-  .startup-grid, .startup-horizon, .startup-spread, .startup-sparks {
     position: absolute;
     inset: 0;
+    overflow: hidden;
   }
 
-  .startup-grid {
-    --grid-line: color-mix(in srgb, var(--startup-line) 19%, transparent);
-    background:
-      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) center / 24px 24px,
-      linear-gradient(var(--grid-line) 1px, transparent 1px) center / 24px 24px;
-    mask-image: radial-gradient(ellipse 50% 49%, black 15%, transparent 98%);
-  }
-
-  .startup-horizon {
-    top: 69%;
-    bottom: auto;
-    height: 1px;
-    background: linear-gradient(90deg, transparent 10%, var(--startup-line), transparent 90%);
-    opacity: 0.35;
-  }
-
-  .startup-spread {
-    inset: 14% 11% 29%;
-    display: flex;
-  }
-
-  .startup-page {
-    position: relative;
-    width: 50%;
-    transform-origin: right bottom;
-    animation: startup-unfold 1.65s cubic-bezier(0.19, 0.72, 0.28, 1) both;
-  }
-
-  .startup-page + .startup-page {
-    scale: -1 1;
-    transform-origin: center;
-    animation-name: startup-unfold-right;
-  }
-
-  .startup-page i {
+  .startup-ink {
     position: absolute;
-    inset: 0 0 0 2%;
-    border-bottom: 1px solid var(--startup-line);
-    border-radius: 0 0 0 95%;
-    transform-origin: right bottom;
-    transform: rotate(var(--angle, 22deg)) scale(var(--width, 1), 0.88);
-    opacity: var(--alpha, 0.95);
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
   }
 
-  .startup-page i:nth-child(1) {
-    --angle: 29deg;
-    --width: 0.93;
-    --alpha: 0.8;
-    border-width: 2px;
-    background: linear-gradient(10deg, var(--startup-light), transparent 58%);
-    mask-image: linear-gradient(90deg, transparent, black 68%);
-  }
-
-  .startup-page i:nth-child(2) { --angle: 26deg; --width: 0.89; }
-  .startup-page i:nth-child(3) { --angle: 19deg; --width: 0.97; --alpha: 0.86; }
-  .startup-page i:nth-child(4) { --angle: 13deg; --width: 1.02; --alpha: 0.62; }
-  .startup-page i:nth-child(5) { --angle: 7deg; --width: 1.06; --alpha: 0.38; }
-
-  .startup-sparks {
-    animation: startup-sparks 2.45s ease-out both;
-  }
-
-  .startup-sparks i, .startup-origin, .startup-status p:first-child::before {
+  .startup-title {
     position: absolute;
-    width: 4px;
-    height: 4px;
-    border-radius: 50%;
-    background: var(--startup-blue);
-  }
-
-  .startup-sparks i:nth-child(1) { top: 28%; left: 23%; opacity: 0.42; }
-  .startup-sparks i:nth-child(2) { top: 43%; left: 12%; opacity: 0.45; }
-  .startup-sparks i:nth-child(3) { top: 15%; left: 57%; opacity: 0.53; }
-  .startup-sparks i:nth-child(4) { top: 37%; left: 79%; opacity: 0.72; }
-  .startup-sparks i:nth-child(5) { top: 54%; left: 88%; opacity: 0.38; }
-
-  .startup-origin {
-    top: 71%;
     left: 50%;
-    translate: -50% -50%;
-    width: 6px;
-    height: 6px;
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--startup-line) 19%, transparent),
-      0 0 15px 3px var(--startup-line);
-  }
-
-  .startup-content h1, .startup-content p {
+    top: 28.5%;
+    transform: translateX(-50%);
     margin: 0;
+    color: #ffffff;
+    font-family: "STKaiti", "KaiTi", "STSong", "Songti SC", serif;
+    font-size: min(15.5vw, 27vh, 190px);
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    line-height: 1;
+    white-space: nowrap;
+    text-shadow: 0 0 18px rgba(255, 255, 255, 0.22);
   }
 
-  .startup-content h1 {
-    font-size: clamp(26px, 5vw, 44px);
-    font-weight: 650;
-    line-height: 1.18;
-    letter-spacing: 0.075em;
+  #boot-shell.startup-canvas-ready .startup-title {
+    opacity: 0;
   }
 
-  .startup-content .startup-subtitle {
-    margin-top: 12px;
-    color: color-mix(in srgb, currentColor 76%, transparent);
-    font-size: clamp(13px, 2.6vw, 16px);
-    line-height: 1.65;
+  .startup-subtitle {
+    position: absolute;
+    left: 50%;
+    top: calc(28.5% + min(15.5vw, 27vh, 190px) + 20px);
+    transform: translateX(-50%);
+    max-width: calc(100vw - 32px);
+    margin: 0;
+    color: rgba(255, 255, 255, 0.64);
+    font-size: clamp(12px, 2.6vw, 16px);
+    letter-spacing: 0.04em;
+    line-height: 1.6;
+    text-align: center;
+    opacity: 0;
   }
 
   .startup-status {
-    position: relative;
-    margin-top: 30px;
+    position: absolute;
+    left: 50%;
+    bottom: max(22px, 7vh);
+    transform: translateX(-50%);
+    margin: 0;
     color: var(--startup-muted);
-    font-size: 12px;
+    font-size: 11px;
+    letter-spacing: 0.08em;
     line-height: 1.55;
+    text-align: center;
+    white-space: nowrap;
+    opacity: 0;
   }
 
-  .startup-status p:first-child {
+  .startup-status-line {
     position: relative;
+    margin: 0;
     padding-inline-start: 13px;
   }
 
-  html[data-theme-selected="true"] .startup-status {
-    color: color-mix(in srgb, var(--boot-foreground) 70%, transparent);
-  }
-
-  .startup-status p:first-child::before {
+  .startup-status-dot {
+    position: absolute;
     inset-inline-start: 0;
-    top: 0.6em;
-    content: "";
-    animation: startup-signal 2.4s ease-in-out 2;
+    top: 0.55em;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.75);
+    box-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
+    animation: startup-dot 2.4s ease-in-out 2;
   }
 
   #boot-shell-progress {
     position: absolute;
     inset-inline: -40px;
     top: calc(100% + 4px);
+    margin: 0;
+    font-size: 10px;
   }
 
-  @keyframes startup-unfold {
-    from { transform: scale(0.28, 0.62) rotate(-5deg); opacity: 0.22; }
-    to { transform: none; opacity: 1; }
+  .startup-skip {
+    position: absolute;
+    right: 18px;
+    bottom: 14px;
+    padding: 5px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.12);
+    color: rgba(255, 255, 255, 0.52);
+    font: inherit;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    -webkit-app-region: no-drag;
+    transition:
+      color 180ms ease,
+      border-color 180ms ease,
+      opacity 180ms ease;
   }
 
-  @keyframes startup-unfold-right {
-    from { transform: translateX(36%) scale(0.28, 0.62) rotate(5deg); opacity: 0.22; }
-    to { transform: none; opacity: 1; }
+  .startup-skip:hover,
+  .startup-skip:focus-visible {
+    border-color: rgba(255, 255, 255, 0.42);
+    color: rgba(255, 255, 255, 0.92);
+    outline: none;
   }
 
-  @keyframes startup-sparks {
-    from { transform: translateY(13%) scaleX(0.62); opacity: 0; }
-    to { transform: none; opacity: 1; }
+  @keyframes startup-dot {
+    50% {
+      opacity: 0.35;
+    }
   }
 
-  @keyframes startup-signal {
-    50% { opacity: 0.45; }
+  @keyframes startup-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
 
   @media (max-height: 420px) {
-    .startup-art { height: clamp(58px, 34vh, 105px); margin-bottom: 3px; }
-    .startup-content .startup-subtitle { margin-top: 6px; }
-    .startup-status { margin-top: 14px; }
+    .startup-subtitle {
+      font-size: 12px;
+    }
+
+    .startup-status {
+      bottom: 14px;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .startup-page, .startup-sparks, .startup-status p:first-child::before {
+    .startup-content {
+      animation: startup-fade-in 480ms ease both;
+    }
+
+    .startup-skip,
+    .startup-status-dot {
       animation: none;
+    }
+
+    .startup-skip {
+      display: none;
     }
   }
 `;

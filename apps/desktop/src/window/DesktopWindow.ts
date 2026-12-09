@@ -324,7 +324,7 @@ function buildConnectingSplashDataUrl(shouldUseDarkColors: boolean): string {
 <html class="${shouldUseDarkColors ? "dark" : "light"}">
   <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
     <style>
       ${startupSplashCss}
       #boot-shell { -webkit-app-region: drag; user-select: none; }
