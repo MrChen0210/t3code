@@ -24,6 +24,7 @@ import {
   type ThreadId,
   type CommandId,
 } from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { DateTime } from "effect";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -344,33 +345,56 @@ function withDefaultReasoningOption(input: {
 const errorText = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
-const BUSY_RUN_STATUSES: ReadonlySet<string> = new Set([
-  "queued",
+const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "starting",
   "running",
   "waiting",
 ]);
 
-function latestBusyRun(
+function latestRunOf(
   projection: OrchestrationV2ThreadProjection,
-): { readonly status: string; readonly ordinal: number } | undefined {
-  const runs = projection.runs
-    .filter((run) => BUSY_RUN_STATUSES.has(run.status))
-    .toSorted((left, right) => right.ordinal - left.ordinal);
-  const run = runs[0];
-  return run === undefined ? undefined : { status: run.status, ordinal: run.ordinal };
+): OrchestrationV2ThreadProjection["runs"][number] | undefined {
+  return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
+}
+
+function latestActiveRunOf(
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection["runs"][number] | undefined {
+  return projection.runs
+    .filter((run) => ACTIVE_RUN_STATUSES.has(run.status))
+    .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+}
+
+/** Delivery order, so an in-place switch retargets the run that will start next first. */
+function queuedRunsInOrder(
+  projection: OrchestrationV2ThreadProjection,
+): ReadonlyArray<OrchestrationV2ThreadProjection["runs"][number]> {
+  return projection.runs
+    .filter((run) => run.status === "queued")
+    .toSorted(
+      (left, right) =>
+        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+    );
+}
+
+function runHead(run: {
+  readonly status: string;
+  readonly ordinal: number;
+}): { readonly status: string; readonly ordinal: number } {
+  return { status: run.status, ordinal: run.ordinal };
 }
 
 function busyThreadError(
   threadId: string,
   run: { readonly status: string; readonly ordinal: number },
   projection: OrchestrationV2ThreadProjection,
+  hint = "Wait for the run to finish, then retry; a queued run can be switched in place, and an active run keeps running while the new model applies to its next turn.",
 ): MuseGatewayError {
   return new MuseGatewayError(
     "threadBusy",
-    `Thread '${threadId}' has a queued or active run (status: ${run.status}, ordinal: ${run.ordinal}); switch models after it settles or interrupt it first.`,
-    "Wait for the run to finish, or POST /threads/THREAD/interrupt and confirm the run is terminal, then retry.",
+    `Thread '${threadId}' has an active run (status: ${run.status}, ordinal: ${run.ordinal}); this model change would interrupt it.`,
+    hint,
     409,
     {
       threadId,
@@ -563,12 +587,91 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       const typedThreadId = ThreadIdSchema.make(input.threadId);
       const before = await deps.runEffect(deps.getThreadProjection(typedThreadId));
       const visibleProjection = await ensureMuseThreadVisible(deps, typedThreadId, before);
-      const busy = latestBusyRun(visibleProjection);
-      if (busy !== undefined) throw busyThreadError(input.threadId, busy, visibleProjection);
       const previousModelSelection = visibleProjection.thread.modelSelection;
+      const activeRun = latestActiveRunOf(visibleProjection);
+      const queuedRuns = queuedRunsInOrder(visibleProjection);
       const message = input.message;
+      const switchedRunIds: Array<string> = [];
+      let appliesTo: MuseSwitchModelResult["appliesTo"] | undefined;
+
       try {
-        if (message === undefined) {
+        if (queuedRuns.length > 0) {
+          // A queued run has not started, so retarget its message and model in place. This keeps
+          // the original message exactly once instead of cancelling and racing a re-enqueue.
+          for (const run of queuedRuns) {
+            const queuedMessage = visibleProjection.messages.find(
+              (candidate) => candidate.id === run.userMessageId && candidate.role === "user",
+            );
+            if (
+              queuedMessage === undefined ||
+              queuedMessage.delegatedCompletion !== undefined ||
+              queuedMessage.notification !== undefined ||
+              queuedMessage.context?.guest !== undefined
+            ) {
+              continue;
+            }
+            await deps.runEffect(
+              deps.dispatch({
+                type: "queued-run.edit",
+                commandId: CommandIdSchema.make(
+                  `command:muse:switch-queued:${NodeCrypto.randomUUID()}`,
+                ),
+                threadId: typedThreadId,
+                runId: run.id,
+                text: queuedMessage.text,
+                attachments: [...queuedMessage.attachments],
+                ...(queuedMessage.context === undefined
+                  ? {}
+                  : { context: queuedMessage.context }),
+                modelSelection,
+              }),
+            );
+            switchedRunIds.push(String(run.id));
+          }
+          if (switchedRunIds.length === 0 && activeRun === undefined) {
+            throw new MuseGatewayError(
+              "switchModelFailed",
+              `Thread '${input.threadId}' has no editable queued run to switch.`,
+              "Interrupt the queued run, then send the message again with the new model.",
+              409,
+              { threadId: input.threadId, run: latestRunOf(visibleProjection) ?? null },
+            );
+          }
+          if (switchedRunIds.length > 0) {
+            // A different provider cannot own the live thread while its current run is active;
+            // the queued run itself already carries the new selection and will hand off when it
+            // starts. Same-provider changes may also update the live session for later turns.
+            if (
+              activeRun === undefined ||
+              String(activeRun.providerInstanceId) === input.providerInstanceId
+            ) {
+              if (!modelSelectionsEqual(previousModelSelection, modelSelection)) {
+                await deps.runEffect(
+                  deps.dispatch({
+                    type: "thread.model-selection.set",
+                    commandId: CommandIdSchema.make(
+                      `command:muse:switch:${NodeCrypto.randomUUID()}`,
+                    ),
+                    threadId: typedThreadId,
+                    modelSelection,
+                  }),
+                );
+              }
+            }
+            appliesTo = "queuedRun";
+          }
+        }
+        if (appliesTo === undefined && activeRun !== undefined) {
+          if (String(activeRun.providerInstanceId) !== input.providerInstanceId) {
+            throw busyThreadError(
+              input.threadId,
+              runHead(activeRun),
+              visibleProjection,
+              "The current run is not interrupted. Wait for it to settle before switching providers, or pick a model on the same provider to apply it to the next turn.",
+            );
+          }
+          // Same-provider changes are applied to the live session when the adapter supports it;
+          // otherwise the thread keeps the new selection for its next turn.
           await deps.runEffect(
             deps.dispatch({
               type: "thread.model-selection.set",
@@ -577,7 +680,22 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
               modelSelection,
             }),
           );
-        } else {
+          appliesTo = "nextTurn";
+        }
+        if (appliesTo === undefined && message === undefined) {
+          await deps.runEffect(
+            deps.dispatch({
+              type: "thread.model-selection.set",
+              commandId: CommandIdSchema.make(`command:muse:switch:${NodeCrypto.randomUUID()}`),
+              threadId: typedThreadId,
+              modelSelection,
+            }),
+          );
+          appliesTo = "immediate";
+        }
+        if (appliesTo === undefined) appliesTo = "immediate";
+
+        if (message !== undefined) {
           await deps.runEffect(
             deps.dispatch({
               type: "message.dispatch",
@@ -606,17 +724,17 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
           );
         }
       } catch (cause) {
-        // A run may have started between the idle check and the dispatch. Report that race as busy
-        // instead of letting the caller guess whether a partial switch landed.
+        // A queued run may have started between the projection read and the edit. Report the
+        // active run instead of leaving the caller unsure whether a partial switch landed.
         let after: OrchestrationV2ThreadProjection | null = null;
         try {
           after = await deps.runEffect(deps.getThreadProjection(typedThreadId));
         } catch {
           after = null;
         }
-        const raced = after === null ? undefined : latestBusyRun(after);
-        if (raced !== undefined && after !== null) {
-          throw busyThreadError(input.threadId, raced, after);
+        const raced = after === null ? undefined : latestActiveRunOf(after);
+        if (raced !== undefined && after !== null && activeRun === undefined) {
+          throw busyThreadError(input.threadId, runHead(raced), after);
         }
         if (cause instanceof MuseGatewayError) {
           if (message === undefined && cause.code === "sendFailed") {
@@ -639,9 +757,11 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
         title: progress.title,
         visible: progress.visible,
         previousModelSelection,
-        // The dispatched command carries this selection into the new run. The thread projection
+        // The dispatched command carries this selection into the run. The thread projection
         // catches up when the run starts, so return the requested value instead of a stale read.
         modelSelection,
+        appliesTo,
+        switchedRunIds,
         messageSent: message !== undefined,
         run: progress.run,
         messageCount: after.messages.length,
@@ -650,15 +770,33 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       return result;
     },
     interrupt: async (threadId) => {
-      const projection = await deps.runEffect(
-        deps.getThreadProjection(ThreadIdSchema.make(threadId)),
-      );
+      const typedThreadId = ThreadIdSchema.make(threadId);
+      const projection = await deps.runEffect(deps.getThreadProjection(typedThreadId));
       try {
+        const activeRun = latestActiveRunOf(projection);
+        const queuedRuns = queuedRunsInOrder(projection);
+        if (activeRun === undefined && queuedRuns.length > 0) {
+          // An accepted interrupt that leaves a queued run behind is a lie: cancel every queued
+          // run so the thread actually leaves the queue and can be continued on a new model.
+          for (const run of queuedRuns) {
+            await deps.runEffect(
+              deps.dispatch({
+                type: "queued-run.cancel",
+                commandId: CommandIdSchema.make(
+                  `command:muse:interrupt-queued:${NodeCrypto.randomUUID()}`,
+                ),
+                threadId: typedThreadId,
+                runId: run.id,
+              }),
+            );
+          }
+          return;
+        }
         await deps.runEffect(
           deps.interrupt({
             projectId: projection.thread.projectId,
             commandId: CommandIdSchema.make(`command:muse:interrupt:${NodeCrypto.randomUUID()}`),
-            threadId: ThreadIdSchema.make(threadId),
+            threadId: typedThreadId,
           }),
         );
       } catch (cause) {

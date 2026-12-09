@@ -75,7 +75,7 @@ export const MUSE_COMMANDS: ReadonlyArray<MuseControllerCommand> = [
     path: "/muse/v1/threads/THREAD/switch-model",
     usage: "switch-model THREAD --provider ID --model MODEL --model-options JSON [--message TEXT]",
     description:
-      "Switch an idle thread in place to a provider/model/options from capabilities, or switch and immediately send one continuation message on the new model. Options are used exactly as supplied; an omitted reasoning level means the provider default.",
+      "Switch a thread to a provider/model/options from capabilities. A queued run is retargeted in place so its original message runs once on the new model; an active or paused run is not interrupted and the new selection applies to its next turn. Optionally send one continuation message on the new model. Options are used exactly as supplied; an omitted reasoning level means the provider default.",
   },
   {
     name: "interrupt",
@@ -133,6 +133,10 @@ export interface MuseSwitchModelResult {
   readonly visible: boolean;
   readonly previousModelSelection: ModelSelection | null;
   readonly modelSelection: ModelSelection;
+  /** Where the new selection takes effect: immediately, on a queued run, or on a later turn. */
+  readonly appliesTo: "immediate" | "queuedRun" | "nextTurn";
+  /** Queued runs whose message and model were retargeted in place. */
+  readonly switchedRunIds: ReadonlyArray<string>;
   readonly messageSent: boolean;
   readonly run: { readonly status: string; readonly ordinal: number } | null;
   readonly messageCount: number;

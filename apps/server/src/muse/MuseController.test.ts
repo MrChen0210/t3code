@@ -46,8 +46,21 @@ const projection = (input: {
   ordinal: number;
   requests?: ReadonlyArray<{ status: string; kind: string }>;
   messages?: ReadonlyArray<string>;
-}): OrchestrationV2ThreadProjection =>
-  ({
+}): OrchestrationV2ThreadProjection => {
+  const now = DateTime.nowUnsafe();
+  const messages = (input.messages ?? []).map((text, index) => ({
+    id: `message-${index + 1}`,
+    threadId: "thread-1",
+    role: "user" as const,
+    text,
+    attachments: [],
+    streaming: false,
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  return {
     thread: {
       id: ThreadId.make("thread-1"),
       projectId: "project-1",
@@ -56,17 +69,25 @@ const projection = (input: {
       deletedAt: null,
       modelSelection: { instanceId: "codex", model: "gpt" },
     },
-    runs: [{ status: input.status, ordinal: input.ordinal }],
+    runs: [
+      {
+        id: "run-1",
+        status: input.status,
+        ordinal: input.ordinal,
+        providerInstanceId: "codex",
+        modelSelection: { instanceId: "codex", model: "gpt" },
+        userMessageId: messages[0]?.id ?? "message-1",
+        queuePosition: input.status === "queued" ? 1 : null,
+      },
+    ],
     runtimeRequests: (input.requests ?? []).map((request, index) => ({
       id: `req-${index}`,
       status: request.status,
       kind: request.kind,
     })),
-    messages: (input.messages ?? []).map((text) => ({
-      text,
-      createdAt: DateTime.nowUnsafe(),
-    })),
-  }) as unknown as OrchestrationV2ThreadProjection;
+    messages,
+  } as unknown as OrchestrationV2ThreadProjection;
+};
 
 describe("MuseController pure mapping", () => {
   it("lists native and Magpie-split providers as separate entries with usage honesty", () => {
@@ -847,6 +868,31 @@ describe("MuseGateway against fake services", () => {
               modelSelection: command.modelSelection,
             },
           };
+        } else if (command.type === "queued-run.edit") {
+          current = {
+            ...current,
+            runs: current.runs.map((run) =>
+              run.id === command.runId
+                ? {
+                    ...run,
+                    providerInstanceId: command.modelSelection.instanceId,
+                    modelSelection: command.modelSelection,
+                  }
+                : run,
+            ),
+            messages: current.messages.map((message) =>
+              message.id === current.runs.find((run) => run.id === command.runId)?.userMessageId
+                ? { ...message, text: command.text }
+                : message,
+            ),
+          };
+        } else if (command.type === "queued-run.cancel") {
+          current = {
+            ...current,
+            runs: current.runs.map((run) =>
+              run.id === command.runId ? { ...run, status: "cancelled", queuePosition: null } : run,
+            ),
+          };
         } else if (command.type === "message.dispatch" && command.modelSelection !== undefined) {
           const ordinal = (current.runs[current.runs.length - 1]?.ordinal ?? 0) + 1;
           current = {
@@ -978,30 +1024,110 @@ describe("MuseGateway against fake services", () => {
     expect(commands).toEqual([]);
   });
 
-  it.each(["queued", "running"] as const)(
-    "rejects switching while a %s run owns the thread and returns its status",
-    async (status) => {
-      const initial = projection({ status, ordinal: 7 });
-      const { gateway, commands } = switchTestGateway({ initial });
-      await expect(
-        gateway.switchModel({
-          threadId: "thread-1",
-          providerInstanceId: "magpie-codearts",
-          model: "deepseek-v4",
-          modelOptions: [],
-          message: "Continue",
-        }),
-      ).rejects.toMatchObject({
-        code: "threadBusy",
-        status: 409,
-        details: {
-          threadId: "thread-1",
-          run: { status, ordinal: 7 },
-        },
-      });
-      expect(commands).toEqual([]);
-    },
-  );
+  it("retargets a queued run in place so its message runs exactly once on the new model", async () => {
+    const initial = projection({ status: "queued", ordinal: 7, messages: ["Original request"] });
+    const { gateway, commands, current } = switchTestGateway({ initial });
+
+    const result = await gateway.switchModel({
+      threadId: "thread-1",
+      providerInstanceId: "magpie-codearts",
+      model: "deepseek-v4",
+      modelOptions: [{ id: "reasoningEffort", value: "max" }],
+    });
+
+    expect(result).toMatchObject({
+      appliesTo: "queuedRun",
+      switchedRunIds: ["run-1"],
+      messageSent: false,
+      messageCount: 1,
+      runCount: 1,
+      run: { status: "queued", ordinal: 7 },
+    });
+    expect(commands.map((command) => command.type)).toEqual([
+      "queued-run.edit",
+      "thread.model-selection.set",
+    ]);
+    expect(commands[0]).toMatchObject({
+      type: "queued-run.edit",
+      runId: "run-1",
+      text: "Original request",
+      modelSelection: {
+        instanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        options: [{ id: "reasoningEffort", value: "max" }],
+      },
+    });
+    // No cancel plus re-enqueue: the same single queued message remains.
+    expect(current().messages).toHaveLength(1);
+    expect(current().messages[0]?.text).toBe("Original request");
+    expect(current().runs).toHaveLength(1);
+    expect(current().runs[0]?.status).toBe("queued");
+  });
+
+  it("switches a running thread without interrupting it and applies the model to the next turn", async () => {
+    const initial = projection({ status: "running", ordinal: 7, messages: ["In flight"] });
+    const { gateway, commands } = switchTestGateway({ initial });
+
+    const result = await gateway.switchModel({
+      threadId: "thread-1",
+      providerInstanceId: "codex",
+      model: "gpt-native",
+      modelOptions: [{ id: "reasoningEffort", value: "high" }],
+    });
+
+    expect(result).toMatchObject({
+      appliesTo: "nextTurn",
+      switchedRunIds: [],
+      messageSent: false,
+      run: { status: "running", ordinal: 7 },
+    });
+    expect(commands.map((command) => command.type)).toEqual(["thread.model-selection.set"]);
+  });
+
+  it("switches a paused (waiting) thread so its resumed turn uses the new model", async () => {
+    const initial = projection({ status: "waiting", ordinal: 3, messages: ["Need input"] });
+    const { gateway, commands } = switchTestGateway({ initial });
+
+    const result = await gateway.switchModel({
+      threadId: "thread-1",
+      providerInstanceId: "codex",
+      model: "gpt-native",
+      modelOptions: [],
+    });
+
+    expect(result).toMatchObject({ appliesTo: "nextTurn", run: { status: "waiting", ordinal: 3 } });
+    expect(commands.map((command) => command.type)).toEqual(["thread.model-selection.set"]);
+  });
+
+  it("rejects a provider switch during an active run without interrupting or dispatching", async () => {
+    const initial = projection({ status: "running", ordinal: 7, messages: ["In flight"] });
+    const { gateway, commands } = switchTestGateway({ initial });
+
+    await expect(
+      gateway.switchModel({
+        threadId: "thread-1",
+        providerInstanceId: "magpie-codearts",
+        model: "deepseek-v4",
+        modelOptions: [],
+      }),
+    ).rejects.toMatchObject({
+      code: "threadBusy",
+      status: 409,
+      details: { run: { status: "running", ordinal: 7 } },
+    });
+    expect(commands).toEqual([]);
+  });
+
+  it("cancels a queued run on interrupt instead of leaving it queued", async () => {
+    const initial = projection({ status: "queued", ordinal: 7, messages: ["Original request"] });
+    const { gateway, commands, current } = switchTestGateway({ initial });
+
+    await gateway.interrupt("thread-1");
+
+    expect(commands.map((command) => command.type)).toEqual(["queued-run.cancel"]);
+    expect(commands[0]).toMatchObject({ type: "queued-run.cancel", runId: "run-1" });
+    expect(current().runs[0]?.status).toBe("cancelled");
+  });
 
   it("refuses to switch an archived thread without dispatching", async () => {
     const base = projection({ status: "completed", ordinal: 1 });
