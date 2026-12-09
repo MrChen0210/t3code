@@ -1913,6 +1913,11 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
+    // Quota aggregation reads the gateway live and joins the registry's published limits.
+    usageAggregate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:usage-aggregate",
+      tag: WS_METHODS.serverGetUsageAggregate,
+    }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
       tag: WS_METHODS.subscribeResourceTelemetry,
