@@ -186,11 +186,21 @@ describe("MuseController pure mapping", () => {
     expect(capabilities.commands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          name: "upload-attachment",
+          method: "POST",
+          path: "/muse/v1/attachments",
+        }),
+        expect.objectContaining({
+          name: "upload-folder",
+          method: "POST",
+          path: "/muse/v1/attachments",
+        }),
+        expect.objectContaining({
           name: "switch-model",
           method: "POST",
           path: "/muse/v1/threads/THREAD/switch-model",
           usage:
-            "switch-model THREAD --provider ID --model MODEL --model-options JSON [--message TEXT]",
+            "switch-model THREAD --provider ID --model MODEL --model-options JSON [--message TEXT] [--attachments JSON]",
         }),
       ]),
     );
@@ -1008,11 +1018,78 @@ describe("MuseGateway against fake services", () => {
         return Effect.void;
       },
     });
-    await gateway.sendMessage("thread-1", "continue");
+    await gateway.sendMessage("thread-1", "continue", []);
     expect(commands[0]).toMatchObject({ type: "message.dispatch", text: "continue" });
     expect(commands[1]).toMatchObject({ type: "thread.metadata.update" });
     await gateway.interrupt("thread-1");
     expect(interrupts[0]).toMatchObject({ projectId: "project-1", threadId: "thread-1" });
+  });
+
+  it("stores and discards pending attachments and forwards them on send", async () => {
+    const commands: Array<OrchestrationV2Command> = [];
+    const discarded: Array<string> = [];
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () =>
+        Effect.succeed({
+          thread: {
+            id: ThreadId.make("thread-1"),
+            projectId: "project-1",
+            title: "Thread 1",
+            archivedAt: null,
+            deletedAt: null,
+            modelSelection: null,
+          },
+          runs: [],
+          runtimeRequests: [],
+          messages: [],
+        } as unknown as OrchestrationV2ThreadProjection),
+      dispatch: (command) => {
+        commands.push(command);
+        return Effect.void;
+      },
+      interrupt: () => Effect.void,
+      storeAttachment: (file) =>
+        Effect.succeed({
+          type: file.type,
+          id: "pending-test-1",
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.bytes.byteLength,
+        } as never),
+      discardAttachment: (attachmentId) =>
+        Effect.sync(() => {
+          discarded.push(attachmentId);
+        }),
+    });
+    const stored = await gateway.storeAttachments([
+      {
+        type: "file",
+        name: "review.txt",
+        mimeType: "text/plain",
+        bytes: new Uint8Array([1, 2, 3]),
+      },
+    ]);
+    expect(stored).toEqual([
+      {
+        type: "file",
+        id: "pending-test-1",
+        name: "review.txt",
+        mimeType: "text/plain",
+        sizeBytes: 3,
+      },
+    ]);
+    await gateway.discardAttachment("pending-test-1");
+    expect(discarded).toEqual(["pending-test-1"]);
+    await gateway.sendMessage("thread-1", "Review this", stored);
+    expect(commands[0]).toMatchObject({
+      type: "message.dispatch",
+      text: "Review this",
+      attachments: stored,
+    });
   });
 
   it("restores a deleted thread before sending", async () => {
@@ -1044,7 +1121,7 @@ describe("MuseGateway against fake services", () => {
       interrupt: () => Effect.void,
     });
 
-    await gateway.sendMessage("thread-1", "continue");
+    await gateway.sendMessage("thread-1", "continue", []);
 
     expect(commands.map((command) => command.type)).toEqual([
       "thread.restore",
@@ -1079,7 +1156,7 @@ describe("MuseGateway against fake services", () => {
       interrupt: () => Effect.void,
     });
 
-    await expect(gateway.sendMessage("thread-1", "continue")).rejects.toMatchObject({
+    await expect(gateway.sendMessage("thread-1", "continue", [])).rejects.toMatchObject({
       code: "threadArchived",
       status: 409,
     });
@@ -1554,5 +1631,14 @@ function unusedGateway(): MuseGateway {
       message: null,
     }),
     restartUpdate: async () => ({ accepted: true }),
+    storeAttachments: async (files) =>
+      files.map((file, index) => ({
+        type: file.type,
+        id: `pending-test-${index}`,
+        name: file.name,
+        mimeType: file.mimeType,
+        sizeBytes: file.bytes.byteLength,
+      })) as never,
+    discardAttachment: async () => undefined,
   };
 }
