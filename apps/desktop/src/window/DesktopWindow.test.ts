@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The preload path assertion compares against DesktopEnvironment's native path output.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
