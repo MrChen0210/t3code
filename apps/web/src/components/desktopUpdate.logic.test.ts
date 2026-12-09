@@ -2,7 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
+  formatBytes,
+  formatSpeed,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateDownloadProgress,
+  isDesktopUpdateChecksumError,
   getDesktopUpdateActionError,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseTag,
@@ -104,5 +108,36 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("desktop update download progress", () => {
+  it("formats bytes and speed for the progress panel", () => {
+    expect(formatBytes(0)).toBe("");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatSpeed(2 * 1024 * 1024)).toBe("2.0 MB/s");
+  });
+
+  it("reads percent, transferred, total, speed, and mode from state", () => {
+    const progress = getDesktopUpdateDownloadProgress({
+      ...baseState,
+      status: "downloading",
+      downloadPercent: 37,
+      downloadTransferredBytes: 4096,
+      downloadTotalBytes: 8192,
+      downloadBytesPerSecond: 2048,
+      downloadMode: "differential",
+      updateSizeBytes: 100000,
+    });
+    expect(progress.percent).toBe(37);
+    expect(progress.transferredBytes).toBe(4096);
+    expect(progress.totalBytes).toBe(8192);
+    expect(progress.bytesPerSecond).toBe(2048);
+    expect(progress.mode).toBe("differential");
+  });
+
+  it("recognizes checksum failures from download errors", () => {
+    expect(isDesktopUpdateChecksumError("sha512 checksum mismatch")).toBe(true);
+    expect(isDesktopUpdateChecksumError("network timeout")).toBe(false);
   });
 });

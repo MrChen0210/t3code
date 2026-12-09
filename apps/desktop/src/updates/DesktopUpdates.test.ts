@@ -319,10 +319,11 @@ describe("DesktopUpdates", () => {
         );
         assert.notProperty(loggedAnnotation, "error");
         assert.notInclude(Object.values(loggedAnnotation).map(String).join(" "), "secret");
-        assert.equal(
-          state.message,
+        assert.include(
+          state.message ?? "",
           "Electron updater failed to check for updates on channel default.",
         );
+        assert.include(state.message ?? "", "ERR_UPDATER_LATEST_VERSION_NOT_FOUND");
         assert.notInclude(state.message ?? "", "secret");
       }),
     ).pipe(

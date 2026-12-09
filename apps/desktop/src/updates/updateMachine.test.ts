@@ -4,7 +4,10 @@ import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
   reduceDesktopUpdateStateOnCheckStart,
+  reduceDesktopUpdateStateOnDownloadCancelled,
   reduceDesktopUpdateStateOnDownloadComplete,
+  reduceDesktopUpdateStateOnDownloadFallback,
+  reduceDesktopUpdateStateOnDownloadProgress,
   reduceDesktopUpdateStateOnDownloadFailure,
   reduceDesktopUpdateStateOnInstallFailure,
   reduceDesktopUpdateStateOnNoUpdate,
@@ -112,5 +115,56 @@ describe("updateMachine", () => {
     expect(state.omittedReleaseCount).toBe(0);
     expect(state.message).toBeNull();
     expect(state.errorContext).toBeNull();
+  });
+
+  it("reports differential download progress with bytes and speed", () => {
+    const state = reduceDesktopUpdateStateOnDownloadProgress(
+      {
+        ...createInitialDesktopUpdateState("1.0.0", runtimeInfo, "latest"),
+        enabled: true,
+        status: "available",
+        availableVersion: "1.1.0",
+        updateSizeBytes: 200_000_000,
+      },
+      { percent: 42, transferred: 8_400_000, total: 12_000_000, bytesPerSecond: 2_400_000 },
+    );
+
+    expect(state.status).toBe("downloading");
+    expect(state.downloadPercent).toBe(42);
+    expect(state.downloadTransferredBytes).toBe(8_400_000);
+    expect(state.downloadTotalBytes).toBe(12_000_000);
+    expect(state.downloadBytesPerSecond).toBe(2_400_000);
+    expect(state.downloadMode).toBe("differential");
+  });
+
+  it("falls back to a full download with a visible reason", () => {
+    const state = reduceDesktopUpdateStateOnDownloadFallback(
+      {
+        ...createInitialDesktopUpdateState("1.0.0", runtimeInfo, "latest"),
+        enabled: true,
+        status: "downloading",
+        availableVersion: "1.1.0",
+      },
+      "差分下载失败，已自动切换为全量下载。",
+    );
+
+    expect(state.status).toBe("downloading");
+    expect(state.downloadMode).toBe("full");
+    expect(state.message).toContain("全量下载");
+  });
+
+  it("keeps the offer after a cancelled download", () => {
+    const state = reduceDesktopUpdateStateOnDownloadCancelled({
+      ...createInitialDesktopUpdateState("1.0.0", runtimeInfo, "latest"),
+      enabled: true,
+      status: "downloading",
+      availableVersion: "1.1.0",
+      downloadPercent: 38,
+    });
+
+    expect(state.status).toBe("available");
+    expect(state.availableVersion).toBe("1.1.0");
+    expect(state.downloadPercent).toBeNull();
+    expect(state.message).toContain("已取消");
   });
 });
