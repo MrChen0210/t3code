@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import { DateTime } from "effect";
 import {
+  type DesktopUpdateState,
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
@@ -21,6 +22,7 @@ import {
   makeMuseControllerCore,
   makeMuseGateway,
   mapCapabilities,
+  mapMuseUpdateStatus,
   mapRecentActivity,
   mapThreadProgress,
   redactAuditLine,
@@ -192,6 +194,51 @@ describe("MuseController pure mapping", () => {
         }),
       ]),
     );
+  });
+
+  it("maps desktop update state into the Muse update status", () => {
+    const state = {
+      enabled: true,
+      status: "downloading",
+      channel: "latest",
+      currentVersion: "1.2.3",
+      hostArch: "x64",
+      appArch: "x64",
+      runningUnderArm64Translation: false,
+      availableVersion: "1.2.4",
+      downloadedVersion: null,
+      releaseNotes: [],
+      omittedReleaseCount: 0,
+      downloadPercent: 42,
+      checkedAt: "2026-12-10T00:00:00.000Z",
+      message: null,
+      errorContext: null,
+      canRetry: false,
+    } as DesktopUpdateState;
+    expect(mapMuseUpdateStatus({ available: true, state, fallbackVersion: "1.0.0" })).toEqual({
+      supported: true,
+      currentVersion: "1.2.3",
+      status: "downloading",
+      updateAvailable: true,
+      availableVersion: "1.2.4",
+      downloadedVersion: null,
+      downloadPercent: 42,
+      checkedAt: "2026-12-10T00:00:00.000Z",
+      message: null,
+    });
+    expect(
+      mapMuseUpdateStatus({ available: false, state: null, fallbackVersion: "1.0.0" }),
+    ).toEqual({
+      supported: false,
+      currentVersion: "1.0.0",
+      status: "unavailable",
+      updateAvailable: false,
+      availableVersion: null,
+      downloadedVersion: null,
+      downloadPercent: null,
+      checkedAt: null,
+      message: null,
+    });
   });
 
   it("rejects unknown providers and models with the selectable ones as a hint", () => {
@@ -1495,5 +1542,17 @@ function unusedGateway(): MuseGateway {
       runCount: 0,
     }),
     interrupt: async () => undefined,
+    getUpdateStatus: async () => ({
+      supported: true,
+      currentVersion: "1.2.3",
+      status: "idle",
+      updateAvailable: false,
+      availableVersion: null,
+      downloadedVersion: null,
+      downloadPercent: null,
+      checkedAt: null,
+      message: null,
+    }),
+    restartUpdate: async () => ({ accepted: true }),
   };
 }

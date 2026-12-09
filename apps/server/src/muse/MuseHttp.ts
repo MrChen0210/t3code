@@ -102,6 +102,22 @@ export const MUSE_COMMANDS: ReadonlyArray<MuseControllerCommand> = [
     usage: "interrupt THREAD",
     description: "Interrupt the thread's current run.",
   },
+  {
+    name: "update-status",
+    method: "GET",
+    path: "/muse/v1/update",
+    usage: "update-status",
+    description:
+      "Read the T3 Code desktop app update state: current version, whether a newer build is offered or downloaded, download percentage and the last update message.",
+  },
+  {
+    name: "update-restart",
+    method: "POST",
+    path: "/muse/v1/update/restart",
+    usage: "update-restart",
+    description:
+      "Download the newest T3 Code desktop update when needed, then restart the app to install it. The response is accepted before the restart; poll update-status for progress.",
+  },
 ];
 
 export interface MuseModelOption {
@@ -161,6 +177,25 @@ export interface MuseSwitchModelResult {
   readonly runCount: number;
 }
 
+export interface MuseUpdateStatus {
+  /** False when this host was not started by the T3 Code desktop app. */
+  readonly supported: boolean;
+  readonly currentVersion: string;
+  /** Desktop update status, or "unavailable" when this host cannot report one. */
+  readonly status: string;
+  readonly updateAvailable: boolean;
+  readonly availableVersion: string | null;
+  readonly downloadedVersion: string | null;
+  /** 0-100 while downloading, otherwise null. */
+  readonly downloadPercent: number | null;
+  readonly checkedAt: string | null;
+  readonly message: string | null;
+}
+
+export interface MuseUpdateRestartResult {
+  readonly accepted: true;
+}
+
 export interface MuseGateway {
   readonly capabilities: () => Promise<MuseCapabilities>;
   readonly listThreads: () => Promise<MuseThreadListResult>;
@@ -190,6 +225,8 @@ export interface MuseGateway {
     readonly message?: string | undefined;
   }) => Promise<MuseSwitchModelResult>;
   readonly interrupt: (threadId: string) => Promise<void>;
+  readonly getUpdateStatus: () => Promise<MuseUpdateStatus>;
+  readonly restartUpdate: () => Promise<MuseUpdateRestartResult>;
 }
 
 export interface MuseControllerConfig {
@@ -375,6 +412,14 @@ export async function handleMuseRequest(input: {
   try {
     if (input.request.method === "GET" && route === "/capabilities") {
       return { status: 200, body: await input.gateway.capabilities() };
+    }
+    if (input.request.method === "GET" && route === "/update") {
+      return { status: 200, body: await input.gateway.getUpdateStatus() };
+    }
+    if (input.request.method === "POST" && route === "/update/restart") {
+      const restarted = await input.gateway.restartUpdate();
+      await audit({ action: "update.restart", result: "accepted" });
+      return { status: 202, body: restarted };
     }
     if (input.request.method === "GET" && route === "/threads") {
       return { status: 200, body: await input.gateway.listThreads() };

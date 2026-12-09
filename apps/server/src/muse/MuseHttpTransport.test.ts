@@ -51,6 +51,18 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
       runCount: 0,
     }),
     interrupt: async () => undefined,
+    getUpdateStatus: async () => ({
+      supported: true,
+      currentVersion: "1.2.3",
+      status: "idle",
+      updateAvailable: false,
+      availableVersion: null,
+      downloadedVersion: null,
+      downloadPercent: null,
+      checkedAt: null,
+      message: null,
+    }),
+    restartUpdate: async () => ({ accepted: true }),
     ...overrides,
   };
 }
@@ -217,6 +229,50 @@ describe("Muse raw HTTP transport", () => {
     expect(await activity.json()).toMatchObject({
       entries: [{ action: "thread.create", source: "muse" }],
     });
+  });
+
+  it("serves signed update status and restart routes", async () => {
+    let restarts = 0;
+    const { origin, audits } = await startServer({
+      gateway: gateway({
+        getUpdateStatus: async () => ({
+          supported: true,
+          currentVersion: "1.2.3",
+          status: "downloading",
+          updateAvailable: true,
+          availableVersion: "1.2.4",
+          downloadedVersion: null,
+          downloadPercent: 37,
+          checkedAt: "2026-12-10T00:00:00.000Z",
+          message: null,
+        }),
+        restartUpdate: async () => {
+          restarts += 1;
+          return { accepted: true };
+        },
+      }),
+    });
+
+    const status = await fetch(origin + "/muse/v1/update", {
+      headers: sign({ method: "GET", path: "/muse/v1/update" }),
+    });
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({
+      currentVersion: "1.2.3",
+      updateAvailable: true,
+      downloadPercent: 37,
+    });
+
+    const restart = await fetch(origin + "/muse/v1/update/restart", {
+      method: "POST",
+      headers: sign({ method: "POST", path: "/muse/v1/update/restart" }),
+    });
+    expect(restart.status).toBe(202);
+    expect(await restart.json()).toEqual({ accepted: true });
+    expect(restarts).toBe(1);
+    expect(
+      audits.some((line) => line.action === "update.restart" && line.result === "accepted"),
+    ).toBe(true);
   });
 
   it("reports successful and failed call outcomes without request bodies", async () => {

@@ -28,6 +28,7 @@ import {
   ThreadId as ThreadIdSchema,
   type ThreadId,
   type CommandId,
+  type DesktopUpdateState,
 } from "@t3tools/contracts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { DateTime } from "effect";
@@ -35,7 +36,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type { ThreadLaunchInput } from "../orchestration-v2/ThreadLaunchService.ts";
@@ -59,6 +62,8 @@ import {
   museFingerprint,
   type MuseSwitchModelResult,
   type MuseThreadProgress,
+  type MuseUpdateRestartResult,
+  type MuseUpdateStatus,
   pickTailscaleAddress,
 } from "./MuseHttp.ts";
 
@@ -177,6 +182,26 @@ export function mapCapabilities(input: {
       usageLimits: provider.usageLimits ? "available" : "unavailable",
     })),
     commands: MUSE_COMMANDS,
+  };
+}
+
+export function mapMuseUpdateStatus(input: {
+  readonly available: boolean;
+  readonly state: DesktopUpdateState | null;
+  readonly fallbackVersion: string;
+}): MuseUpdateStatus {
+  const state = input.state;
+  const offeredVersion = state?.downloadedVersion ?? state?.availableVersion ?? null;
+  return {
+    supported: input.available,
+    currentVersion: state?.currentVersion ?? input.fallbackVersion,
+    status: state?.status ?? (input.available ? "idle" : "unavailable"),
+    updateAvailable: offeredVersion !== null && offeredVersion !== state?.currentVersion,
+    availableVersion: state?.availableVersion ?? null,
+    downloadedVersion: state?.downloadedVersion ?? null,
+    downloadPercent: state?.downloadPercent ?? null,
+    checkedAt: state?.checkedAt ?? null,
+    message: state?.message ?? null,
   };
 }
 
@@ -674,6 +699,8 @@ export interface MuseGatewayServices {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
   }) => Effect.Effect<void, MuseGatewayError>;
+  readonly getUpdateStatus?: () => Effect.Effect<MuseUpdateStatus, MuseGatewayError>;
+  readonly restartUpdate?: () => Effect.Effect<MuseUpdateRestartResult, MuseGatewayError>;
 }
 
 /** Wraps the real orchestration services in the plain-Promise gateway the HTTP layer consumes. */
@@ -1050,6 +1077,28 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
         if (cause instanceof MuseGatewayError) throw cause;
         throw new MuseGatewayError("interruptFailed", errorText(cause), undefined, 502);
       }
+    },
+    getUpdateStatus: async () => {
+      if (deps.getUpdateStatus === undefined) {
+        throw new MuseGatewayError(
+          "updateUnavailable",
+          "This T3 Code host cannot report desktop app updates.",
+          "Run T3 Code from the desktop app on this machine to enable updates.",
+          409,
+        );
+      }
+      return await deps.runEffect(deps.getUpdateStatus());
+    },
+    restartUpdate: async () => {
+      if (deps.restartUpdate === undefined) {
+        throw new MuseGatewayError(
+          "updateUnavailable",
+          "This T3 Code host cannot restart to update.",
+          "Run T3 Code from the desktop app on this machine to enable updates.",
+          409,
+        );
+      }
+      return await deps.runEffect(deps.restartUpdate());
     },
   };
 }
@@ -1805,6 +1854,7 @@ export const layer = Layer.effect(
     const config = yield* ServerConfig.ServerConfig;
     const projects = yield* ProjectService.ProjectService;
     const registry = yield* ProviderRegistry.ProviderRegistry;
+    const desktopAppUpdate = yield* DesktopAppUpdate.DesktopAppUpdate;
     const launches = yield* ThreadLaunchService.ThreadLaunchService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     // Capture the full service context once so the Promise-based gateway can re-enter it.
@@ -1865,6 +1915,29 @@ export const layer = Layer.effect(
             (cause) => new MuseGatewayError("interruptFailed", errorText(cause), undefined, 502),
           ),
           Effect.asVoid,
+        ),
+      getUpdateStatus: () =>
+        desktopAppUpdate.status().pipe(
+          Effect.map((snapshot) =>
+            mapMuseUpdateStatus({
+              available: snapshot.available,
+              state: snapshot.state,
+              fallbackVersion: packageJson.version,
+            }),
+          ),
+        ),
+      restartUpdate: () =>
+        desktopAppUpdate.restart().pipe(
+          Effect.map((result) => ({ accepted: result.accepted })),
+          Effect.mapError(
+            (cause) =>
+              new MuseGatewayError(
+                "updateRestartFailed",
+                errorText(cause),
+                "Check update-status and try again when a new version is available.",
+                409,
+              ),
+          ),
         ),
     });
     const runtime = makeMuseControllerCore({ stateDir: config.stateDir, gateway });

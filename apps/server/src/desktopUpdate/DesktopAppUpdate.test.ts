@@ -63,6 +63,8 @@ interface HarnessOptions {
   readonly controlFd?: number | undefined;
   readonly reports?: (requestId: string) => readonly DesktopUpdateStatusReport[];
   readonly keepOpen?: boolean;
+  readonly latest?: DesktopUpdateStatusReport;
+  readonly commitDesktopUpdate?: (requestId: string) => Effect.Effect<void>;
 }
 
 const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* (
@@ -98,9 +100,15 @@ const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* 
           requestDesktopUpdate: (requestId) =>
             Deferred.succeed(requestIdDeferred, requestId).pipe(Effect.asVoid),
           desktopUpdates: Effect.succeed({
-            latest: Option.none<DesktopUpdateStatusReport>(),
+            latest:
+              options.latest === undefined
+                ? Option.none<DesktopUpdateStatusReport>()
+                : Option.some(options.latest),
             changes,
           }),
+          ...(options.commitDesktopUpdate === undefined
+            ? {}
+            : { commitDesktopUpdate: options.commitDesktopUpdate }),
         }),
         ServerConfig.layer(config),
       ),
@@ -200,6 +208,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
         "A desktop app update is already in progress.",
       );
       yield* Fiber.interrupt(retry);
+    }),
+  );
+
+  it.effect("reads the latest desktop update state", () =>
+    Effect.gen(function* () {
+      const latest = report(
+        "status-1",
+        makeState({ status: "downloading", availableVersion: "1.2.4", downloadPercent: 42 }),
+      );
+      const { service } = yield* makeHarness({ latest });
+      expect(yield* service.status()).toEqual({ available: true, state: latest.state });
+    }),
+  );
+
+  it.effect("starts a restart-to-update and commits the prepared token", () =>
+    Effect.gen(function* () {
+      const committed = yield* Deferred.make<string>();
+      const { service } = yield* makeHarness({
+        reports: (requestId) => [
+          report(requestId, makeState({ status: "downloaded", downloadedVersion: "1.2.4" }), {
+            outcome: "ready-to-install",
+          }),
+        ],
+        commitDesktopUpdate: (requestId) =>
+          Deferred.succeed(committed, requestId).pipe(Effect.asVoid),
+      });
+      expect(yield* service.restart()).toEqual({ accepted: true });
+      expect(yield* Deferred.await(committed)).toBeTruthy();
     }),
   );
 });
