@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
@@ -50,6 +51,32 @@ export const MuseThreadListResult = Schema.Struct({
   threads: Schema.Array(MuseThreadSummary),
 });
 export type MuseThreadListResult = typeof MuseThreadListResult.Type;
+
+/**
+ * A window as the Muse controller lists it: a thread plus whether it is the one the user
+ * most recently opened. `lastOpenedAt` is null when the user never opened it on this server.
+ */
+export const MuseWindowSummary = MuseThreadSummary.mapFields(
+  Struct.assign({
+    current: Schema.Boolean,
+    lastOpenedAt: Schema.NullOr(Schema.String),
+  }),
+  { unsafePreserveChecks: true },
+);
+export type MuseWindowSummary = typeof MuseWindowSummary.Type;
+
+export const MuseWindowListResult = Schema.Struct({
+  projects: Schema.Array(MuseProjectSummary),
+  windows: Schema.Array(MuseWindowSummary),
+  /** The window the user most recently opened, or null when none is known. */
+  currentWindowId: Schema.NullOr(Schema.String),
+});
+export type MuseWindowListResult = typeof MuseWindowListResult.Type;
+
+export const MuseCurrentWindowResult = Schema.Struct({
+  window: Schema.NullOr(MuseWindowSummary),
+});
+export type MuseCurrentWindowResult = typeof MuseCurrentWindowResult.Type;
 
 export const MuseActivityAction = Schema.Literals([
   "thread.create",
