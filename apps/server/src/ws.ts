@@ -1586,6 +1586,15 @@ export const layerWsRpc = (
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+      const readUsageAggregate = Effect.fn("UsageAggregate.read")(function* () {
+        const providers = yield* providerRegistry.getProviders;
+        const magpie = yield* Effect.promise(() => readMagpieUsageSnapshot());
+        return buildUsageAggregateReport({
+          providers,
+          magpie,
+          readAt: DateTime.formatIso(yield* DateTime.now),
+        });
+      });
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
@@ -3233,16 +3242,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
-        [WS_METHODS.serverGetUsageAggregate]: (_input) =>
-          Effect.gen(function* () {
-            const providers = yield* providerRegistry.getProviders;
-            const magpie = yield* Effect.promise(() => readMagpieUsageSnapshot());
-            return buildUsageAggregateReport({
-              providers,
-              magpie,
-              readAt: DateTime.formatIso(yield* DateTime.now),
-            });
-          }).pipe(Effect.withSpan("UsageAggregate.read")),
+        [WS_METHODS.serverGetUsageAggregate]: (_input) => readUsageAggregate(),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
