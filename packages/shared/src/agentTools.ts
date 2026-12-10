@@ -54,6 +54,28 @@ export function applyThreadToolOverrides<Tools extends EffectiveTools>(
   );
   return { ...effective, mcpServers, disabledSkills };
 }
+export interface ThreadToolOverrideEntry {
+  readonly name: string;
+  readonly on: boolean;
+  readonly settingsEnabled: boolean;
+}
+
+/**
+ * A thread's overrides with a batch of switches set. Skills match case-insensitively;
+ * folding one at a time keeps each entry's reset behavior identical to the single switch.
+ */
+export function withThreadToolOverrides(
+  overrides: ThreadToolOverrides | undefined,
+  kind: keyof ThreadToolOverrides,
+  entries: ReadonlyArray<ThreadToolOverrideEntry>,
+): ThreadToolOverrides | undefined {
+  let next = overrides;
+  for (const entry of entries) {
+    next = withThreadToolOverride(next, kind, entry.name, entry.on, entry.settingsEnabled);
+  }
+  return next;
+}
+
 /**
  * A thread's overrides with one switch set. A switch that matches what
  * settings give is dropped, so the thread follows settings again.

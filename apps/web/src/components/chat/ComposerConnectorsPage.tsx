@@ -8,9 +8,10 @@ import type {
 } from "@t3tools/contracts";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { Link2Icon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
+import { Switch } from "../ui/switch";
+import { useThreadToolOverrides } from "./useThreadToolOverrides";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -71,6 +72,7 @@ export function ComposerConnectorsPage({
   threadId = null,
   threadOverrides,
   onSetThreadToolOverrides,
+  draftMode = false,
   onRefresh,
   loading = false,
   loadError = null,
@@ -82,6 +84,7 @@ export function ComposerConnectorsPage({
   readonly threadId?: ThreadId | null | undefined;
   readonly threadOverrides?: ThreadToolOverrides | undefined;
   readonly onSetThreadToolOverrides?: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+  readonly draftMode?: boolean | undefined;
   readonly onRefresh?: (() => void) | undefined;
   readonly loading?: boolean | undefined;
   readonly loadError?: string | null | undefined;
@@ -91,6 +94,12 @@ export function ComposerConnectorsPage({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const overrideWriter = useThreadToolOverrides({
+    threadId,
+    threadOverrides,
+    draftMode,
+    onSetThreadToolOverrides,
+  });
   const recommended = new Set(recommendedConnectorIds);
   const normalized = query.trim().toLowerCase();
   const visible = connectors.filter((connector) => {
@@ -111,7 +120,7 @@ export function ComposerConnectorsPage({
 
   const changeSession = async (connector: ConnectorView, enabled: boolean) => {
     setActionError(null);
-    if (!threadId || !onSetThreadToolOverrides) {
+    if ((!threadId && !draftMode) || !onSetThreadToolOverrides) {
       setActionError("请先打开一个对话，再为本会话启用连接器。");
       return;
     }
@@ -120,14 +129,12 @@ export function ComposerConnectorsPage({
       return;
     }
     setSaving(true);
-    const next = withThreadToolOverride(
-      threadOverrides,
+    const saved = await overrideWriter.setOne(
       "mcpServers",
       connector.id,
       enabled,
       settingsEnabledFor(connector),
     );
-    const saved = await onSetThreadToolOverrides(next);
     setSaving(false);
     if (!saved) {
       setActionError("会话连接器开关保存失败，请重试。");
@@ -169,6 +176,26 @@ export function ComposerConnectorsPage({
                 {label}
               </button>
             ))}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={!threadId && !draftMode}
+              onClick={() =>
+                void overrideWriter.setMany(
+                  "mcpServers",
+                  connectors
+                    .filter((connector) => isConnected(connector))
+                    .map((connector) => ({
+                      name: connector.id,
+                      on: false,
+                      settingsEnabled: settingsEnabledFor(connector),
+                    })),
+                )
+              }
+            >
+              全部关闭本会话
+            </Button>
             <Button type="button" size="sm" variant="secondary" disabled>
               <PlusIcon className="size-3.5" />
               添加自定义连接器（后续接入）
@@ -205,33 +232,49 @@ export function ComposerConnectorsPage({
                 <p className="py-10 text-center text-sm text-muted-foreground">没有匹配的连接器</p>
               ) : (
                 visible.map((connector) => (
-                  <button
+                  <div
                     key={connector.id}
-                    type="button"
-                    className={`mb-1 block w-full rounded px-2 py-2 text-left text-xs ${selected?.id === connector.id ? "bg-accent" : "hover:bg-accent/40"}`}
-                    onClick={() => setSelectedId(connector.id)}
+                    className={`mb-1 flex items-start gap-2 rounded px-2 py-2 text-xs ${selected?.id === connector.id ? "bg-accent" : "hover:bg-accent/40"}`}
                   >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{connector.name}</span>
-                      <span className="shrink-0 text-2xs text-muted-foreground">
-                        {statusLabel(connector)}
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left"
+                      onClick={() => setSelectedId(connector.id)}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium">{connector.name}</span>
+                        <span className="shrink-0 text-2xs text-muted-foreground">
+                          {statusLabel(connector)}
+                        </span>
                       </span>
-                    </span>
-                    <span className="mt-0.5 line-clamp-1 text-muted-foreground">
-                      {connector.summary}
-                    </span>
-                    <span className="mt-1 flex flex-wrap gap-1">
-                      {recommended.has(connector.id) ? (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">专家推荐</span>
-                      ) : null}
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">
-                        {isConnected(connector) ? "已连接" : "未配置"}
+                      <span className="mt-0.5 line-clamp-1 text-muted-foreground">
+                        {connector.summary}
                       </span>
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">
-                        {sessionLabel(connector)}
+                      <span className="mt-1 flex flex-wrap gap-1">
+                        {recommended.has(connector.id) ? (
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">专家推荐</span>
+                        ) : null}
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">
+                          {isConnected(connector) ? "已连接" : "未配置"}
+                        </span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">
+                          {sessionLabel(connector)}
+                        </span>
                       </span>
-                    </span>
-                  </button>
+                    </button>
+                    <Switch
+                      size="sm"
+                      checked={connector.enabled}
+                      disabled={
+                        !isConnected(connector) ||
+                        (!threadId && !draftMode) ||
+                        !onSetThreadToolOverrides
+                      }
+                      aria-label={`${connector.name} 本会话开关`}
+                      title={isConnected(connector) ? undefined : "该连接器尚未配置"}
+                      onCheckedChange={(checked) => void changeSession(connector, checked)}
+                    />
+                  </div>
                 ))
               )}
             </div>
@@ -313,6 +356,7 @@ export function ComposerConnectorsManager({
   threadOverrides,
   onSetThreadToolOverrides,
   recommendedConnectorIds,
+  draftMode = false,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -321,6 +365,7 @@ export function ComposerConnectorsManager({
   readonly threadOverrides: ThreadToolOverrides | undefined;
   readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
   readonly recommendedConnectorIds: ReadonlyArray<string>;
+  readonly draftMode?: boolean | undefined;
 }) {
   if (!open) {
     return <ComposerConnectorsPage open={false} onOpenChange={onOpenChange} />;
@@ -333,6 +378,7 @@ export function ComposerConnectorsManager({
       threadOverrides={threadOverrides}
       onSetThreadToolOverrides={onSetThreadToolOverrides}
       recommendedConnectorIds={recommendedConnectorIds}
+      draftMode={draftMode}
     />
   );
 }
@@ -344,6 +390,7 @@ function ComposerConnectorsRegistry({
   threadOverrides,
   onSetThreadToolOverrides,
   recommendedConnectorIds,
+  draftMode = false,
 }: {
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId;
@@ -351,44 +398,49 @@ function ComposerConnectorsRegistry({
   readonly threadOverrides: ThreadToolOverrides | undefined;
   readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
   readonly recommendedConnectorIds: ReadonlyArray<string>;
+  readonly draftMode?: boolean | undefined;
 }) {
   const listAtom = serverEnvironment.toolsList({
     environmentId,
-    input: threadId === null ? {} : { threadId },
+    input: threadId === null || draftMode ? {} : { threadId },
   });
   const listResult = useAtomValue(listAtom);
   const refresh = useAtomRefresh(listAtom);
   const list = AsyncResult.getOrElse(listResult, () => null) as AgentToolsList | null;
-  const views: ConnectorView[] = (list?.mcpServers ?? []).map((server) => ({
-    id: server.name,
-    name: server.name,
-    summary: server.summary,
-    category: server.configScope === "project" ? "项目连接器" : "环境连接器",
-    source: server.definedBy === "project" ? "项目配置" : "全局配置",
-    transportType: server.transportType ?? null,
-    configScope: server.configScope ?? "global",
-    connectionStatus: !server.settingsEnabled
-      ? "disabled"
-      : server.enabled
-        ? "disconnected"
-        : "disabled",
-    enabled: server.enabled,
-    settingsEnabled: server.settingsEnabled,
-    effectiveSource:
-      server.taskEnabled !== null && server.taskEnabled !== undefined
-        ? "task"
-        : server.projectEnabled !== null && server.projectEnabled !== undefined
-          ? "project"
-          : server.globalEnabled !== null && server.globalEnabled !== undefined
-            ? "global"
-            : "default",
-    globalEnabled: server.globalEnabled ?? null,
-    projectEnabled: server.projectEnabled ?? null,
-    taskEnabled: server.taskEnabled ?? null,
-    tools: [],
-    toolsDiscovery: "not-checked",
-    recentUsedAt: null,
-  }));
+  const views: ConnectorView[] = (list?.mcpServers ?? []).map((server) => {
+    const taskEnabled = threadOverrides?.mcpServers?.[server.name] ?? server.taskEnabled ?? null;
+    const enabled = taskEnabled ?? server.enabled;
+    return {
+      id: server.name,
+      name: server.name,
+      summary: server.summary,
+      category: server.configScope === "project" ? "项目连接器" : "环境连接器",
+      source: server.definedBy === "project" ? "项目配置" : "全局配置",
+      transportType: server.transportType ?? null,
+      configScope: server.configScope ?? "global",
+      connectionStatus: !server.settingsEnabled
+        ? "disabled"
+        : enabled
+          ? "disconnected"
+          : "disabled",
+      enabled,
+      settingsEnabled: server.settingsEnabled,
+      effectiveSource:
+        taskEnabled !== null
+          ? "task"
+          : server.projectEnabled !== null && server.projectEnabled !== undefined
+            ? "project"
+            : server.globalEnabled !== null && server.globalEnabled !== undefined
+              ? "global"
+              : "default",
+      globalEnabled: server.globalEnabled ?? null,
+      projectEnabled: server.projectEnabled ?? null,
+      taskEnabled,
+      tools: [],
+      toolsDiscovery: "not-checked",
+      recentUsedAt: null,
+    };
+  });
   const known = new Set(views.map((view) => view.id));
   for (const id of recommendedConnectorIds) {
     if (known.has(id)) continue;
@@ -421,6 +473,7 @@ function ComposerConnectorsRegistry({
       threadId={threadId}
       threadOverrides={threadOverrides}
       onSetThreadToolOverrides={onSetThreadToolOverrides}
+      draftMode={draftMode}
       onRefresh={refresh}
       loading={listResult.waiting && list === null}
       loadError={listResult._tag === "Failure" ? "连接器加载失败，请重试。" : null}

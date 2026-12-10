@@ -8,6 +8,8 @@ import type {
   SkillLibraryRecord,
   SkillMarketItem,
   SkillMarketResult,
+  ThreadId,
+  ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -36,7 +38,10 @@ import {
 } from "../../state/skillDeployment";
 import { skillLibraryQuery, skillMarketList } from "../../state/skillLibrary";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { buildSkillsManagerAgents, isSkillGloballyEnabled } from "../chat/skillsManagerLogic";
+import { buildSkillsManagerAgents } from "../chat/skillsManagerLogic";
+import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { useThreadToolOverrides } from "../chat/useThreadToolOverrides";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -115,6 +120,10 @@ export function SkillsLibraryPage({
   environmentId,
   projectId,
   skills: _skills,
+  threadId,
+  threadOverrides,
+  onSetThreadToolOverrides,
+  draftMode = false,
   pickFolder,
   pickSkillArchive,
   onSkillsChanged,
@@ -122,6 +131,10 @@ export function SkillsLibraryPage({
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly threadId?: ThreadId | null | undefined;
+  readonly threadOverrides?: ThreadToolOverrides | undefined;
+  readonly onSetThreadToolOverrides?: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+  readonly draftMode?: boolean | undefined;
   readonly pickFolder?: (() => Promise<string | null>) | undefined;
   readonly pickSkillArchive?: (() => Promise<string | null>) | undefined;
   readonly onSkillsChanged?: (() => void) | undefined;
@@ -145,7 +158,6 @@ export function SkillsLibraryPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const loadMarket = useAtomCommand(skillMarketList, { reportFailure: false });
-  const saveSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
 
   const libraryAtom = skillLibraryQuery({ environmentId, input: {} });
   const targetsAtom = skillDeploymentTargetsQuery({ environmentId, input: {} });
@@ -157,12 +169,22 @@ export function SkillsLibraryPage({
     | ServerSettings
     | undefined;
   const resolvedSettings = settings ?? DEFAULT_SERVER_SETTINGS;
+  const projectSettings = resolveProjectSettings(resolvedSettings, projectId).settings;
+  const effectiveDisabled = applyThreadToolOverrides(
+    projectSettings,
+    threadOverrides,
+  ).disabledSkills;
+  const overrideWriter = useThreadToolOverrides({
+    threadId: threadId ?? null,
+    threadOverrides,
+    draftMode,
+    onSetThreadToolOverrides,
+  });
   const refreshLibrary = useAtomRefresh(libraryAtom);
   const refreshTargets = useAtomRefresh(targetsAtom);
   const refreshDeployments = useAtomRefresh(recordsAtom);
   const records = library?.records ?? [];
   const agents = buildSkillsManagerAgents(targets, deployments);
-  const disabledSkills = resolvedSettings.disabledSkills;
 
   const refreshAll = () => {
     refreshLibrary();
@@ -259,20 +281,9 @@ export function SkillsLibraryPage({
 
   const toggleSkill = async (record: SkillLibraryRecord, enabled: boolean) => {
     setError(null);
-    const next = enabled
-      ? disabledSkills.filter(
-          (entry) => entry.trim().toLowerCase() !== record.name.trim().toLowerCase(),
-        )
-      : [...new Set([...disabledSkills, record.name])];
-    const result = await saveSettings({
-      environmentId,
-      input: { patch: { disabledSkills: next } },
-    });
-    if (result._tag === "Failure") {
-      setError("技能开关保存失败，请重试。");
-      return;
-    }
-    refreshLibrary();
+    const settingsEnabled = !isSkillDisabled(projectSettings.disabledSkills, record.name);
+    const saved = await overrideWriter.setOne("skills", record.name, enabled, settingsEnabled);
+    if (!saved) setError("技能开关保存失败，请重试。");
   };
 
   const toggleSelected = (id: string) => {
@@ -285,30 +296,21 @@ export function SkillsLibraryPage({
   const bulkSetEnabled = async (enabled: boolean) => {
     setError(null);
     setNotice(null);
-    const names = new Set(
-      records
-        .filter((record) => selectedIds.has(record.id))
-        .map((record) => record.name.trim().toLowerCase()),
+    const selectedRecords = records.filter((record) => selectedIds.has(record.id));
+    const saved = await overrideWriter.setMany(
+      "skills",
+      selectedRecords.map((record) => ({
+        name: record.name,
+        on: enabled,
+        settingsEnabled: !isSkillDisabled(projectSettings.disabledSkills, record.name),
+      })),
     );
-    const next = enabled
-      ? disabledSkills.filter((entry) => !names.has(entry.trim().toLowerCase()))
-      : [
-          ...new Set([
-            ...disabledSkills,
-            ...records.filter((record) => selectedIds.has(record.id)).map((record) => record.name),
-          ]),
-        ];
-    const result = await saveSettings({
-      environmentId,
-      input: { patch: { disabledSkills: next } },
-    });
-    if (result._tag === "Failure") {
+    if (!saved) {
       setError("批量操作保存失败，请重试。");
       return;
     }
-    setNotice(`${enabled ? "已启用" : "已停用"} ${names.size} 个技能。`);
+    setNotice(`${enabled ? "已启用" : "已停用"} ${selectedRecords.length} 个技能。`);
     setSelectedIds(new Set());
-    refreshLibrary();
   };
 
   const beginInstall = (item: SkillMarketItem) => {
@@ -630,10 +632,7 @@ export function SkillsLibraryPage({
             </label>
             <span className="text-2xs text-muted-foreground">
               共 {records.length} 个 · 已启用{" "}
-              {
-                records.filter((record) => isSkillGloballyEnabled(disabledSkills, record.name))
-                  .length
-              }{" "}
+              {records.filter((record) => !isSkillDisabled(effectiveDisabled, record.name)).length}{" "}
               个
             </span>
             <select
@@ -720,7 +719,7 @@ export function SkillsLibraryPage({
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {visibleInstalled.map(({ record, assignedAgents }) => {
-                const enabled = isSkillGloballyEnabled(disabledSkills, record.name);
+                const enabled = !isSkillDisabled(effectiveDisabled, record.name);
                 return (
                   <article
                     key={record.id}

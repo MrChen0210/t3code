@@ -43,6 +43,7 @@ export interface ManagementPageProps {
   readonly threadId: ThreadId | null;
   readonly threadOverrides: ThreadToolOverrides | undefined;
   readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+  readonly draftMode?: boolean | undefined;
   readonly expertState: ReturnType<typeof useExpertSelection>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly pickFolder?: (() => Promise<string | null>) | undefined;
@@ -60,6 +61,7 @@ export function ManagementPage({
   threadId,
   threadOverrides,
   onSetThreadToolOverrides,
+  draftMode = false,
   expertState,
   skills,
   pickFolder,
@@ -160,6 +162,10 @@ export function ManagementPage({
                 <MemoSkillsLibraryPage
                   environmentId={environmentId}
                   projectId={projectId}
+                  threadId={threadId}
+                  threadOverrides={threadOverrides}
+                  onSetThreadToolOverrides={onSetThreadToolOverrides}
+                  draftMode={draftMode}
                   skills={skills}
                   pickFolder={pickFolder}
                   pickSkillArchive={pickSkillArchive}
@@ -174,6 +180,7 @@ export function ManagementPage({
                   threadId={threadId}
                   threadOverrides={threadOverrides}
                   onSetThreadToolOverrides={onSetThreadToolOverrides}
+                  draftMode={draftMode}
                   recommendedConnectorIds={recommendedConnectorIds}
                 />
               </div>

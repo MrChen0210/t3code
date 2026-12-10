@@ -34,6 +34,7 @@ import type {
   ChatAttachment as ContractChatAttachment,
   ChatFileAttachment,
   EnvironmentId,
+  ExpertSelection,
   ModelSelection,
   ProjectId,
   PreviewAnnotationPayload,
@@ -44,6 +45,7 @@ import type {
   RuntimeRequestId,
   ScopedThreadRef,
   ServerProvider,
+  ServerSettings,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -58,6 +60,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  DEFAULT_SERVER_SETTINGS,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -73,6 +76,12 @@ import { formatComposerModelMention } from "@t3tools/client-runtime/composer-mod
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import {
+  applyThreadToolOverrides,
+  isSkillDisabled,
+  withThreadToolOverrides,
+} from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
@@ -1002,6 +1011,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
+  const draftToolOverrides = useComposerDraftStore((store) =>
+    draftId ? store.getDraftSession(draftId)?.toolOverrides : undefined,
+  );
+  const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const navigate = useNavigate();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts or releases server attachment uploads as upload capability, limits and draft attachments change
@@ -1152,6 +1165,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const expertState = useExpertSelection({
     environmentId,
     taskId: activeThreadId,
+    draftId,
+    draftMode: routeKind === "draft",
   });
   const expertCatalog = expertState.catalog;
   const expertSelection = expertState.selection;
@@ -1167,6 +1182,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     expertConflicts.length > 0 ? gt`所选专家存在冲突，请调整专家选择后再发送。` : null;
   const expertUnsupportedProvider =
     selectedProvider === "kiro" || selectedProvider === "muse" ? selectedProvider : null;
+  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId)) as
+    | ServerSettings
+    | undefined;
+  const composerToolOverrides =
+    routeKind === "draft"
+      ? draftToolOverrides
+      : activeThreadDetail?.projection.thread.toolOverrides;
+  const projectSettings = resolveProjectSettings(
+    serverSettings ?? DEFAULT_SERVER_SETTINGS,
+    activeProjectId,
+  ).settings;
+  const effectiveDisabledSkills = applyThreadToolOverrides(
+    projectSettings,
+    composerToolOverrides,
+  ).disabledSkills;
+  const installedSkillNames = selectedProviderSkills.map((skill) => skill.name);
+  const disabledSkillNames = selectedProviderSkills
+    .filter((skill) => isSkillDisabled(effectiveDisabledSkills, skill.name))
+    .map((skill) => skill.name);
+  const availableConnectorNames = Object.keys(projectSettings.mcpServers);
   const recommendedConnectorIds =
     expertCatalog === null
       ? []
@@ -1189,14 +1224,109 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setThreadToolOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
     reportFailure: false,
   });
+  const threadToolOverrideQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const setSkillTaskOverridesStable = useStableCallback(
     async (next: import("@t3tools/contracts").ThreadToolOverrides) => {
+      if (routeKind === "draft") {
+        if (!draftId) return false;
+        setDraftThreadContext(draftId, { toolOverrides: next });
+        return true;
+      }
       if (!activeThreadId) return false;
-      const result = await setThreadToolOverrides({
-        environmentId,
-        input: { threadId: activeThreadId, toolOverrides: next },
+      const write = threadToolOverrideQueueRef.current.then(async () => {
+        return await setThreadToolOverrides({
+          environmentId,
+          input: { threadId: activeThreadId, toolOverrides: next },
+        });
       });
+      threadToolOverrideQueueRef.current = write.catch(() => undefined);
+      const result = await write;
       return result._tag === "Success";
+    },
+  );
+
+  const promptHasSkillReference = (prompt: string, name: string) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|\\s)\\$${escaped}(?=\\s|$)`, "i").test(prompt);
+  };
+
+  const applyExpertRecommendationsStable = useStableCallback(
+    async (selection: ExpertSelection): Promise<string | null> => {
+      if (expertCatalog === null) return "专家数据未加载，无法应用推荐";
+      const sameSelection =
+        (selection.expertId !== undefined &&
+          expertState.selection?.expertId === selection.expertId) ||
+        (selection.teamId !== undefined && expertState.selection?.teamId === selection.teamId);
+      if (!sameSelection && !(await expertState.select(selection))) {
+        return "保存专家选择失败，请重试";
+      }
+      const recommendations = expertRecommendationsFor({
+        selection,
+        experts: expertCatalog.experts,
+        teams: expertCatalog.teams,
+      });
+      const matchedSkillCandidates = recommendations.skillRefs.flatMap((ref) => {
+        const skill = selectedProviderSkills.find(
+          (candidate) =>
+            candidate.name.toLowerCase() === ref.toLowerCase() ||
+            candidate.displayName?.toLowerCase() === ref.toLowerCase(),
+        );
+        return skill === undefined ? [] : [skill.name];
+      });
+      const matchedSkills = matchedSkillCandidates.filter(
+        (name) => !isSkillDisabled(effectiveDisabledSkills, name),
+      );
+      const skippedDisabledSkills = matchedSkillCandidates.filter((name) =>
+        isSkillDisabled(effectiveDisabledSkills, name),
+      );
+      const skippedMissingSkills = recommendations.skillRefs.filter(
+        (ref) => !matchedSkillCandidates.some((name) => name.toLowerCase() === ref.toLowerCase()),
+      );
+      const matchedConnectors = recommendations.connectorRefs.filter(
+        (id) => projectSettings.mcpServers[id] !== undefined,
+      );
+      const connectorSettingsEnabled = (id: string) =>
+        projectSettings.mcpServers[id]?.enabled === true;
+      const skippedConnectors = recommendations.connectorRefs.filter(
+        (id) => !matchedConnectors.includes(id),
+      );
+      if (matchedConnectors.length > 0) {
+        const next = withThreadToolOverrides(
+          composerToolOverrides,
+          "mcpServers",
+          matchedConnectors.map((name) => ({
+            name,
+            on: true,
+            settingsEnabled: connectorSettingsEnabled(name),
+          })),
+        );
+        const saved = await setSkillTaskOverridesStable(next ?? {});
+        if (!saved) return "连接器推荐保存失败，请重试";
+      }
+      let insertedSkills = 0;
+      for (const name of matchedSkills) {
+        const currentPrompt = composerRef.current?.readSnapshot().value ?? "";
+        if (promptHasSkillReference(currentPrompt, name)) continue;
+        if (composerRef.current?.insertTextAtEnd(` ${name} `, { ensureLeadingBoundary: true })) {
+          insertedSkills += 1;
+        }
+      }
+      const applied: string[] = [];
+      if (insertedSkills > 0) applied.push(`已引用 ${insertedSkills} 个技能`);
+      if (matchedConnectors.length > 0) applied.push(`已启用 ${matchedConnectors.length} 个连接器`);
+      const skipped: string[] = [];
+      if (skippedDisabledSkills.length > 0)
+        skipped.push(`已停用技能：${skippedDisabledSkills.join("、")}`);
+      if (skippedMissingSkills.length > 0)
+        skipped.push(`未导入技能：${skippedMissingSkills.join("、")}`);
+      if (skippedConnectors.length > 0)
+        skipped.push(`未配置连接器：${skippedConnectors.join("、")}`);
+      return [
+        applied.length > 0 ? applied.join("，") : "没有可应用的推荐项",
+        skipped.length > 0 ? skipped.join("；") : null,
+      ]
+        .filter((part): part is string => part !== null)
+        .join("；");
     },
   );
   const { refresh: refreshWorkspaceSnapshotOnTyping, scanning: workspaceSkillsScanning } =
@@ -4055,8 +4185,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onAddSkillFolder={canPickLocalFolder ? addSkillFolderStable : undefined}
           onManageSkills={() => setSkillManagerOpen(true)}
           threadId={activeThreadId}
-          threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
+          threadOverrides={composerToolOverrides}
           onSetThreadToolOverrides={setSkillTaskOverridesStable}
+          draftMode={routeKind === "draft"}
         />
       }
       expertPanel={
@@ -4670,8 +4801,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         environmentId={environmentId}
         projectId={activeProjectId}
         threadId={activeThreadId}
-        threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
+        threadOverrides={composerToolOverrides}
         onSetThreadToolOverrides={setSkillTaskOverridesStable}
+        draftMode={routeKind === "draft"}
         expertState={expertState}
         skills={selectedProviderSkills}
         pickFolder={pickFolder}
@@ -4686,15 +4818,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         environmentId={environmentId}
         taskId={activeThreadId}
         expertState={expertState}
+        onApplyRecommendations={applyExpertRecommendationsStable}
+        availableSkillNames={installedSkillNames}
+        disabledSkillNames={disabledSkillNames}
+        availableConnectorNames={availableConnectorNames}
       />
       <ComposerConnectorsManager
         open={connectorPageOpen}
         onOpenChange={setConnectorPageOpen}
         environmentId={environmentId}
         threadId={activeThreadId}
-        threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
+        threadOverrides={composerToolOverrides}
         onSetThreadToolOverrides={setSkillTaskOverridesStable}
         recommendedConnectorIds={recommendedConnectorIds}
+        draftMode={routeKind === "draft"}
       />
       <ComposerSkillsPage
         open={skillManagerOpen}
@@ -4702,8 +4839,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         environmentId={environmentId}
         projectId={activeProjectId}
         threadId={activeThreadId}
-        threadOverrides={activeThreadDetail?.projection.thread.toolOverrides}
+        threadOverrides={composerToolOverrides}
         onSetThreadToolOverrides={setSkillTaskOverridesStable}
+        draftMode={routeKind === "draft"}
         skills={selectedProviderSkills}
         pickFolder={pickFolder}
         pickSkillArchive={pickSkillArchive}

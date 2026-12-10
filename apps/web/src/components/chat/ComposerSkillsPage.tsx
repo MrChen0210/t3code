@@ -15,6 +15,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
+import { useThreadToolOverrides } from "./useThreadToolOverrides";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   Globe2Icon,
@@ -57,9 +58,7 @@ import {
   buildSkillsManagerCards,
   cardsForScope,
   chooseAgentTarget,
-  isSkillGloballyEnabled,
   skillStatusLabel,
-  withGlobalSkillEnabled,
   type SkillsManagerAgent,
   type SkillsManagerCard,
 } from "./skillsManagerLogic";
@@ -72,6 +71,7 @@ interface ComposerSkillsPageProps {
   readonly threadId: ThreadId | null;
   readonly threadOverrides: ThreadToolOverrides | undefined;
   readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+  readonly draftMode?: boolean | undefined;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly pickFolder?: (() => Promise<string | null>) | undefined;
   readonly pickSkillArchive?: (() => Promise<string | null>) | undefined;
@@ -118,7 +118,8 @@ export function ComposerSkillsPage({
   projectId,
   threadId,
   threadOverrides,
-  onSetThreadToolOverrides: _onSetThreadToolOverrides,
+  onSetThreadToolOverrides,
+  draftMode = false,
   skills,
   pickFolder,
   pickSkillArchive,
@@ -167,7 +168,12 @@ export function ComposerSkillsPage({
   const undeploySkill = useAtomCommand(skillUndeploy, { reportFailure: false });
   const checkUpdates = useAtomCommand(skillLibraryCheckUpdates, { reportFailure: false });
   const updateAll = useAtomCommand(skillLibraryUpdateAll, { reportFailure: false });
-  const saveSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const overrideWriter = useThreadToolOverrides({
+    threadId,
+    threadOverrides,
+    draftMode,
+    onSetThreadToolOverrides,
+  });
   const scanExistingCommand = useAtomCommand(skillLibraryScanExisting, { reportFailure: false });
   const importExistingCommand = useAtomCommand(skillLibraryImportExisting, {
     reportFailure: false,
@@ -277,16 +283,12 @@ export function ComposerSkillsPage({
     .slice(0, 8)
     .join("、");
 
-  const toggleGlobal = async (card: SkillsManagerCard, enabled: boolean) => {
+  const toggleSession = async (card: SkillsManagerCard, enabled: boolean) => {
     if (!card.record) return;
     setError(null);
-    const next = withGlobalSkillEnabled(resolved.disabledSkills, card.name, enabled);
-    const result = await saveSettings({
-      environmentId,
-      input: { patch: { disabledSkills: next } },
-    });
-    if (result._tag === "Failure") setError("全局技能开关保存失败");
-    else refreshLibrary();
+    const settingsEnabled = !isSkillDisabled(projectSettings.disabledSkills, card.name);
+    const saved = await overrideWriter.setOne("skills", card.name, enabled, settingsEnabled);
+    if (!saved) setError("本会话技能开关保存失败");
   };
 
   const agentDeployments = (card: SkillsManagerCard, agent: SkillsManagerAgent) =>
@@ -441,9 +443,7 @@ export function ComposerSkillsPage({
     const statuses = Object.values(card.deployments).map((deployment) => deployment?.status);
     const hasConflict = statuses.some((status) => status === "conflict" || status === "missing");
     const assigned = Object.keys(card.deployments).length > 0;
-    const globallyEnabled = card.unmanaged
-      ? true
-      : isSkillGloballyEnabled(resolved.disabledSkills, card.name);
+    const globallyEnabled = card.unmanaged ? true : !isSkillDisabled(effectiveDisabled, card.name);
     return skillStatusLabel({ globallyEnabled, assigned, unmanaged: card.unmanaged, hasConflict });
   };
 
@@ -452,8 +452,7 @@ export function ComposerSkillsPage({
     const statuses = Object.values(card.deployments).map((deployment) => deployment?.status);
     if (statuses.some((status) => status === "conflict" || status === "missing"))
       return "bg-warning";
-    if (!isSkillGloballyEnabled(resolved.disabledSkills, card.name))
-      return "bg-muted-foreground/40";
+    if (isSkillDisabled(effectiveDisabled, card.name)) return "bg-muted-foreground/40";
     return Object.keys(card.deployments).length > 0 ? "bg-success" : "bg-info";
   };
 
@@ -708,7 +707,7 @@ export function ComposerSkillsPage({
                   ) : null}
                   {visible.map((card) => {
                     const globallyEnabled =
-                      card.unmanaged || isSkillGloballyEnabled(resolved.disabledSkills, card.name);
+                      card.unmanaged || !isSkillDisabled(effectiveDisabled, card.name);
                     const shownAgents = expandedAgents.has(card.key) ? agents : agents.slice(0, 4);
                     return (
                       <article
@@ -743,8 +742,8 @@ export function ComposerSkillsPage({
                             size="sm"
                             checked={globallyEnabled}
                             disabled={card.unmanaged}
-                            aria-label={`${card.name} 全局开关`}
-                            onCheckedChange={(checked) => void toggleGlobal(card, checked)}
+                            aria-label={`${card.name} 本会话开关`}
+                            onCheckedChange={(checked) => void toggleSession(card, checked)}
                           />
                         </div>
                         <div className="mt-2 flex items-center gap-2">

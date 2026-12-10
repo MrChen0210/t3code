@@ -26,6 +26,8 @@ import {
   ThreadContextRecord,
   EnvironmentContextRecord,
   type ServerProvider,
+  ExpertSelection,
+  ThreadToolOverrides,
   type ScopedProjectRef,
   type ScopedThreadRef,
   ThreadId,
@@ -422,6 +424,8 @@ const PersistedDraftThreadState = Schema.Struct({
     Schema.Struct({ url: Schema.String, branch: Schema.String }),
   ),
   worktreeRepositories: Schema.optionalKey(Schema.Array(Schema.String)),
+  toolOverrides: Schema.optionalKey(ThreadToolOverrides),
+  expertSelection: Schema.optionalKey(ExpertSelection),
   promotedTo: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -527,6 +531,10 @@ export interface DraftSessionState {
    * until the user chooses, which leaves the choice to the server's default.
    */
   worktreeRepositories?: ReadonlyArray<string>;
+  /** Tools selected for the new thread; copied into thread.create on send. */
+  toolOverrides?: ThreadToolOverrides;
+  /** Expert or team chosen for the new thread; written to the expert store on send. */
+  expertSelection?: ExpertSelection;
   promotedTo?: ScopedThreadRef | null;
 }
 
@@ -637,6 +645,8 @@ interface ComposerDraftStoreState {
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       worktreeRepositories?: ReadonlyArray<string> | null;
+      toolOverrides?: ThreadToolOverrides | null;
+      expertSelection?: ExpertSelection | null;
     },
   ) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
@@ -1746,6 +1756,8 @@ function createDraftThreadState(
     environmentSelection?: "auto" | "manual";
     loadBalancedEnvironmentId?: EnvironmentId | null;
     checkoutPullRequest?: DraftCheckoutPullRequest | null;
+    toolOverrides?: ThreadToolOverrides | null;
+    expertSelection?: ExpertSelection | null;
   },
 ): DraftThreadState {
   const projectChanged =
@@ -1806,6 +1818,20 @@ function createDraftThreadState(
     ...(!projectChanged && existingThread?.worktreeRepositories !== undefined
       ? { worktreeRepositories: existingThread.worktreeRepositories }
       : {}),
+    ...(options?.toolOverrides === undefined
+      ? existingThread?.toolOverrides === undefined
+        ? {}
+        : { toolOverrides: existingThread.toolOverrides }
+      : options.toolOverrides === null
+        ? {}
+        : { toolOverrides: options.toolOverrides }),
+    ...(options?.expertSelection === undefined
+      ? existingThread?.expertSelection === undefined
+        ? {}
+        : { expertSelection: existingThread.expertSelection }
+      : options.expertSelection === null
+        ? {}
+        : { expertSelection: options.expertSelection }),
     promotedTo: null,
   };
 }
@@ -1869,6 +1895,9 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.workspaceExplicit === right.workspaceExplicit &&
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
+    JSON.stringify(left.toolOverrides ?? null) === JSON.stringify(right.toolOverrides ?? null) &&
+    JSON.stringify(left.expertSelection ?? null) ===
+      JSON.stringify(right.expertSelection ?? null) &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -1984,6 +2013,12 @@ function normalizePersistedDraftThreads(
       const checkoutPullRequest = normalizePersistedCheckoutPullRequest(
         candidateDraftThread.checkoutPullRequest,
       );
+      const toolOverrides = Option.getOrUndefined(
+        decodePersistedThreadToolOverrides(candidateDraftThread.toolOverrides),
+      );
+      const expertSelection = Option.getOrUndefined(
+        decodePersistedExpertSelection(candidateDraftThread.expertSelection),
+      );
       const promotedToCandidate = candidateDraftThread.promotedTo;
       const promotedToRecord =
         promotedToCandidate && typeof promotedToCandidate === "object"
@@ -2043,6 +2078,8 @@ function normalizePersistedDraftThreads(
             ? { loadBalancedEnvironmentId: null }
             : {}),
         ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
+        ...(toolOverrides === undefined ? {} : { toolOverrides }),
+        ...(expertSelection === undefined ? {} : { expertSelection }),
         ...(Array.isArray(candidateDraftThread.worktreeRepositories)
           ? {
               worktreeRepositories: candidateDraftThread.worktreeRepositories.filter(
@@ -2121,6 +2158,8 @@ function normalizePersistedDraftThreads(
 }
 
 const decodePersistedModelSelection = Schema.decodeUnknownOption(ModelSelection);
+const decodePersistedThreadToolOverrides = Schema.decodeUnknownOption(ThreadToolOverrides);
+const decodePersistedExpertSelection = Schema.decodeUnknownOption(ExpertSelection);
 
 /** Storage v3-v5 wrote `provider` and object-shaped options; the schema upgrades both. */
 function normalizePersistedModelSelectionByProvider(
@@ -3135,6 +3174,20 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : {}),
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
+              ...(options.toolOverrides === undefined
+                ? existing.toolOverrides === undefined
+                  ? {}
+                  : { toolOverrides: existing.toolOverrides }
+                : options.toolOverrides === null
+                  ? {}
+                  : { toolOverrides: options.toolOverrides }),
+              ...(options.expertSelection === undefined
+                ? existing.expertSelection === undefined
+                  ? {}
+                  : { expertSelection: existing.expertSelection }
+                : options.expertSelection === null
+                  ? {}
+                  : { expertSelection: options.expertSelection }),
               promotedTo: existing.promotedTo ?? null,
             };
             const isUnchanged =
@@ -3159,6 +3212,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 nextDraftThread.worktreeRepositories,
                 existing.worktreeRepositories,
               ) &&
+              JSON.stringify(nextDraftThread.expertSelection ?? null) ===
+                JSON.stringify(existing.expertSelection ?? null) &&
               scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
             if (isUnchanged) {
               return state;

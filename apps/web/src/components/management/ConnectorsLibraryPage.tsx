@@ -6,9 +6,9 @@ import {
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { Link2Icon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
+import { useThreadToolOverrides } from "../chat/useThreadToolOverrides";
 
 import { useMcpServerDialog } from "../settings/McpServerDialog";
 import { serverEnvironment } from "../../state/server";
@@ -35,12 +35,14 @@ export function ConnectorsLibraryPage({
   threadId,
   threadOverrides,
   onSetThreadToolOverrides,
+  draftMode = false,
   recommendedConnectorIds,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId | null;
   readonly threadOverrides: ThreadToolOverrides | undefined;
   readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+  readonly draftMode?: boolean | undefined;
   readonly recommendedConnectorIds: ReadonlyArray<string>;
 }) {
   const [query, setQuery] = useState("");
@@ -53,6 +55,12 @@ export function ConnectorsLibraryPage({
     environmentId,
     names,
     onAdded: () => setActionError(null),
+  });
+  const overrideWriter = useThreadToolOverrides({
+    threadId,
+    threadOverrides,
+    draftMode,
+    onSetThreadToolOverrides,
   });
 
   const known: ConnectorCardData[] = Object.entries(configs).map(([name, config]) => {
@@ -96,19 +104,17 @@ export function ConnectorsLibraryPage({
 
   const changeSession = async (connector: ConnectorCardData, enabled: boolean) => {
     setActionError(null);
-    if (!threadId || !onSetThreadToolOverrides) {
+    if ((!threadId && !draftMode) || !onSetThreadToolOverrides) {
       setActionError("请先打开一个对话，再为本会话启用连接器。");
       return;
     }
     setSavingId(connector.id);
-    const next = withThreadToolOverride(
-      threadOverrides,
+    const saved = await overrideWriter.setOne(
       "mcpServers",
       connector.id,
       enabled,
       connector.settingsEnabled,
     );
-    const saved = await onSetThreadToolOverrides(next);
     setSavingId(null);
     if (!saved) setActionError("会话连接器开关保存失败，请重试。");
   };
@@ -212,7 +218,7 @@ export function ConnectorsLibraryPage({
                   {connector.configScope === "project" ? "项目连接器" : "环境连接器"}
                 </p>
                 <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-3">
-                  {threadId !== null && connected ? (
+                  {(threadId !== null || draftMode) && connected ? (
                     <label className="flex items-center gap-2 text-2xs text-muted-foreground">
                       <Switch
                         size="sm"

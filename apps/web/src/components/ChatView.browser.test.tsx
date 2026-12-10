@@ -607,3 +607,55 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     ]),
   );
 });
+
+it("writes a draft expert selection before launching the thread", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-expert-order");
+  const threadId = ThreadId.make("thread-expert-order");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
+  useComposerDraftStore.getState().setDraftThreadContext(draftId, {
+    expertSelection: { expertId: "builtin.code-review" },
+  });
+
+  using _catalog = answerRpc(WS_METHODS.expertsList, () =>
+    Effect.succeed({ experts: [], teams: [], recent: [] }),
+  );
+  using _selection = answerRpc(WS_METHODS.expertsGetTaskSelection, () =>
+    Effect.succeed({ selection: null }),
+  );
+  const expertCalls: unknown[] = [];
+  let releaseExpert: () => void = () => {};
+  const expertGate = new Promise<void>((resolve) => {
+    releaseExpert = resolve;
+  });
+  using _expertWrite = answerRpc(WS_METHODS.expertsSetTaskSelection, (input) => {
+    expertCalls.push(input);
+    return Effect.promise(() => expertGate).pipe(Effect.as({ ok: true }));
+  });
+  using launch = holdRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(new LaunchRefused()),
+  );
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("hello");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(expertCalls).toHaveLength(1));
+  expect(launch.calls).toHaveLength(0);
+  releaseExpert();
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  launch.release();
+});

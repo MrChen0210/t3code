@@ -1,4 +1,6 @@
 import * as Equal from "effect/Equal";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -27,6 +29,7 @@ import {
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
+  type ExpertSelection,
   type ModelSelection,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
@@ -106,6 +109,7 @@ import {
   responseContextReference,
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { expertClearTaskSelection, expertSetTaskSelection } from "../../state/experts";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
@@ -412,6 +416,12 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
+    reportFailure: false,
+  });
+  const setDraftExpertSelection = useAtomCommand(expertSetTaskSelection, {
+    reportFailure: false,
+  });
+  const clearDraftExpertSelection = useAtomCommand(expertClearTaskSelection, {
     reportFailure: false,
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
@@ -1537,7 +1547,31 @@ export function useComposerSend(input: ComposerSendInput) {
       ctxSelectedModelSelection.options,
     );
 
-    let failure: AtomCommandResult<unknown, unknown> | null = null;
+    type ComposerSendFailure = Extract<
+      AtomCommandResult<unknown, unknown>,
+      { readonly _tag: "Failure" }
+    >;
+    let failure: ComposerSendFailure | null = null;
+    const draftExpertSelection: ExpertSelection | null =
+      isLocalDraftThread && draftId
+        ? (useComposerDraftStore.getState().getDraftSession(draftId)?.expertSelection ?? null)
+        : null;
+    let draftExpertSelectionWritten = false;
+    if (failure === null && draftExpertSelection !== null) {
+      const selectionResult = await setDraftExpertSelection({
+        environmentId,
+        input: { taskId: threadIdForSend, selection: draftExpertSelection },
+      });
+      if (selectionResult._tag === "Failure") {
+        failure = selectionResult;
+      } else if (!selectionResult.value.ok) {
+        failure = AsyncResult.failure(
+          Cause.fail(new Error(selectionResult.value.error ?? "保存专家选择失败，请重试。")),
+        );
+      } else {
+        draftExpertSelectionWritten = true;
+      }
+    }
 
     if (failure === null && isServerThread) {
       const settingsResult = await persistThreadSettingsForNextTurn({
@@ -1591,6 +1625,10 @@ export function useComposerSend(input: ComposerSendInput) {
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
+      const liveDraftToolOverrides =
+        isLocalDraftThread && draftId
+          ? useComposerDraftStore.getState().getDraftSession(draftId)?.toolOverrides
+          : undefined;
       const bootstrap =
         isLocalDraftThread || baseBranchForWorktree
           ? {
@@ -1605,6 +1643,9 @@ export function useComposerSend(input: ComposerSendInput) {
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
+                      ...(liveDraftToolOverrides === undefined
+                        ? {}
+                        : { toolOverrides: liveDraftToolOverrides }),
                     },
                   }
                 : {}),
@@ -1745,6 +1786,12 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     if (failure !== null) {
+      if (draftExpertSelectionWritten) {
+        void clearDraftExpertSelection({
+          environmentId,
+          input: { taskId: threadIdForSend },
+        });
+      }
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
         restoreFailedDraftThread(

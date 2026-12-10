@@ -2369,6 +2369,9 @@ export const layerWsRpc = (
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
+                        ...(input.toolOverrides === undefined
+                          ? {}
+                          : { toolOverrides: input.toolOverrides }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {
