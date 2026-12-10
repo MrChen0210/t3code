@@ -10,7 +10,7 @@ import { BlocksIcon, BotIcon, Link2Icon, UsersIcon, Wand2Icon, XIcon } from "luc
 import { memo, useState, type ReactNode } from "react";
 
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
+import { FloatingWindow } from "../ui/floating-window";
 import type { useExpertSelection } from "../chat/useExpertSelection";
 import { ComposerSkillsPage } from "../chat/ComposerSkillsPage";
 import { ConnectorsLibraryPage } from "./ConnectorsLibraryPage";
@@ -41,6 +41,10 @@ export interface ManagementPageProps {
   readonly open: boolean;
   readonly initialTab: ManagementTab;
   readonly onOpenChange: (open: boolean) => void;
+  readonly zIndex?: number | undefined;
+  readonly onFocus?: (() => void) | undefined;
+  readonly cascadeIndex?: number | undefined;
+  readonly onActiveTabChange?: ((tab: ManagementTab) => void) | undefined;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly threadId: ThreadId | null;
@@ -65,6 +69,10 @@ export function ManagementPage({
   open,
   initialTab,
   onOpenChange,
+  zIndex = 60,
+  onFocus,
+  cascadeIndex = 0,
+  onActiveTabChange,
   environmentId,
   projectId,
   threadId,
@@ -95,140 +103,139 @@ export function ManagementPage({
       return updated;
     });
     setTab(next);
+    onActiveTabChange?.(next);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup
-        showCloseButton={false}
-        className="h-[min(58rem,94vh)] w-[min(88rem,calc(100vw-1.5rem))] max-w-none overflow-hidden"
-      >
-        <div className="flex min-h-0 flex-1 flex-col bg-background">
-          <header className="relative flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border/70 px-4 py-3 sm:px-5">
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-linear-to-br from-primary/6 via-transparent to-transparent" />
-            <div className="relative flex min-w-0 items-center gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-primary/15 to-primary/5 text-primary ring-1 ring-primary/12 ring-inset">
-                <BlocksIcon className="size-4" />
+    <FloatingWindow
+      open={open}
+      ariaLabel="专家 · 技能 · 连接器"
+      zIndex={zIndex}
+      onFocus={onFocus}
+      initialOffset={{ x: cascadeIndex * 24, y: cascadeIndex * 24 }}
+      className="h-[min(58rem,94vh)] w-[min(88rem,calc(100vw-1.5rem))] max-w-none"
+      header={
+        <header className="relative flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border/70 px-4 py-3 sm:px-5">
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-linear-to-br from-primary/6 via-transparent to-transparent" />
+          <div className="relative flex min-w-0 items-center gap-2.5">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-primary/15 to-primary/5 text-primary ring-1 ring-primary/12 ring-inset">
+              <BlocksIcon className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <span aria-hidden="true" className="block truncate text-sm font-semibold leading-5">
+                专家 · 技能 · 连接器
               </span>
-              <DialogTitle className="sr-only">专家 · 技能 · 连接器</DialogTitle>
-              <DialogDescription className="sr-only">
-                管理研伴中的专家、技能与连接器
-              </DialogDescription>
-              <div className="min-w-0">
-                <span aria-hidden="true" className="block truncate text-sm font-semibold leading-5">
-                  专家 · 技能 · 连接器
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="mt-0.5 hidden truncate text-2xs text-muted-foreground sm:block"
-                >
-                  管理研伴中的专家、技能与连接器
-                </span>
-              </div>
-            </div>
-            <div
-              role="tablist"
-              aria-label="专家技能连接器"
-              className="relative order-last flex w-full items-center gap-0.5 rounded-lg bg-muted/70 p-0.5 sm:order-none sm:ml-2 sm:w-auto"
-            >
-              {TABS.map(({ id, label, icon: Icon }) => {
-                const active = tab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className={`flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors sm:flex-none ${
-                      active
-                        ? "bg-background text-foreground shadow-xs ring-1 ring-border/60 ring-inset"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                    onClick={() => activateTab(id)}
-                  >
-                    <Icon className="size-3.5" />
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="relative ml-auto flex items-center">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="关闭管理页面"
-                onClick={() => onOpenChange(false)}
+              <span
+                aria-hidden="true"
+                className="mt-0.5 hidden truncate text-2xs text-muted-foreground sm:block"
               >
-                <XIcon />
-              </Button>
+                管理研伴中的专家、技能与连接器
+              </span>
             </div>
-          </header>
-          <div className="min-h-0 flex-1 overflow-hidden">
-            {visitedTabs.has("experts") ? (
-              <div className="h-full min-h-0" hidden={tab !== "experts"}>
-                <MemoExpertsLibraryPage
-                  environmentId={environmentId}
-                  expertState={expertState}
-                  onApplyRecommendations={onApplyRecommendations}
-                  availableSkillNames={availableSkillNames}
-                  disabledSkillNames={disabledSkillNames}
-                  availableConnectorNames={availableConnectorNames}
-                />
-              </div>
-            ) : null}
-            {visitedTabs.has("skills") ? (
-              <div className="h-full min-h-0" hidden={tab !== "skills"}>
-                <MemoSkillsLibraryPage
-                  environmentId={environmentId}
-                  projectId={projectId}
-                  threadId={threadId}
-                  threadOverrides={threadOverrides}
-                  onSetThreadToolOverrides={onSetThreadToolOverrides}
-                  draftMode={draftMode}
-                  skills={skills}
-                  pickFolder={pickFolder}
-                  pickSkillArchive={pickSkillArchive}
-                  onSkillsChanged={onSkillsChanged}
-                  onManageAgentSkills={() => activateTab("agentSkills")}
-                />
-              </div>
-            ) : null}
-            {visitedTabs.has("connectors") ? (
-              <div className="h-full min-h-0" hidden={tab !== "connectors"}>
-                <MemoConnectorsLibraryPage
-                  environmentId={environmentId}
-                  threadId={threadId}
-                  threadOverrides={threadOverrides}
-                  onSetThreadToolOverrides={onSetThreadToolOverrides}
-                  draftMode={draftMode}
-                  recommendedConnectorIds={recommendedConnectorIds}
-                />
-              </div>
-            ) : null}
-            {visitedTabs.has("agentSkills") ? (
-              <div className="h-full min-h-0" hidden={tab !== "agentSkills"}>
-                <MemoComposerSkillsPage
-                  open
-                  onOpenChange={() => undefined}
-                  environmentId={environmentId}
-                  projectId={projectId}
-                  threadId={threadId}
-                  threadOverrides={threadOverrides}
-                  onSetThreadToolOverrides={onSetThreadToolOverrides}
-                  draftMode={draftMode}
-                  skills={skills}
-                  pickFolder={pickFolder}
-                  pickSkillArchive={pickSkillArchive}
-                  onSkillsChanged={onSkillsChanged}
-                  embedded
-                />
-              </div>
-            ) : null}
           </div>
-        </div>
-      </DialogPopup>
-    </Dialog>
+          <div
+            role="tablist"
+            aria-label="专家技能连接器"
+            className="relative order-last flex w-full items-center gap-0.5 rounded-lg bg-muted/70 p-0.5 sm:order-none sm:ml-2 sm:w-auto"
+          >
+            {TABS.map(({ id, label, icon: Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors sm:flex-none ${
+                    active
+                      ? "bg-background text-foreground shadow-xs ring-1 ring-border/60 ring-inset"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  onClick={() => activateTab(id)}
+                >
+                  <Icon className="size-3.5" />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="relative ml-auto flex items-center">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="关闭管理页面"
+              onClick={() => onOpenChange(false)}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        </header>
+      }
+    >
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {visitedTabs.has("experts") ? (
+          <div className="h-full min-h-0" hidden={tab !== "experts"}>
+            <MemoExpertsLibraryPage
+              environmentId={environmentId}
+              expertState={expertState}
+              onApplyRecommendations={onApplyRecommendations}
+              availableSkillNames={availableSkillNames}
+              disabledSkillNames={disabledSkillNames}
+              availableConnectorNames={availableConnectorNames}
+            />
+          </div>
+        ) : null}
+        {visitedTabs.has("skills") ? (
+          <div className="h-full min-h-0" hidden={tab !== "skills"}>
+            <MemoSkillsLibraryPage
+              environmentId={environmentId}
+              projectId={projectId}
+              threadId={threadId}
+              threadOverrides={threadOverrides}
+              onSetThreadToolOverrides={onSetThreadToolOverrides}
+              draftMode={draftMode}
+              skills={skills}
+              pickFolder={pickFolder}
+              pickSkillArchive={pickSkillArchive}
+              onSkillsChanged={onSkillsChanged}
+              onManageAgentSkills={() => activateTab("agentSkills")}
+            />
+          </div>
+        ) : null}
+        {visitedTabs.has("connectors") ? (
+          <div className="h-full min-h-0" hidden={tab !== "connectors"}>
+            <MemoConnectorsLibraryPage
+              environmentId={environmentId}
+              threadId={threadId}
+              threadOverrides={threadOverrides}
+              onSetThreadToolOverrides={onSetThreadToolOverrides}
+              draftMode={draftMode}
+              recommendedConnectorIds={recommendedConnectorIds}
+            />
+          </div>
+        ) : null}
+        {visitedTabs.has("agentSkills") ? (
+          <div className="h-full min-h-0" hidden={tab !== "agentSkills"}>
+            <MemoComposerSkillsPage
+              open
+              onOpenChange={() => undefined}
+              environmentId={environmentId}
+              projectId={projectId}
+              threadId={threadId}
+              threadOverrides={threadOverrides}
+              onSetThreadToolOverrides={onSetThreadToolOverrides}
+              draftMode={draftMode}
+              skills={skills}
+              pickFolder={pickFolder}
+              pickSkillArchive={pickSkillArchive}
+              onSkillsChanged={onSkillsChanged}
+              embedded
+            />
+          </div>
+        ) : null}
+      </div>
+    </FloatingWindow>
   );
 }
 

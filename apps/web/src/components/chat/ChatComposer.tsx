@@ -349,14 +349,10 @@ import {
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { ComposerExpertChip } from "./ComposerExpertChip";
-import { ManagementPage } from "../management/ManagementPage";
+import { ManagementPage, type ManagementTab } from "../management/ManagementPage";
 import { ComposerExpertsPanel } from "./ComposerExpertsPanel";
 import { ComposerSkillsPanel } from "./ComposerSkillsPanel";
-import {
-  openManagementPage,
-  subscribeManagementPage,
-  type ManagementPageKind,
-} from "../../managementPageBus";
+import { subscribeManagementPage, type ManagementPageKind } from "../../managementPageBus";
 import { skillLibraryImport, skillLibraryQuery } from "../../state/skillLibrary";
 import { skillDeploymentRecordsQuery } from "../../state/skillDeployment";
 import { serverEnvironment } from "../../state/server";
@@ -603,19 +599,51 @@ export interface ChatComposerProps {
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 
+interface ManagementWindowState {
+  readonly id: number;
+  readonly kind: ManagementTab;
+  readonly zIndex: number;
+}
+
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
   const m = useMessages();
-  const [managementPage, setManagementPage] = useState<ManagementPageKind | null>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the sidebar management menu bus.
-  useEffect(
-    () =>
-      subscribeManagementPage((kind) => {
-        setManagementPage(kind);
-      }),
+  const [managementWindows, setManagementWindows] = useState<ReadonlyArray<ManagementWindowState>>(
     [],
   );
+  const managementWindowIdRef = useRef(0);
+  const managementWindowZRef = useRef(60);
+
+  const openManagementWindow = useStableCallback((kind: ManagementPageKind) => {
+    setManagementWindows((current) => {
+      const zIndex = (managementWindowZRef.current += 1);
+      const existing = current.find((window) => window.kind === kind);
+      if (existing !== undefined) {
+        return current.map((window) =>
+          window.id === existing.id ? { ...window, zIndex } : window,
+        );
+      }
+      managementWindowIdRef.current += 1;
+      return [...current, { id: managementWindowIdRef.current, kind, zIndex }];
+    });
+  });
+  const focusManagementWindow = useStableCallback((id: number) => {
+    setManagementWindows((current) => {
+      const zIndex = (managementWindowZRef.current += 1);
+      return current.map((window) => (window.id === id ? { ...window, zIndex } : window));
+    });
+  });
+  const closeManagementWindow = useStableCallback((id: number) => {
+    setManagementWindows((current) => current.filter((window) => window.id !== id));
+  });
+  const updateManagementWindowTab = useStableCallback((id: number, kind: ManagementTab) => {
+    setManagementWindows((current) =>
+      current.map((window) => (window.id === id ? { ...window, kind } : window)),
+    );
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the sidebar management menu bus.
+  useEffect(() => subscribeManagementPage(openManagementWindow), [openManagementWindow]);
   const {
     composerDraftTarget,
     environmentId,
@@ -4161,7 +4189,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <ComposerAttachButton
       onOpenPicker={() => composerAttachInputRef.current?.click()}
       onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-      onManageConnectors={() => openManagementPage("connectors")}
+      onManageConnectors={() => openManagementWindow("connectors")}
       skills={selectedProviderSkills.map((skill) => ({
         name: skill.displayName ?? skill.name,
         description: skill.description ?? null,
@@ -4181,7 +4209,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               selectedProviderStatus.driver === "antigravity")
           }
           onAddSkillFolder={canPickLocalFolder ? addSkillFolderStable : undefined}
-          onManageSkills={() => openManagementPage("skills")}
+          onManageSkills={() => openManagementWindow("skills")}
           threadId={activeThreadId}
           threadOverrides={composerToolOverrides}
           onSetThreadToolOverrides={setSkillTaskOverridesStable}
@@ -4196,7 +4224,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           unsupportedProvider={expertUnsupportedProvider}
           conflictMessage={expertConflictMessage}
           onClose={() => undefined}
-          onOpenPage={() => openManagementPage("experts")}
+          onOpenPage={() => openManagementWindow("experts")}
         />
       }
     />
@@ -4789,30 +4817,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </div>
       </div>
-      <ManagementPage
-        key={managementPage ?? "management-page-closed"}
-        open={managementPage !== null}
-        initialTab={managementPage ?? "experts"}
-        onOpenChange={(open) => {
-          if (!open) setManagementPage(null);
-        }}
-        environmentId={environmentId}
-        projectId={activeProjectId}
-        threadId={activeThreadId}
-        threadOverrides={composerToolOverrides}
-        onSetThreadToolOverrides={setSkillTaskOverridesStable}
-        draftMode={routeKind === "draft"}
-        expertState={expertState}
-        onApplyRecommendations={applyExpertRecommendationsStable}
-        availableSkillNames={installedSkillNames}
-        disabledSkillNames={disabledSkillNames}
-        availableConnectorNames={availableConnectorNames}
-        skills={selectedProviderSkills}
-        pickFolder={pickFolder}
-        pickSkillArchive={pickSkillArchive}
-        onSkillsChanged={refreshProviderSkillsStable}
-        recommendedConnectorIds={recommendedConnectorIds}
-      />
+      {managementWindows.map((window, index) => (
+        <ManagementPage
+          key={window.id}
+          open
+          initialTab={window.kind}
+          onOpenChange={(open) => {
+            if (!open) closeManagementWindow(window.id);
+          }}
+          zIndex={window.zIndex}
+          onFocus={() => focusManagementWindow(window.id)}
+          cascadeIndex={index}
+          onActiveTabChange={(tab) => updateManagementWindowTab(window.id, tab)}
+          environmentId={environmentId}
+          projectId={activeProjectId}
+          threadId={activeThreadId}
+          threadOverrides={composerToolOverrides}
+          onSetThreadToolOverrides={setSkillTaskOverridesStable}
+          draftMode={routeKind === "draft"}
+          expertState={expertState}
+          onApplyRecommendations={applyExpertRecommendationsStable}
+          availableSkillNames={installedSkillNames}
+          disabledSkillNames={disabledSkillNames}
+          availableConnectorNames={availableConnectorNames}
+          skills={selectedProviderSkills}
+          pickFolder={pickFolder}
+          pickSkillArchive={pickSkillArchive}
+          onSkillsChanged={refreshProviderSkillsStable}
+          recommendedConnectorIds={recommendedConnectorIds}
+        />
+      ))}
     </form>
   );
 });
