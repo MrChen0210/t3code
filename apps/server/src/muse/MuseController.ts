@@ -6,7 +6,9 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
 import {
+  ChatAttachmentId,
   CommandId as CommandIdSchema,
+  type ChatAttachment,
   type MuseConfigureInput,
   type MuseControllerStatus,
   MessageId as MessageIdSchema,
@@ -14,6 +16,9 @@ import {
   type MuseActivityEntry,
   type MuseActivityResult,
   type MuseThreadListResult,
+  type MuseThreadSummary,
+  type MuseWindowListResult,
+  type MuseWindowSummary,
   type OrchestrationV2AppThread,
   type OrchestrationV2StoredEvent,
   type ProviderOptionDescriptor,
@@ -28,19 +33,35 @@ import {
   ThreadId as ThreadIdSchema,
   type ThreadId,
   type CommandId,
+  type DesktopUpdateState,
 } from "@t3tools/contracts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  IdAllocatorV2,
+  layer as IdAllocatorLayer,
+} from "@t3tools/provider-core/server/IdAllocator";
 import { DateTime } from "effect";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
+import packageJson from "../../package.json" with { type: "json" };
+import { deletePendingAttachment } from "../assets/AttachmentUpload.ts";
+import {
+  attachmentFileExtension,
+  createPendingAttachmentId,
+  resolveAttachmentPath,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
 import type { ThreadLaunchInput } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import { MUSE_DEFAULT_PUBLIC_KEY_X } from "./MuseAuth.ts";
 import {
   defaultMuseStatus,
@@ -49,16 +70,19 @@ import {
   MUSE_COMMANDS,
   MUSE_DEFAULT_CONFIG,
   MUSE_DEFAULT_PORT,
-  MUSE_MAX_BODY_BYTES,
   MUSE_MAX_CALLS_PER_MINUTE,
   MUSE_PATH_PREFIX,
   type MuseControllerConfig,
   type MuseControllerFailureKind,
+  type MuseAttachmentUploadFile,
   type MuseGateway,
   MuseGatewayError,
+  museMaxBodyBytes,
   museFingerprint,
   type MuseSwitchModelResult,
   type MuseThreadProgress,
+  type MuseUpdateRestartResult,
+  type MuseUpdateStatus,
   pickTailscaleAddress,
 } from "./MuseHttp.ts";
 
@@ -177,6 +201,26 @@ export function mapCapabilities(input: {
       usageLimits: provider.usageLimits ? "available" : "unavailable",
     })),
     commands: MUSE_COMMANDS,
+  };
+}
+
+export function mapMuseUpdateStatus(input: {
+  readonly available: boolean;
+  readonly state: DesktopUpdateState | null;
+  readonly fallbackVersion: string;
+}): MuseUpdateStatus {
+  const state = input.state;
+  const offeredVersion = state?.downloadedVersion ?? state?.availableVersion ?? null;
+  return {
+    supported: input.available,
+    currentVersion: state?.currentVersion ?? input.fallbackVersion,
+    status: state?.status ?? (input.available ? "idle" : "unavailable"),
+    updateAvailable: offeredVersion !== null && offeredVersion !== state?.currentVersion,
+    availableVersion: state?.availableVersion ?? null,
+    downloadedVersion: state?.downloadedVersion ?? null,
+    downloadPercent: state?.downloadPercent ?? null,
+    checkedAt: state?.checkedAt ?? null,
+    message: state?.message ?? null,
   };
 }
 
@@ -645,6 +689,57 @@ async function ensureMuseThreadVisible(
   return { ...projection, thread: { ...projection.thread, deletedAt: null } };
 }
 
+type MuseThreadEntry = {
+  readonly thread: OrchestrationV2AppThread;
+  readonly latestRun: { readonly status: string; readonly ordinal: number } | null;
+};
+
+/** When the user last had this window in front of them, server clock. */
+function museThreadPresenceMs(thread: OrchestrationV2AppThread): number | null {
+  const openedAt = thread.opens?.openedAt;
+  if (typeof openedAt === "number" && Number.isFinite(openedAt)) return openedAt;
+  return thread.lastVisitedAt === null ? null : DateTime.toEpochMillis(thread.lastVisitedAt);
+}
+
+function museThreadOpenedAt(thread: OrchestrationV2AppThread): string | null {
+  const openedAt = thread.opens?.openedAt;
+  return typeof openedAt === "number" && Number.isFinite(openedAt)
+    ? DateTime.formatIso(DateTime.makeUnsafe(openedAt))
+    : null;
+}
+
+/** The non-deleted window whose open/visit is newest. */
+function selectCurrentMuseThreadId(entries: ReadonlyArray<MuseThreadEntry>): string | null {
+  let currentId: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+  for (const { thread } of entries) {
+    if (thread.deletedAt !== null) continue;
+    const presenceMs = museThreadPresenceMs(thread);
+    if (presenceMs === null || presenceMs <= latestMs) continue;
+    latestMs = presenceMs;
+    currentId = String(thread.id);
+  }
+  return currentId;
+}
+
+function museThreadSummary(
+  { thread, latestRun }: MuseThreadEntry,
+  projectTitle: ReadonlyMap<string, string>,
+): MuseThreadSummary {
+  return {
+    threadId: String(thread.id),
+    projectId: String(thread.projectId),
+    projectTitle: projectTitle.get(String(thread.projectId)) ?? "",
+    title: thread.title,
+    modelSelection: thread.modelSelection ?? null,
+    runStatus: latestRun?.status ?? "idle",
+    visible: thread.deletedAt === null && thread.archivedAt === null,
+    archivedAt: thread.archivedAt === null ? null : DateTime.formatIso(thread.archivedAt),
+    deletedAt: thread.deletedAt === null ? null : DateTime.formatIso(thread.deletedAt),
+    lastActivityAt: DateTime.formatIso(thread.updatedAt),
+  };
+}
+
 export interface MuseGatewayServices {
   readonly runEffect: <A, E>(effect: Effect.Effect<A, E, never>) => Promise<A>;
   readonly listProjects: () => Effect.Effect<
@@ -669,15 +764,37 @@ export interface MuseGatewayServices {
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, MuseGatewayError>;
   readonly dispatch: (command: OrchestrationV2Command) => Effect.Effect<void, MuseGatewayError>;
+  readonly storeAttachment?: (
+    file: MuseAttachmentUploadFile,
+  ) => Effect.Effect<ChatAttachment, MuseGatewayError>;
+  readonly discardAttachment?: (attachmentId: string) => Effect.Effect<void, MuseGatewayError>;
   readonly interrupt: (input: {
     readonly projectId: ProjectId;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
   }) => Effect.Effect<void, MuseGatewayError>;
+  readonly getUpdateStatus?: () => Effect.Effect<MuseUpdateStatus, MuseGatewayError>;
+  readonly restartUpdate?: () => Effect.Effect<MuseUpdateRestartResult, MuseGatewayError>;
 }
 
 /** Wraps the real orchestration services in the plain-Promise gateway the HTTP layer consumes. */
 export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
+  const readThreadList = async () => {
+    const [shells, entries] = await Promise.all([
+      deps.runEffect(deps.listProjects()),
+      deps.listAllThreads === undefined
+        ? Promise.resolve([])
+        : deps.runEffect(deps.listAllThreads()),
+    ]);
+    const projects: MuseThreadListResult["projects"] = shells.map((shell) => ({
+      projectId: String(shell.id),
+      title: shell.title,
+      workspaceRoot: shell.workspaceRoot,
+    }));
+    const projectTitle = new Map(projects.map((project) => [project.projectId, project.title]));
+    return { projects, entries, projectTitle };
+  };
+
   return {
     capabilities: async () => {
       const [shells, providers] = await Promise.all([
@@ -687,33 +804,33 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       return mapCapabilities({ shells, providers });
     },
     listThreads: async () => {
-      const [shells, entries] = await Promise.all([
-        deps.runEffect(deps.listProjects()),
-        deps.listAllThreads === undefined
-          ? Promise.resolve([])
-          : deps.runEffect(deps.listAllThreads()),
-      ]);
-      const projects: MuseThreadListResult["projects"] = shells.map((shell) => ({
-        projectId: String(shell.id),
-        title: shell.title,
-        workspaceRoot: shell.workspaceRoot,
-      }));
-      const projectTitle = new Map(projects.map((project) => [project.projectId, project.title]));
+      const { projects, entries, projectTitle } = await readThreadList();
       return {
         projects,
-        threads: entries.map(({ thread, latestRun }) => ({
-          threadId: String(thread.id),
-          projectId: String(thread.projectId),
-          projectTitle: projectTitle.get(String(thread.projectId)) ?? "",
-          title: thread.title,
-          modelSelection: thread.modelSelection ?? null,
-          runStatus: latestRun?.status ?? "idle",
-          visible: thread.deletedAt === null && thread.archivedAt === null,
-          archivedAt: thread.archivedAt === null ? null : DateTime.formatIso(thread.archivedAt),
-          deletedAt: thread.deletedAt === null ? null : DateTime.formatIso(thread.deletedAt),
-          lastActivityAt: DateTime.formatIso(thread.updatedAt),
-        })),
+        threads: entries.map((entry) => museThreadSummary(entry, projectTitle)),
       } satisfies MuseThreadListResult;
+    },
+    listWindows: async () => {
+      const { projects, entries, projectTitle } = await readThreadList();
+      const currentWindowId = selectCurrentMuseThreadId(entries);
+      const windows: ReadonlyArray<MuseWindowSummary> = entries.map((entry) => ({
+        ...museThreadSummary(entry, projectTitle),
+        current: String(entry.thread.id) === currentWindowId,
+        lastOpenedAt: museThreadOpenedAt(entry.thread),
+      }));
+      return { projects, windows, currentWindowId } satisfies MuseWindowListResult;
+    },
+    currentWindow: async () => {
+      const { entries, projectTitle } = await readThreadList();
+      const currentWindowId = selectCurrentMuseThreadId(entries);
+      if (currentWindowId === null) return null;
+      const entry = entries.find(({ thread }) => String(thread.id) === currentWindowId);
+      if (entry === undefined) return null;
+      return {
+        ...museThreadSummary(entry, projectTitle),
+        current: true,
+        lastOpenedAt: museThreadOpenedAt(entry.thread),
+      } satisfies MuseWindowSummary;
     },
     listActivity: async (input) => {
       const [entries, events] = await Promise.all([
@@ -784,7 +901,7 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       );
       return mapThreadProgress(threadId, projection);
     },
-    sendMessage: async (threadId, text) => {
+    sendMessage: async (threadId, text, attachments) => {
       const typedThreadId = ThreadIdSchema.make(threadId);
       const beforeSend = await deps.runEffect(deps.getThreadProjection(typedThreadId));
       await ensureMuseThreadVisible(deps, typedThreadId, beforeSend);
@@ -794,7 +911,7 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
         threadId: ThreadIdSchema.make(threadId),
         messageId: MessageIdSchema.make(`message:muse:send:${NodeCrypto.randomUUID()}`),
         text,
-        attachments: [],
+        attachments: [...attachments],
         createdBy: "user",
         creationSource: "mcp",
         dispatchMode: { type: "start_immediately" },
@@ -950,7 +1067,7 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
               threadId: typedThreadId,
               messageId: MessageIdSchema.make(`message:muse:switch:${NodeCrypto.randomUUID()}`),
               text: message,
-              attachments: [],
+              attachments: [...(input.attachments ?? [])],
               createdBy: "user",
               creationSource: "mcp",
               modelSelection,
@@ -1016,6 +1133,44 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       };
       return result;
     },
+    storeAttachments: async (files) => {
+      if (deps.storeAttachment === undefined) {
+        throw new MuseGatewayError(
+          "attachmentStoreFailed",
+          "Attachment storage is not configured for this controller.",
+          undefined,
+          501,
+        );
+      }
+      const stored: Array<ChatAttachment> = [];
+      try {
+        for (const file of files) {
+          stored.push(await deps.runEffect(deps.storeAttachment(file)));
+        }
+        return stored;
+      } catch (cause) {
+        if (deps.discardAttachment !== undefined) {
+          for (const attachment of stored) {
+            await deps
+              .runEffect(deps.discardAttachment(String(attachment.id)))
+              .catch(() => undefined);
+          }
+        }
+        if (cause instanceof MuseGatewayError) throw cause;
+        throw new MuseGatewayError("attachmentStoreFailed", errorText(cause), undefined, 502);
+      }
+    },
+    discardAttachment: async (attachmentId) => {
+      if (deps.discardAttachment === undefined) {
+        throw new MuseGatewayError(
+          "attachmentStoreFailed",
+          "Attachment storage is not configured for this controller.",
+          undefined,
+          501,
+        );
+      }
+      await deps.runEffect(deps.discardAttachment(attachmentId));
+    },
     interrupt: async (threadId) => {
       const typedThreadId = ThreadIdSchema.make(threadId);
       const projection = await deps.runEffect(deps.getThreadProjection(typedThreadId));
@@ -1050,6 +1205,28 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
         if (cause instanceof MuseGatewayError) throw cause;
         throw new MuseGatewayError("interruptFailed", errorText(cause), undefined, 502);
       }
+    },
+    getUpdateStatus: async () => {
+      if (deps.getUpdateStatus === undefined) {
+        throw new MuseGatewayError(
+          "updateUnavailable",
+          "This T3 Code host cannot report desktop app updates.",
+          "Run T3 Code from the desktop app on this machine to enable updates.",
+          409,
+        );
+      }
+      return await deps.runEffect(deps.getUpdateStatus());
+    },
+    restartUpdate: async () => {
+      if (deps.restartUpdate === undefined) {
+        throw new MuseGatewayError(
+          "updateUnavailable",
+          "This T3 Code host cannot restart to update.",
+          "Run T3 Code from the desktop app on this machine to enable updates.",
+          409,
+        );
+      }
+      return await deps.runEffect(deps.restartUpdate());
     },
   };
 }
@@ -1680,7 +1857,7 @@ function createMuseHttpHandler(deps: MuseHttpTransportDeps): NodeHttp.RequestLis
         }
         const body = await readRequestBody(
           request,
-          MUSE_MAX_BODY_BYTES,
+          museMaxBodyBytes(path),
           deps.bodyReadTimeoutMs ?? MUSE_BODY_READ_TIMEOUT_MS,
         );
         if (!body.ok) {
@@ -1805,8 +1982,12 @@ export const layer = Layer.effect(
     const config = yield* ServerConfig.ServerConfig;
     const projects = yield* ProjectService.ProjectService;
     const registry = yield* ProviderRegistry.ProviderRegistry;
+    const desktopAppUpdate = yield* DesktopAppUpdate.DesktopAppUpdate;
     const launches = yield* ThreadLaunchService.ThreadLaunchService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const idAllocator = yield* IdAllocatorV2;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const documentText = yield* DocumentText.DocumentText;
     // Capture the full service context once so the Promise-based gateway can re-enter it.
     const runEffect = Effect.runPromiseWith(yield* Effect.context<never>());
     const gateway = makeMuseGateway({
@@ -1836,14 +2017,67 @@ export const layer = Layer.effect(
               (cause) => new MuseGatewayError("capabilitiesFailed", errorText(cause)),
             ),
           ),
-      launch: (input) =>
-        launches
-          .launch(input)
-          .pipe(
-            Effect.mapError(
-              (cause) => new MuseGatewayError("launchFailed", errorText(cause), undefined, 502),
-            ),
+      launch: Effect.fn("MuseGateway.launch")(function* (input: ThreadLaunchInput) {
+        const hasPendingAttachments =
+          input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload) ??
+          false;
+        if (!hasPendingAttachments) {
+          return yield* launches
+            .launch(input)
+            .pipe(
+              Effect.mapError((cause) =>
+                cause instanceof MuseGatewayError
+                  ? cause
+                  : new MuseGatewayError("launchFailed", errorText(cause), undefined, 502),
+              ),
+            );
+        }
+        const threadId =
+          input.threadId ??
+          (yield* idAllocator.allocate
+            .thread({ projectId: input.projectId })
+            .pipe(
+              Effect.mapError(
+                (cause) => new MuseGatewayError("launchFailed", errorText(cause), undefined, 502),
+              ),
+            ));
+        const claimed = yield* AttachmentClaims.claimPendingAttachments({
+          threadId,
+          attachments: input.initialMessage?.attachments ?? [],
+        }).pipe(
+          Effect.provideService(ServerConfig.ServerConfig, config),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(DocumentText.DocumentText, documentText),
+          Effect.mapError(
+            (cause) => new MuseGatewayError("launchFailed", errorText(cause), undefined, 502),
           ),
+        );
+        return yield* launches
+          .launch({
+            ...input,
+            threadId,
+            ...(input.initialMessage === undefined
+              ? {}
+              : {
+                  initialMessage: {
+                    ...input.initialMessage,
+                    attachments: claimed.attachments,
+                  },
+                }),
+          })
+          .pipe(
+            Effect.tapError(() =>
+              AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+              ),
+            ),
+            Effect.mapError((cause) =>
+              cause instanceof MuseGatewayError
+                ? cause
+                : new MuseGatewayError("launchFailed", errorText(cause), undefined, 502),
+            ),
+          );
+      }),
       getThreadProjection: (threadId) =>
         threads
           .getThreadProjection(threadId)
@@ -1852,13 +2086,45 @@ export const layer = Layer.effect(
               (cause) => new MuseGatewayError("readFailed", errorText(cause), undefined, 502),
             ),
           ),
-      dispatch: (command) =>
-        threads.dispatch(command).pipe(
+      dispatch: Effect.fn("MuseGateway.dispatch")(function* (command: OrchestrationV2Command) {
+        if (
+          command.type !== "message.dispatch" ||
+          !command.attachments.some(AttachmentClaims.attachmentIsPendingUpload)
+        ) {
+          return yield* threads.dispatch(command).pipe(
+            Effect.mapError((cause) =>
+              cause instanceof MuseGatewayError
+                ? cause
+                : new MuseGatewayError("sendFailed", errorText(cause), undefined, 502),
+            ),
+            Effect.asVoid,
+          );
+        }
+        const claimed = yield* AttachmentClaims.claimPendingAttachments({
+          threadId: command.threadId,
+          attachments: command.attachments,
+        }).pipe(
+          Effect.provideService(ServerConfig.ServerConfig, config),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(DocumentText.DocumentText, documentText),
           Effect.mapError(
             (cause) => new MuseGatewayError("sendFailed", errorText(cause), undefined, 502),
           ),
+        );
+        return yield* threads.dispatch({ ...command, attachments: claimed.attachments }).pipe(
+          Effect.tapError(() =>
+            AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+            ),
+          ),
+          Effect.mapError((cause) =>
+            cause instanceof MuseGatewayError
+              ? cause
+              : new MuseGatewayError("sendFailed", errorText(cause), undefined, 502),
+          ),
           Effect.asVoid,
-        ),
+        );
+      }),
       interrupt: (input) =>
         threads.interruptThread(input).pipe(
           Effect.mapError(
@@ -1866,12 +2132,89 @@ export const layer = Layer.effect(
           ),
           Effect.asVoid,
         ),
+      getUpdateStatus: () =>
+        desktopAppUpdate.status().pipe(
+          Effect.map((snapshot) =>
+            mapMuseUpdateStatus({
+              available: snapshot.available,
+              state: snapshot.state,
+              fallbackVersion: packageJson.version,
+            }),
+          ),
+        ),
+      restartUpdate: () =>
+        desktopAppUpdate.restart().pipe(
+          Effect.map((result) => ({ accepted: result.accepted })),
+          Effect.mapError(
+            (cause) =>
+              new MuseGatewayError(
+                "updateRestartFailed",
+                errorText(cause),
+                "Check update-status and try again when a new version is available.",
+                409,
+              ),
+          ),
+        ),
+      storeAttachment: Effect.fn("MuseGateway.storeAttachment")(function* (
+        file: MuseAttachmentUploadFile,
+      ) {
+        const attachmentId = createPendingAttachmentId(
+          file.type === "file" ? attachmentFileExtension(file.name) : undefined,
+        );
+        const attachment: ChatAttachment = {
+          type: file.type,
+          id: ChatAttachmentId.make(attachmentId),
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.bytes.byteLength,
+        };
+        const path = resolveAttachmentPath({
+          attachmentsDir: config.attachmentsDir,
+          attachment,
+        });
+        if (path === null) {
+          return yield* Effect.fail(
+            new MuseGatewayError(
+              "attachmentStoreFailed",
+              "Could not resolve a path for the uploaded attachment.",
+              undefined,
+              500,
+            ),
+          );
+        }
+        yield* fileSystem
+          .makeDirectory(NodePath.dirname(path), { recursive: true })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new MuseGatewayError("attachmentStoreFailed", errorText(cause), undefined, 502),
+            ),
+          );
+        yield* fileSystem
+          .writeFile(path, file.bytes)
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new MuseGatewayError("attachmentStoreFailed", errorText(cause), undefined, 502),
+            ),
+          );
+        return attachment;
+      }),
+      discardAttachment: (attachmentId) =>
+        deletePendingAttachment(attachmentId).pipe(
+          Effect.provideService(ServerConfig.ServerConfig, config),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.mapError(
+            (cause) =>
+              new MuseGatewayError("attachmentStoreFailed", errorText(cause), undefined, 502),
+          ),
+        ),
     });
     const runtime = makeMuseControllerCore({ stateDir: config.stateDir, gateway });
     yield* Effect.addFinalizer(() => Effect.promise(() => runtime.shutdown()).pipe(Effect.ignore));
     return MuseController.of(runtime);
   }),
-);
+).pipe(Layer.provide(IdAllocatorLayer));
 
 /** A status shaped like "disabled" for callers that read Muse before the layer is built. */
 export const unavailableService: MuseControllerService = {

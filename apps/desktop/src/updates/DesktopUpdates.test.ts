@@ -337,7 +337,7 @@ describe("DesktopUpdates", () => {
     );
   });
 
-  it.effect("downloads the newest release published since the last check", () => {
+  it.effect("a manual download refreshes the feed for the newest release", () => {
     // electron-updater downloads the release its last checkForUpdates found.
     let published = "1.2.4";
     let lastChecked: string | undefined;
@@ -355,7 +355,8 @@ describe("DesktopUpdates", () => {
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
-        yield* updates.check("poll");
+        // An offer the background queue has not started, as after a cancelled or failed download.
+        harness.emit("update-available", { version: "1.2.4" });
         yield* flushCallbacks;
         assert.equal((yield* updates.getState).availableVersion, "1.2.4");
 
@@ -364,6 +365,48 @@ describe("DesktopUpdates", () => {
         yield* flushCallbacks;
         assert.isTrue(result.completed);
         assert.equal((yield* updates.getState).downloadedVersion, "1.2.5");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("auto-downloads an update found by a manual check", () => {
+    const harness = makeHarness({
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        const result = yield* updates.check("manual");
+        yield* flushCallbacks;
+
+        assert.isTrue(result.checked);
+        assert.equal(harness.downloadCount(), 1);
+        assert.equal((yield* updates.getState).status, "downloaded");
+        assert.equal((yield* updates.getState).downloadedVersion, "1.2.4");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("installs the downloaded update without checking the feed again", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        const checksBeforeInstall = harness.checkCount();
+
+        const result = yield* updates.install;
+
+        assert.isTrue(result.accepted);
+        assert.equal(harness.checkCount(), checksBeforeInstall);
+        assert.equal(harness.quitAndInstalls(), 1);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

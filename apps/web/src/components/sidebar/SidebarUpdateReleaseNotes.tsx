@@ -82,6 +82,11 @@ export function SidebarUpdateReleaseNotes({
             {releasedAt ? `${version} · ${formatReleaseAge(releasedAt, m)}` : version}
           </div>
         ) : null}
+        {state.status === "downloaded" && state.errorContext !== "install" ? (
+          <p className="mt-1 text-xs leading-4 text-muted-foreground">
+            <T>Restart the app from the update button to install it.</T>
+          </p>
+        ) : null}
       </div>
       <div className="min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto px-1 pt-3 pb-1">
         {state.releaseNotes.map((releaseNote, index) => {

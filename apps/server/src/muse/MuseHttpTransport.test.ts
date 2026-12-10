@@ -32,6 +32,8 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
   return {
     capabilities: async () => ({ projects: [], providers: [], commands: [] }),
     listThreads: async () => ({ projects: [], threads: [] }),
+    listWindows: async () => ({ projects: [], windows: [], currentWindowId: null }),
+    currentWindow: async () => null,
     listActivity: async () => ({ entries: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => progress,
@@ -51,6 +53,27 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
       runCount: 0,
     }),
     interrupt: async () => undefined,
+    getUpdateStatus: async () => ({
+      supported: true,
+      currentVersion: "1.2.3",
+      status: "idle",
+      updateAvailable: false,
+      availableVersion: null,
+      downloadedVersion: null,
+      downloadPercent: null,
+      checkedAt: null,
+      message: null,
+    }),
+    restartUpdate: async () => ({ accepted: true }),
+    storeAttachments: async (files) =>
+      files.map((file, index) => ({
+        type: file.type,
+        id: `pending-test-${index}`,
+        name: file.name,
+        mimeType: file.mimeType,
+        sizeBytes: file.bytes.byteLength,
+      })) as never,
+    discardAttachment: async () => undefined,
     ...overrides,
   };
 }
@@ -219,6 +242,94 @@ describe("Muse raw HTTP transport", () => {
     });
   });
 
+  it("serves signed update status and restart routes", async () => {
+    let restarts = 0;
+    const { origin, audits } = await startServer({
+      gateway: gateway({
+        getUpdateStatus: async () => ({
+          supported: true,
+          currentVersion: "1.2.3",
+          status: "downloading",
+          updateAvailable: true,
+          availableVersion: "1.2.4",
+          downloadedVersion: null,
+          downloadPercent: 37,
+          checkedAt: "2026-12-10T00:00:00.000Z",
+          message: null,
+        }),
+        restartUpdate: async () => {
+          restarts += 1;
+          return { accepted: true };
+        },
+      }),
+    });
+
+    const status = await fetch(origin + "/muse/v1/update", {
+      headers: sign({ method: "GET", path: "/muse/v1/update" }),
+    });
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({
+      currentVersion: "1.2.3",
+      updateAvailable: true,
+      downloadPercent: 37,
+    });
+
+    const restart = await fetch(origin + "/muse/v1/update/restart", {
+      method: "POST",
+      headers: sign({ method: "POST", path: "/muse/v1/update/restart" }),
+    });
+    expect(restart.status).toBe(202);
+    expect(await restart.json()).toEqual({ accepted: true });
+    expect(restarts).toBe(1);
+    expect(
+      audits.some((line) => line.action === "update.restart" && line.result === "accepted"),
+    ).toBe(true);
+  });
+
+  it("lists windows and reads the current window through the private routes", async () => {
+    const window = {
+      threadId: "thread-1",
+      projectId: "project-1",
+      projectTitle: "Project",
+      title: "Window 1",
+      modelSelection: null,
+      runStatus: "running",
+      visible: true,
+      archivedAt: null,
+      deletedAt: null,
+      lastActivityAt: "2026-12-08T00:00:00.000Z",
+      current: true,
+      lastOpenedAt: "2026-12-08T00:00:01.000Z",
+    };
+    const { origin } = await startServer({
+      gateway: gateway({
+        listWindows: async () => ({
+          projects: [{ projectId: "project-1", title: "Project", workspaceRoot: "C:/p" }],
+          windows: [window],
+          currentWindowId: "thread-1",
+        }),
+        currentWindow: async () => window,
+      }),
+    });
+
+    const windows = await fetch(`${origin}/muse/v1/windows`, {
+      headers: sign({ method: "GET", path: "/muse/v1/windows" }),
+    });
+    expect(windows.status).toBe(200);
+    expect(await windows.json()).toMatchObject({
+      currentWindowId: "thread-1",
+      windows: [{ threadId: "thread-1", current: true }],
+    });
+
+    const current = await fetch(`${origin}/muse/v1/windows/current`, {
+      headers: sign({ method: "GET", path: "/muse/v1/windows/current" }),
+    });
+    expect(current.status).toBe(200);
+    expect(await current.json()).toMatchObject({
+      window: { threadId: "thread-1", current: true },
+    });
+  });
+
   it("reports successful and failed call outcomes without request bodies", async () => {
     const finishes: Array<{ readonly status: number; readonly body: unknown }> = [];
     const { origin } = await startServer({ finishes });
@@ -322,6 +433,54 @@ describe("Muse raw HTTP transport", () => {
       run: { status: "queued", ordinal: 2 },
     });
     expect(audits.some((line) => line.action === "thread.switch-model")).toBe(true);
+  });
+
+  it("uploads and discards pending attachments over signed HTTP", async () => {
+    const discarded: Array<string> = [];
+    const { origin, audits } = await startServer({
+      gateway: gateway({
+        storeAttachments: async (files) =>
+          files.map(
+            (file, index) =>
+              ({
+                type: file.type,
+                id: `pending-test-${index}`,
+                name: file.name,
+                mimeType: file.mimeType,
+                sizeBytes: file.bytes.byteLength,
+              }) as never,
+          ),
+        discardAttachment: async (attachmentId) => {
+          discarded.push(attachmentId);
+        },
+      }),
+    });
+    const body = JSON.stringify({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      dataBase64: Buffer.from("hello").toString("base64"),
+    });
+    const upload = await fetch(`${origin}/muse/v1/attachments`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...sign({ method: "POST", path: "/muse/v1/attachments", body }),
+      },
+      body,
+    });
+    expect(upload.status).toBe(201);
+    expect(await upload.json()).toMatchObject({
+      attachments: [{ id: "pending-test-0", name: "notes.txt", sizeBytes: 5 }],
+    });
+    expect(audits.some((line) => line.action === "attachment.upload")).toBe(true);
+
+    const discard = await fetch(`${origin}/muse/v1/attachments/pending-test-0`, {
+      method: "DELETE",
+      headers: sign({ method: "DELETE", path: "/muse/v1/attachments/pending-test-0" }),
+    });
+    expect(discard.status).toBe(200);
+    expect(await discard.json()).toMatchObject({ attachmentId: "pending-test-0", discarded: true });
+    expect(discarded).toEqual(["pending-test-0"]);
   });
 
   it("returns a JSON 408 when a request body stalls", async () => {

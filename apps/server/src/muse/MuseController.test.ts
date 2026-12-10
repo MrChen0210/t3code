@@ -7,7 +7,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import { DateTime } from "effect";
 import {
+  type DesktopUpdateState,
   type OrchestrationProjectShell,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
@@ -21,6 +23,7 @@ import {
   makeMuseControllerCore,
   makeMuseGateway,
   mapCapabilities,
+  mapMuseUpdateStatus,
   mapRecentActivity,
   mapThreadProgress,
   redactAuditLine,
@@ -184,14 +187,69 @@ describe("MuseController pure mapping", () => {
     expect(capabilities.commands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          name: "upload-attachment",
+          method: "POST",
+          path: "/muse/v1/attachments",
+        }),
+        expect.objectContaining({
+          name: "upload-folder",
+          method: "POST",
+          path: "/muse/v1/attachments",
+        }),
+        expect.objectContaining({
           name: "switch-model",
           method: "POST",
           path: "/muse/v1/threads/THREAD/switch-model",
           usage:
-            "switch-model THREAD --provider ID --model MODEL --model-options JSON [--message TEXT]",
+            "switch-model THREAD --provider ID --model MODEL --model-options JSON [--message TEXT] [--attachments JSON]",
         }),
       ]),
     );
+  });
+
+  it("maps desktop update state into the Muse update status", () => {
+    const state = {
+      enabled: true,
+      status: "downloading",
+      channel: "latest",
+      currentVersion: "1.2.3",
+      hostArch: "x64",
+      appArch: "x64",
+      runningUnderArm64Translation: false,
+      availableVersion: "1.2.4",
+      downloadedVersion: null,
+      releaseNotes: [],
+      omittedReleaseCount: 0,
+      downloadPercent: 42,
+      checkedAt: "2026-12-10T00:00:00.000Z",
+      message: null,
+      errorContext: null,
+      canRetry: false,
+    } as DesktopUpdateState;
+    expect(mapMuseUpdateStatus({ available: true, state, fallbackVersion: "1.0.0" })).toEqual({
+      supported: true,
+      currentVersion: "1.2.3",
+      status: "downloading",
+      updateAvailable: true,
+      availableVersion: "1.2.4",
+      downloadedVersion: null,
+      downloadPercent: 42,
+      checkedAt: "2026-12-10T00:00:00.000Z",
+      message: null,
+    });
+    expect(
+      mapMuseUpdateStatus({ available: false, state: null, fallbackVersion: "1.0.0" }),
+    ).toEqual({
+      supported: false,
+      currentVersion: "1.0.0",
+      status: "unavailable",
+      updateAvailable: false,
+      availableVersion: null,
+      downloadedVersion: null,
+      downloadPercent: null,
+      checkedAt: null,
+      message: null,
+    });
   });
 
   it("rejects unknown providers and models with the selectable ones as a hint", () => {
@@ -746,6 +804,119 @@ describe("MuseGateway against fake services", () => {
     expect(result.threads[0]?.archivedAt).not.toBeNull();
   });
 
+  it("lists windows with title, status, visibility and the current window", async () => {
+    const thread = (input: {
+      readonly id: string;
+      readonly title: string;
+      readonly openedAt?: number;
+      readonly lastVisitedAt?: DateTime.Utc | null;
+      readonly archivedAt?: DateTime.Utc | null;
+    }) =>
+      ({
+        id: input.id,
+        projectId: "project-1",
+        title: input.title,
+        modelSelection: null,
+        archivedAt: input.archivedAt ?? null,
+        deletedAt: null,
+        updatedAt: DateTime.makeUnsafe(10_000),
+        lastVisitedAt: input.lastVisitedAt ?? null,
+        ...(input.openedAt === undefined
+          ? {}
+          : { opens: { openedAt: input.openedAt, score: 1, picks: [] } }),
+      }) as unknown as OrchestrationV2AppThread;
+
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () =>
+        Effect.succeed([{ id: "project-1", title: "Project", workspaceRoot: "C:/p" } as never]),
+      listProviders: Effect.succeed([]),
+      listAllThreads: () =>
+        Effect.succeed([
+          {
+            thread: thread({
+              id: "thread-1",
+              title: "First window",
+              openedAt: 1_000,
+              lastVisitedAt: DateTime.makeUnsafe(500_000),
+            }),
+            latestRun: { status: "completed", ordinal: 1 },
+          },
+          {
+            thread: thread({
+              id: "thread-2",
+              title: "Second window",
+              openedAt: 3_000,
+              lastVisitedAt: DateTime.makeUnsafe(2_000),
+            }),
+            latestRun: { status: "running", ordinal: 2 },
+          },
+          {
+            thread: thread({
+              id: "thread-3",
+              title: "Archived window",
+              archivedAt: DateTime.nowUnsafe(),
+            }),
+            latestRun: null,
+          },
+        ]),
+      launch: () => Effect.die("window list test never launches"),
+      getThreadProjection: () => Effect.die("window list test never reads a projection"),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+
+    const result = await gateway.listWindows();
+    expect(result.projects).toEqual([
+      { projectId: "project-1", title: "Project", workspaceRoot: "C:/p" },
+    ]);
+    expect(result.currentWindowId).toBe("thread-2");
+    expect(result.windows.find((window) => window.threadId === "thread-2")).toMatchObject({
+      projectTitle: "Project",
+      title: "Second window",
+      runStatus: "running",
+      visible: true,
+      current: true,
+      lastOpenedAt: DateTime.formatIso(DateTime.makeUnsafe(3_000)),
+    });
+    expect(result.windows.find((window) => window.threadId === "thread-1")?.current).toBe(false);
+    expect(result.windows.find((window) => window.threadId === "thread-3")).toMatchObject({
+      visible: false,
+      current: false,
+    });
+    expect((await gateway.currentWindow())?.threadId).toBe("thread-2");
+  });
+
+  it("falls back to the latest visit when no window reports an open time", async () => {
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed([]),
+      listAllThreads: () =>
+        Effect.succeed([
+          {
+            thread: {
+              id: "thread-1",
+              projectId: "project-1",
+              title: "Visited window",
+              modelSelection: null,
+              archivedAt: null,
+              deletedAt: null,
+              updatedAt: DateTime.makeUnsafe(10_000),
+              lastVisitedAt: DateTime.makeUnsafe(4_000),
+            } as unknown as OrchestrationV2AppThread,
+            latestRun: null,
+          },
+        ]),
+      launch: () => Effect.die("window list test never launches"),
+      getThreadProjection: () => Effect.die("window list test never reads a projection"),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+
+    expect((await gateway.currentWindow())?.threadId).toBe("thread-1");
+  });
+
   it("saves requested model options and passes them to launch", async () => {
     const launched: Array<unknown> = [];
     const gatewayWithOptions = makeMuseGateway({
@@ -961,11 +1132,78 @@ describe("MuseGateway against fake services", () => {
         return Effect.void;
       },
     });
-    await gateway.sendMessage("thread-1", "continue");
+    await gateway.sendMessage("thread-1", "continue", []);
     expect(commands[0]).toMatchObject({ type: "message.dispatch", text: "continue" });
     expect(commands[1]).toMatchObject({ type: "thread.metadata.update" });
     await gateway.interrupt("thread-1");
     expect(interrupts[0]).toMatchObject({ projectId: "project-1", threadId: "thread-1" });
+  });
+
+  it("stores and discards pending attachments and forwards them on send", async () => {
+    const commands: Array<OrchestrationV2Command> = [];
+    const discarded: Array<string> = [];
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed(providers),
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-1") }),
+      getThreadProjection: () =>
+        Effect.succeed({
+          thread: {
+            id: ThreadId.make("thread-1"),
+            projectId: "project-1",
+            title: "Thread 1",
+            archivedAt: null,
+            deletedAt: null,
+            modelSelection: null,
+          },
+          runs: [],
+          runtimeRequests: [],
+          messages: [],
+        } as unknown as OrchestrationV2ThreadProjection),
+      dispatch: (command) => {
+        commands.push(command);
+        return Effect.void;
+      },
+      interrupt: () => Effect.void,
+      storeAttachment: (file) =>
+        Effect.succeed({
+          type: file.type,
+          id: "pending-test-1",
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.bytes.byteLength,
+        } as never),
+      discardAttachment: (attachmentId) =>
+        Effect.sync(() => {
+          discarded.push(attachmentId);
+        }),
+    });
+    const stored = await gateway.storeAttachments([
+      {
+        type: "file",
+        name: "review.txt",
+        mimeType: "text/plain",
+        bytes: new Uint8Array([1, 2, 3]),
+      },
+    ]);
+    expect(stored).toEqual([
+      {
+        type: "file",
+        id: "pending-test-1",
+        name: "review.txt",
+        mimeType: "text/plain",
+        sizeBytes: 3,
+      },
+    ]);
+    await gateway.discardAttachment("pending-test-1");
+    expect(discarded).toEqual(["pending-test-1"]);
+    await gateway.sendMessage("thread-1", "Review this", stored);
+    expect(commands[0]).toMatchObject({
+      type: "message.dispatch",
+      text: "Review this",
+      attachments: stored,
+    });
   });
 
   it("restores a deleted thread before sending", async () => {
@@ -997,7 +1235,7 @@ describe("MuseGateway against fake services", () => {
       interrupt: () => Effect.void,
     });
 
-    await gateway.sendMessage("thread-1", "continue");
+    await gateway.sendMessage("thread-1", "continue", []);
 
     expect(commands.map((command) => command.type)).toEqual([
       "thread.restore",
@@ -1032,7 +1270,7 @@ describe("MuseGateway against fake services", () => {
       interrupt: () => Effect.void,
     });
 
-    await expect(gateway.sendMessage("thread-1", "continue")).rejects.toMatchObject({
+    await expect(gateway.sendMessage("thread-1", "continue", [])).rejects.toMatchObject({
       code: "threadArchived",
       status: 409,
     });
@@ -1464,6 +1702,8 @@ function unusedGateway(): MuseGateway {
   return {
     capabilities: async () => ({ projects: [], providers: [], commands: [] }),
     listThreads: async () => ({ projects: [], threads: [] }),
+    listWindows: async () => ({ projects: [], windows: [], currentWindowId: null }),
+    currentWindow: async () => null,
     listActivity: async () => ({ entries: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => ({
@@ -1495,5 +1735,26 @@ function unusedGateway(): MuseGateway {
       runCount: 0,
     }),
     interrupt: async () => undefined,
+    getUpdateStatus: async () => ({
+      supported: true,
+      currentVersion: "1.2.3",
+      status: "idle",
+      updateAvailable: false,
+      availableVersion: null,
+      downloadedVersion: null,
+      downloadPercent: null,
+      checkedAt: null,
+      message: null,
+    }),
+    restartUpdate: async () => ({ accepted: true }),
+    storeAttachments: async (files) =>
+      files.map((file, index) => ({
+        type: file.type,
+        id: `pending-test-${index}`,
+        name: file.name,
+        mimeType: file.mimeType,
+        sizeBytes: file.bytes.byteLength,
+      })) as never,
+    discardAttachment: async () => undefined,
   };
 }

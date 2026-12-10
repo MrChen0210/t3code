@@ -47,6 +47,16 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 Open **Settings → Providers → Usage providers → Add hub**, choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
 
+## Aggregate quotas and usage
+
+**Usage → Quotas** (`Q` on web/desktop) groups every metered provider by provider, account, and model. It reads three independent sources and labels each figure by its origin:
+
+- **Native provider limits**: the same provider-reported windows as **Usage → Limits**, including Antigravity, Codex/ChatGPT, Claude, Grok Build, Cursor, OpenCode, Pi, and Muse Code. A provider that exposes no quota interface is shown as **Unavailable** with the reason instead of a fabricated number.
+- **Magpie gateway**: the local gateway's public `/v1/magpie/quotas` and `/v1/magpie/usage` endpoints. This adds Magpie-connected suppliers such as CodeArts, 豆包工作, and Antigravity `agy-cli`, including credit amounts, percentages, reset times, and 30-day model usage. T3 Code only calls these loopback endpoints; it never reads Magpie's package or data files.
+- **Local session logs**: the existing transcript scan, shown as a separate source so it is not confused with quota readings.
+
+Used, remaining, and reset time stay in separate columns. When a provider reports only a percentage, the row shows the percentage; when it reports credits or tokens, the row shows the amount and the provider's unit. Stale or deferred readings are marked, and the reason a source cannot be read stays visible. Refresh reads the providers again; the gateway endpoints are read fresh on every visit.
+
 ## Connect an HTTP quota source
 
 Open **Settings → Providers → Usage providers → Add HTTP source** with a GET endpoint (and optional bearer token) returning:

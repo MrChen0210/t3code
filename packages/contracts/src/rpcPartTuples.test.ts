@@ -176,6 +176,7 @@ const expectedTags = [
   "server.getProcessResourceHistory",
   "server.getResourceTelemetryHistory",
   "server.getUsageSummary",
+  "server.getUsageAggregate",
   "server.refreshUsageRates",
   "server.retryResourceTelemetry",
   "server.checkOtlpEndpoint",
@@ -321,15 +322,15 @@ const expectedTags = [
 ] as const;
 
 describe("static RPC part tuples", () => {
-  it("keeps 71/86/74/79 order and exact handler keys", () => {
+  it("keeps 71/86/75/79 order and exact handler keys", () => {
     const parts = [
       WsRpcGroupPart1Rpcs,
       WsRpcGroupPart2Rpcs,
       WsRpcGroupPart3Rpcs,
       WsRpcGroupPart4Rpcs,
     ];
-    expect(parts.map((part) => part.length)).toEqual([71, 86, 74, 79]);
+    expect(parts.map((part) => part.length)).toEqual([71, 86, 75, 79]);
     expect(parts.flat().map((rpc) => rpc._tag)).toEqual([...expectedTags]);
-    expect(new Set(parts.flat().map((rpc) => rpc._tag)).size).toBe(305);
+    expect(new Set(parts.flat().map((rpc) => rpc._tag)).size).toBe(306);
   });
 });

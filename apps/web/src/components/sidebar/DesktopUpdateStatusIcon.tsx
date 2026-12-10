@@ -11,6 +11,7 @@ export type DesktopUpdateStatusIconState =
   | "available"
   | "downloading"
   | "downloaded"
+  | "installing"
   | "everything";
 
 function normalizeDesktopUpdateDownloadPercent(percent: number | null): number {
@@ -119,6 +120,9 @@ export function DesktopUpdateStatusIcon({
     return <DesktopUpdateDownloadingIcon percent={downloadPercent ?? null} />;
   }
   if (status === "downloaded") return <DesktopUpdateDownloadedIcon />;
+  if (status === "installing") {
+    return <RotateCwIcon className="size-4 animate-spin motion-reduce:animate-none" />;
+  }
   if (status === "everything") return <CircleArrowUpIcon className="size-4" />;
 
   return (

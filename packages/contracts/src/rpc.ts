@@ -468,6 +468,7 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { UsageAggregateInput, UsageAggregateReport } from "./usageAggregate.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -738,6 +739,7 @@ export const WS_METHODS = {
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
+  serverGetUsageAggregate: "server.getUsageAggregate",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1534,6 +1536,12 @@ const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
   payload: UsageSummaryInput,
   success: UsageSummary,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetUsageAggregateRpc = Rpc.make(WS_METHODS.serverGetUsageAggregate, {
+  payload: UsageAggregateInput,
+  success: UsageAggregateReport,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates, {
@@ -3076,6 +3084,7 @@ export const WsRpcGroupPart3Rpcs = [
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerGetUsageSummaryRpc,
+  WsServerGetUsageAggregateRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
@@ -3339,6 +3348,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetProcessDiagnosticsRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerGetUsageSummaryRpc,
+  WsServerGetUsageAggregateRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsResumeRpc,
   WsWorkflowsDeleteDefinitionRpc,

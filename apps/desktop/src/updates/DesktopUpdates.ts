@@ -602,7 +602,6 @@ export const make = Effect.gen(function* () {
     reason: string,
     actionReservation: "acquire" | "held" = "acquire",
     allowDowngrade = false,
-    autoDownload = false,
   ) {
     yield* Effect.annotateCurrentSpan({ reason });
     if (yield* Ref.get(desktopState.quitting)) return false;
@@ -610,6 +609,7 @@ export const make = Effect.gen(function* () {
 
     const state = yield* Ref.get(updateStateRef);
     const offeredBeforeCheck = isOffered(state);
+    const offeredVersionBefore = state.availableVersion ?? state.downloadedVersion;
     // A configured updater is disabled only by a channel the managed policy blocks.
     if (state.status === "disabled") return false;
     if (state.status === "downloading") {
@@ -662,12 +662,22 @@ export const make = Effect.gen(function* () {
       );
     });
 
-    const autoDownloadAfterCheck = Effect.gen(function* () {
-      if (offeredBeforeCheck) return;
+    const queueAutoDownloadIfAvailable = Effect.gen(function* () {
       const current = yield* Ref.get(updateStateRef);
-      if (current.status === "available") {
-        yield* Queue.offer(autoDownloadQueue, current);
+      if (current.status !== "available") return;
+      // A release that failed to apply once is not worth downloading again without the user
+      // choosing the retry explicitly.
+      if (current.notAppliedVersion === current.availableVersion) return;
+      // Re-checking the same offer normally changes nothing. A new version or a failed download
+      // still deserves the background download.
+      if (
+        offeredBeforeCheck &&
+        current.errorContext !== "download" &&
+        current.availableVersion === offeredVersionBefore
+      ) {
+        return;
       }
+      yield* Queue.offer(autoDownloadQueue, current);
     });
 
     const checked = yield* actionReservation === "held"
@@ -676,7 +686,12 @@ export const make = Effect.gen(function* () {
           Effect.onInterrupt(() => setState(state)),
           Effect.ensuring(finishUpdateAction("check")),
         );
-    if (checked && autoDownload) yield* autoDownloadAfterCheck;
+    // Finding an update must never leave the user with a manual download step. Queue the
+    // background download for every successful checking path, including a manual Check for
+    // Updates; a failed check must not start one on its own.
+    if (checked && !(yield* Ref.get(lastCheckFailedRef))) {
+      yield* queueAutoDownloadIfAvailable;
+    }
     return checked;
   });
 
@@ -685,7 +700,8 @@ export const make = Effect.gen(function* () {
     yield* logUpdaterWarning(message);
   });
 
-  // Install refreshes before downloading, and a second check could pick a stale, older release.
+  // A manual retry refreshes the feed before downloading; the background queue downloads the
+  // offer from the check that found it.
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
     refresh: boolean,
     minimumVersion?: string,
@@ -699,7 +715,8 @@ export const make = Effect.gen(function* () {
           }
           const activeAction = yield* Ref.get(activeUpdateActionRef);
           if (Option.isSome(activeAction)) {
-            return activeAction.value === "check"
+            // A channel switch finishes right after its check; the queued download can follow it.
+            return activeAction.value === "check" || activeAction.value === "channel"
               ? ("wait-for-check" as const)
               : ("refused" as const);
           }
@@ -1141,38 +1158,10 @@ export const make = Effect.gen(function* () {
       if (expectedVersion !== undefined) {
         installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
       }
-    } else if (
-      // A download can be hours old: a release published since replaces it before restarting.
-      retainsExpectedDownload &&
-      (yield* checkForUpdates(
-        "install",
-        "acquire",
-        retained.channel !== desktopUpdateChannelOf(environment.appVersion),
-      )) &&
-      (yield* Ref.get(updateStateRef)).status === "available"
-    ) {
-      const refreshed = yield* Ref.get(updateStateRef);
-      // electron-updater compares a stale feed with the running build, not the retained download.
-      if (
-        refreshed.availableVersion === null ||
-        compareSemverVersions(refreshed.availableVersion, retainedVersion) <= 0
-      ) {
-        yield* setState(retained);
-      } else {
-        const download = yield* downloadAvailableUpdate(false);
-        if (!download.completed) {
-          return {
-            accepted: download.accepted,
-            completed: false,
-            failed: download.accepted,
-            state: yield* Ref.get(updateStateRef),
-          };
-        }
-        if (expectedVersion !== undefined) {
-          installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
-        }
-      }
     }
+    // Install the verified package the user was offered. Re-checking the feed here used to make
+    // every restart wait on a network round trip (and potentially an in-flight check); a newer
+    // release published since the download is picked up by the normal background check instead.
     const result = yield* installDownloadedUpdate(installVersion);
     return {
       accepted: result.accepted,
@@ -1186,7 +1175,7 @@ export const make = Effect.gen(function* () {
   const pollForUpdates = Effect.fn("desktop.updates.pollForUpdates")(function* (
     poller: DesktopUpdatePollerError["poller"],
   ) {
-    if (!(yield* checkForUpdates(poller, "acquire", false, true))) return;
+    if (!(yield* checkForUpdates(poller))) return;
     if (!(yield* Ref.get(lastCheckFailedRef))) return;
     yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
     if (yield* Ref.get(lastCheckFailedRef)) yield* checkForUpdates(`${poller}-retry`);
