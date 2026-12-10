@@ -1,9 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off - the managed skill library is a filesystem store.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import type {
+  SkillCreateInput,
+  SkillCreateResult,
   SkillLibraryDeleteResult,
   SkillLibraryDetailResult,
   SkillLibraryImportResult,
@@ -402,6 +405,82 @@ export function createSkillLibraryService(baseDir: string) {
       } catch (error) {
         const message = error instanceof Error ? error.message : "技能导入失败";
         return { ok: false, error: message };
+      }
+    },
+    async createFromText(input: SkillCreateInput): Promise<SkillCreateResult> {
+      const name = input.name.trim();
+      const description = input.description.trim();
+      const instructions = input.instructions.trim();
+      if (name.length === 0 || description.length === 0 || instructions.length === 0) {
+        return { ok: false, error: "技能名称、简介和指令内容不能为空" };
+      }
+      if (/[\\/:*?"<>|\u0000-\u001f]/u.test(name)) {
+        return { ok: false, error: "技能名称不能包含路径分隔符或特殊字符" };
+      }
+      const existingView = await readRecords(recordsFile);
+      if (
+        existingView.records.some(
+          (record) => record.name.trim().toLowerCase() === name.toLowerCase(),
+        )
+      ) {
+        return { ok: false, error: `同名技能已存在：${name}` };
+      }
+      const temp = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-skill-create-"));
+      try {
+        const quote = (value: string) =>
+          `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+        const tags = input.tags.map((tag) => tag.trim()).filter(Boolean);
+        const skillMd = [
+          "---",
+          `name: ${quote(name)}`,
+          `description: ${quote(description)}`,
+          `tags: [${tags.map(quote).join(", ")}]`,
+          "---",
+          "",
+          instructions,
+          "",
+        ].join("\n");
+        await NodeFSP.writeFile(NodePath.join(temp, "SKILL.md"), skillMd, "utf8");
+        const scan = await scanSkillFolder(temp);
+        const duplicate = existingView.records.find(
+          (record) => record.contentHash === scan.contentHash,
+        );
+        if (duplicate) return { ok: true, record: duplicate };
+        const id = `skill.${scan.contentHash.slice(0, 16)}`;
+        const finalDir = NodePath.join(libraryRoot, id);
+        const tempDir = `${finalDir}.tmp-${process.pid}`;
+        await NodeFSP.rm(tempDir, { recursive: true, force: true });
+        await NodeFSP.mkdir(NodePath.dirname(finalDir), { recursive: true });
+        await NodeFSP.cp(temp, tempDir, { recursive: true, dereference: false });
+        await NodeFSP.rename(tempDir, finalDir);
+        const record: SkillLibraryRecord = {
+          id,
+          name: scan.name,
+          description: scan.description,
+          tags: [...scan.tags],
+          sourceType: "created",
+          sourcePath: "研伴创建",
+          sourceLabel: "研伴创建",
+          // @effect-diagnostics-next-line globalDate:off - persisted creation timestamp.
+          importedAt: new Date().toISOString(),
+          contentHash: scan.contentHash,
+          skillMdPath: scan.skillMd,
+          libraryPath: NodePath.join(LIBRARY_DIR, id),
+          fileCount: scan.files.length,
+          totalBytes: scan.totalBytes,
+          scriptCount: scan.scriptCount,
+          binaryCount: scan.binaryCount,
+          conflictStatus: "none",
+        };
+        await writeRecords(recordsFile, [...existingView.records, record]);
+        return { ok: true, record };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "创建技能失败",
+        };
+      } finally {
+        await NodeFSP.rm(temp, { recursive: true, force: true }).catch(() => undefined);
       }
     },
   };

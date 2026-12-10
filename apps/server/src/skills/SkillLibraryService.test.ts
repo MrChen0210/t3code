@@ -159,3 +159,33 @@ describe("SkillLibraryService detail and delete", () => {
     expect(detail.error).toContain("越界");
   });
 });
+
+describe("SkillLibraryService createFromText", () => {
+  it("creates a real managed skill from text and rejects a duplicate name", async () => {
+    const base = await temp();
+    const service = createSkillLibraryService(base);
+    const created = await service.createFromText({
+      name: "weekly-report",
+      description: "整理一周工作记录并生成周报草稿",
+      instructions: "读取本周工作记录，按项目分组，输出中文周报。",
+      tags: ["效率", "文档"],
+    });
+    expect(created.ok).toBe(true);
+    expect(created.record?.name).toBe("weekly-report");
+    expect(created.record?.sourceType).toBe("created");
+    expect(created.record?.tags).toEqual(["效率", "文档"]);
+    const listed = await service.list();
+    expect(listed.records).toHaveLength(1);
+    expect(listed.records[0]?.libraryPath).toBe(created.record?.libraryPath);
+
+    const duplicate = await service.createFromText({
+      name: "weekly-report",
+      description: "另一个简介",
+      instructions: "另一段指令",
+      tags: [],
+    });
+    expect(duplicate.ok).toBe(false);
+    expect(duplicate.error).toContain("同名技能");
+    expect((await service.list()).records).toHaveLength(1);
+  });
+});

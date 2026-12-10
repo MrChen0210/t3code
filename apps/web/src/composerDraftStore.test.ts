@@ -752,6 +752,48 @@ describe("composerDraftStore project draft thread mapping", () => {
     }
   });
 
+  it("keeps draft tool and expert selections on the draft and through a failed send", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setDraftThreadContext(draftId, {
+      toolOverrides: {
+        skills: { Playwright: true },
+        mcpServers: { github: true },
+      },
+      expertSelection: { expertId: "builtin.code-review" },
+    });
+
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+      toolOverrides: {
+        skills: { Playwright: true },
+        mcpServers: { github: true },
+      },
+      expertSelection: { expertId: "builtin.code-review" },
+    });
+
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(persisted.draftThreadsByThreadKey[draftId]).toMatchObject({
+      toolOverrides: {
+        skills: { Playwright: true },
+        mcpServers: { github: true },
+      },
+      expertSelection: { expertId: "builtin.code-review" },
+    });
+
+    const sentDraft = useComposerDraftStore.getState().getDraftSession(draftId)!;
+    markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
+    restoreFailedDraftThread(draftId, sentDraft, ThreadId.make("retry-thread"));
+
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+      threadId: "retry-thread",
+      toolOverrides: {
+        skills: { Playwright: true },
+        mcpServers: { github: true },
+      },
+      expertSelection: { expertId: "builtin.code-review" },
+    });
+  });
+
   it("rotates a failed bootstrap thread id without losing its draft", () => {
     const store = useComposerDraftStore.getState();
     const retryThreadId = ThreadId.make("thread-retry");

@@ -304,6 +304,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.expertsDeleteTeam]: "providers",
   [WS_METHODS.skillsLibraryList]: "providers",
   [WS_METHODS.skillsLibraryImport]: "providers",
+  [WS_METHODS.skillsLibraryCreate]: "providers",
   [WS_METHODS.skillsDeploymentTargets]: "providers",
   [WS_METHODS.skillsDeploymentRecords]: "providers",
   [WS_METHODS.skillsDeploy]: "providers",

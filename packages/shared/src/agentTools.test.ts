@@ -10,7 +10,12 @@ import {
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides, isSkillDisabled, withThreadToolOverride } from "./agentTools.ts";
+import {
+  applyThreadToolOverrides,
+  isSkillDisabled,
+  withThreadToolOverride,
+  withThreadToolOverrides,
+} from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -163,6 +168,18 @@ describe("thread tool overrides", () => {
     expect(
       withThreadToolOverride({ skills: { Playwright: false } }, "skills", "playwright", true, true),
     ).toEqual({});
+  });
+});
+
+describe("withThreadToolOverrides", () => {
+  it("folds a batch, matches skill names ignoring case, and clears entries equal to settings", () => {
+    expect(
+      withThreadToolOverrides({ skills: { Playwright: false } }, "skills", [
+        { name: "playwright", on: true, settingsEnabled: true },
+        { name: "grill-me", on: true, settingsEnabled: false },
+      ]),
+    ).toEqual({ skills: { "grill-me": true } });
+    expect(withThreadToolOverrides(undefined, "mcpServers", [])).toBeUndefined();
   });
 });
 

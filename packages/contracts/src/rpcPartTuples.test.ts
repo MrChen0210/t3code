@@ -96,6 +96,7 @@ const expectedTags = [
   "server.expertsDeleteTeam",
   "server.skillsLibraryList",
   "server.skillsLibraryImport",
+  "server.skillsLibraryCreate",
   "server.skillsLibraryDetail",
   "server.skillsLibraryDelete",
   "server.skillsUndeploy",
@@ -321,15 +322,15 @@ const expectedTags = [
 ] as const;
 
 describe("static RPC part tuples", () => {
-  it("keeps 71/85/75/79 order and exact handler keys", () => {
+  it("keeps 71/86/75/79 order and exact handler keys", () => {
     const parts = [
       WsRpcGroupPart1Rpcs,
       WsRpcGroupPart2Rpcs,
       WsRpcGroupPart3Rpcs,
       WsRpcGroupPart4Rpcs,
     ];
-    expect(parts.map((part) => part.length)).toEqual([71, 85, 75, 79]);
+    expect(parts.map((part) => part.length)).toEqual([71, 86, 75, 79]);
     expect(parts.flat().map((rpc) => rpc._tag)).toEqual([...expectedTags]);
-    expect(new Set(parts.flat().map((rpc) => rpc._tag)).size).toBe(305);
+    expect(new Set(parts.flat().map((rpc) => rpc._tag)).size).toBe(306);
   });
 });

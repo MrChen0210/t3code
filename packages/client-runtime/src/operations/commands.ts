@@ -185,6 +185,7 @@ interface StartThreadBootstrap {
     readonly branch: string | null;
     readonly worktreePath: string | null;
     readonly createdAt: string;
+    readonly toolOverrides?: import("@t3tools/contracts").ThreadToolOverrides;
   };
   readonly prepareWorktree?: {
     readonly requireWorktree?: boolean;
@@ -887,6 +888,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,
+      ...(bootstrap?.toolOverrides === undefined ? {} : { toolOverrides: bootstrap.toolOverrides }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

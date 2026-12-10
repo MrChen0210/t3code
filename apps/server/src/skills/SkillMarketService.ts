@@ -90,6 +90,11 @@ function toItem(raw: Record<string, unknown>): SkillMarketItem | undefined {
       ? { installsYesterday: raw.installsYesterday }
       : {}),
     ...(typeof raw.change === "number" ? { change: raw.change } : {}),
+    ...(typeof raw.isOfficial === "boolean" ? { isOfficial: raw.isOfficial } : {}),
+    ...(Array.isArray(raw.weeklyInstalls) &&
+    raw.weeklyInstalls.every((value) => typeof value === "number")
+      ? { weeklyInstalls: raw.weeklyInstalls }
+      : {}),
     installable: /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(source),
   };
 }

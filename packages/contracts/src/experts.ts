@@ -56,6 +56,8 @@ export const ExpertRecentEntry = Schema.Struct({
   id: Schema.String,
   kind: Schema.Literals(["expert", "team"]),
   usedAt: Schema.String,
+  /** How many times this expert or team has been selected; older stores lack it. */
+  count: Schema.optional(Schema.Number),
 });
 export type ExpertRecentEntry = typeof ExpertRecentEntry.Type;
 

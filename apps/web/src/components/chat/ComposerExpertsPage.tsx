@@ -108,14 +108,34 @@ export function ComposerExpertsPage({
   environmentId,
   taskId: _taskId,
   expertState,
+  onApplyRecommendations,
+  availableSkillNames = [],
+  disabledSkillNames = [],
+  availableConnectorNames = [],
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId;
   readonly taskId: string | null;
   readonly expertState: ReturnType<typeof useExpertSelection>;
+  readonly onApplyRecommendations?:
+    | ((selection: ExpertSelection) => Promise<string | null>)
+    | undefined;
+  readonly availableSkillNames?: ReadonlyArray<string> | undefined;
+  readonly disabledSkillNames?: ReadonlyArray<string> | undefined;
+  readonly availableConnectorNames?: ReadonlyArray<string> | undefined;
 }) {
   const gt = useGT();
+  const [applyNotice, setApplyNotice] = useState<string | null>(null);
+  const availableSkillsLower = new Set(availableSkillNames.map((name) => name.toLowerCase()));
+  const disabledSkillsLower = new Set(disabledSkillNames.map((name) => name.toLowerCase()));
+  const availableConnectors = new Set(availableConnectorNames);
+  const skillAvailabilityLabel = (name: string) =>
+    disabledSkillsLower.has(name.toLowerCase())
+      ? "（已停用）"
+      : availableSkillsLower.has(name.toLowerCase())
+        ? ""
+        : "（未导入）";
   const [tab, setTab] = useState<Tab>("experts");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
@@ -360,6 +380,13 @@ export function ComposerExpertsPage({
     </button>
   );
 
+  const applyRecommendations = async () => {
+    if (!draftSelection || !onApplyRecommendations) return;
+    setApplyNotice(null);
+    const notice = await onApplyRecommendations(draftSelection);
+    setApplyNotice(notice);
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-h-[90vh] w-[min(64rem,calc(100vw-2rem))] max-w-none overflow-hidden">
@@ -377,13 +404,40 @@ export function ComposerExpertsPage({
             draftRecommendations.connectorRefs.length > 0) ? (
             <div className="rounded-md border border-border/70 bg-muted/30 px-2.5 py-2 text-xs text-muted-foreground">
               {draftRecommendations.skillRefs.length > 0 ? (
-                <div>推荐技能：{draftRecommendations.skillRefs.join("、")}（需已导入并启用）</div>
+                <div>
+                  <span className="font-medium text-foreground">推荐技能：</span>
+                  {draftRecommendations.skillRefs.map((name) => (
+                    <span key={name} className="mr-2 inline-block">
+                      {name}
+                      {skillAvailabilityLabel(name)}
+                    </span>
+                  ))}
+                </div>
               ) : null}
               {draftRecommendations.connectorRefs.length > 0 ? (
-                <div className="mt-0.5">
-                  推荐连接器：{draftRecommendations.connectorRefs.join("、")}
-                  （选中专家不会自动授权，请在连接器管理中为当前会话显式启用）
+                <div className="mt-1">
+                  <span className="font-medium text-foreground">推荐连接器：</span>
+                  {draftRecommendations.connectorRefs.map((name) => (
+                    <span key={name} className="mr-2 inline-block">
+                      {name}
+                      {availableConnectors.has(name) ? "" : "（未配置）"}
+                    </span>
+                  ))}
                 </div>
+              ) : null}
+              <div className="mt-2 flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => void applyRecommendations()}
+                >
+                  应用推荐
+                </Button>
+                <span>只启用可用的推荐项，推荐不会自动授权</span>
+              </div>
+              {applyNotice !== null ? (
+                <div className="mt-1 text-2xs text-muted-foreground">{applyNotice}</div>
               ) : null}
             </div>
           ) : null}

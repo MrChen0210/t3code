@@ -51,3 +51,61 @@ it("shows the full expert page with four tabs and disabled confirm", async () =>
   }
   await expect.element(page.getByRole("button", { name: "确认" })).toBeDisabled();
 });
+
+it("lists recommendations and only applies them after the explicit action", async () => {
+  const onApplyRecommendations = vi.fn(async () => "已引用 1 个技能");
+  const recommendedCatalog = {
+    experts: [
+      {
+        id: "builtin.research",
+        name: "资料专家",
+        initials: "RE",
+        icon: "research",
+        description: "整理资料。",
+        category: "研究",
+        tags: ["调研"],
+        instructions: "整理资料。",
+        skillRefs: ["pdf"],
+        connectorRefs: ["web-search"],
+        source: "builtin",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    teams: [],
+    recent: [],
+  };
+  const state = {
+    catalog: recommendedCatalog,
+    selection: null,
+    loading: false,
+    error: null,
+    refresh: vi.fn(),
+    select: vi.fn(async () => true),
+    clear: vi.fn(async () => true),
+  } as never;
+  await using _screen = await render(
+    <ComposerExpertsPage
+      open
+      onOpenChange={vi.fn()}
+      environmentId={"env" as never}
+      taskId="task"
+      expertState={state}
+      onApplyRecommendations={onApplyRecommendations}
+      availableSkillNames={["pdf"]}
+      availableConnectorNames={[]}
+    />,
+  );
+  page
+    .getByRole("button", { name: /资料专家/ })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await expect.element(page.getByText("推荐技能：")).toBeVisible();
+  await expect.element(page.getByText(/未配置/)).toBeVisible();
+  expect(onApplyRecommendations).toHaveBeenCalledTimes(0);
+  page
+    .getByRole("button", { name: "应用推荐" })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(onApplyRecommendations).toHaveBeenCalledOnce();
+});

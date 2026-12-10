@@ -49,6 +49,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.expertsUpdateTeam]: AuthProvidersManageScope,
   [WS_METHODS.expertsDeleteTeam]: AuthProvidersManageScope,
   [WS_METHODS.skillsLibraryImport]: AuthProvidersManageScope,
+  [WS_METHODS.skillsLibraryCreate]: AuthProvidersManageScope,
   [WS_METHODS.skillsDeploy]: AuthProvidersManageScope,
   [WS_METHODS.skillsLibraryDetail]: AuthProvidersManageScope,
   [WS_METHODS.skillsLibraryDelete]: AuthProvidersManageScope,

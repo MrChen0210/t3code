@@ -17,12 +17,9 @@ import { useState } from "react";
 import { T, useGT } from "gt-react";
 import { dedupeProviderSkillsByName } from "@t3tools/client-runtime/providerSkills";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import {
-  applyThreadToolOverrides,
-  isSkillDisabled,
-  withThreadToolOverride,
-} from "@t3tools/shared/agentTools";
+import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadToolOverrides } from "./useThreadToolOverrides";
 
 import {
   MenuCheckboxItem,
@@ -72,6 +69,7 @@ export function ComposerSkillsPanel({
   threadId,
   threadOverrides,
   onSetThreadToolOverrides,
+  draftMode = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
@@ -86,6 +84,7 @@ export function ComposerSkillsPanel({
   readonly threadId?: ThreadId | null;
   readonly threadOverrides?: ThreadToolOverrides | undefined;
   readonly onSetThreadToolOverrides?: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
+  readonly draftMode?: boolean | undefined;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
@@ -98,6 +97,12 @@ export function ComposerSkillsPanel({
     | undefined;
   const saveSettings = useAtomCommand(serverEnvironment.updateSettings, {
     reportFailure: false,
+  });
+  const overrideWriter = useThreadToolOverrides({
+    threadId,
+    threadOverrides,
+    draftMode,
+    onSetThreadToolOverrides,
   });
   const resolved = settings ?? DEFAULT_SERVER_SETTINGS;
   const projectOverrides = projectId
@@ -160,16 +165,9 @@ export function ComposerSkillsPanel({
     setNotice(null);
     const enabled = effective(skill);
     const nextEnabled = !enabled;
-    if (threadId && onSetThreadToolOverrides) {
+    if (onSetThreadToolOverrides && (threadId || draftMode)) {
       const settingsEnabled = !isSkillDisabled(projectSettings.disabledSkills, skill.name);
-      const next = withThreadToolOverride(
-        threadOverrides,
-        "skills",
-        skill.name,
-        nextEnabled,
-        settingsEnabled,
-      );
-      const saved = await onSetThreadToolOverrides(next);
+      const saved = await overrideWriter.setOne("skills", skill.name, nextEnabled, settingsEnabled);
       if (!saved) {
         setError(gt`任务技能开关保存失败，请重试`);
         return;
@@ -215,18 +213,11 @@ export function ComposerSkillsPanel({
   };
 
   const clearThreadOverride = async (skill: ServerProviderSkill) => {
-    if (!threadId || !onSetThreadToolOverrides) return;
+    if (!onSetThreadToolOverrides || (!threadId && !draftMode)) return;
     setError(null);
     setNotice(null);
     const settingsEnabled = !isSkillDisabled(projectSettings.disabledSkills, skill.name);
-    const next = withThreadToolOverride(
-      threadOverrides,
-      "skills",
-      skill.name,
-      settingsEnabled,
-      settingsEnabled,
-    );
-    if (!(await onSetThreadToolOverrides(next))) {
+    if (!(await overrideWriter.setOne("skills", skill.name, settingsEnabled, settingsEnabled))) {
       setError(gt`清除任务覆盖失败，请重试`);
     }
   };

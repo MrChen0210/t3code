@@ -63,6 +63,7 @@ export function SkillsInstallPage({
   const [marketQuery, setMarketQuery] = React.useState("");
   const [marketSource, setMarketSource] = React.useState("");
   const [market, setMarket] = React.useState<SkillMarketResult | null>(null);
+  const [marketLimit, setMarketLimit] = React.useState(24);
   const [marketLoading, setMarketLoading] = React.useState(false);
   const [localMode, setLocalMode] = React.useState<LocalMode>("folder");
   const [folderPath, setFolderPath] = React.useState("");
@@ -71,6 +72,8 @@ export function SkillsInstallPage({
   const [gitRef, setGitRef] = React.useState("");
   const [gitSubdir, setGitSubdir] = React.useState("");
   const [preview, setPreview] = React.useState<SkillInstallPreview | null>(null);
+  const [marketPending, setMarketPending] = React.useState<SkillMarketItem | null>(null);
+  const [previewLoading, setPreviewLoading] = React.useState(false);
   const [conflictPolicy, setConflictPolicy] = React.useState<"keep" | "replace" | "rename">("keep");
   const [renameTo, setRenameTo] = React.useState("");
   const [selectedAgents, setSelectedAgents] = React.useState<ReadonlySet<string>>(new Set());
@@ -127,6 +130,37 @@ export function SkillsInstallPage({
     setPreview(result.value.preview);
     setConflictPolicy(result.value.preview.nameConflictRecordId ? "keep" : "keep");
     setRenameTo(result.value.preview.nameConflictName ? `${result.value.preview.name}-2` : "");
+    setSelectedAgents(new Set());
+  };
+
+  const beginMarketInstall = async (item: SkillMarketItem) => {
+    setMarketPending(item);
+    setPreview(null);
+    setPreviewLoading(true);
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const result = await scanSource({
+      environmentId,
+      input: {
+        source: { kind: "market", source: item.source, skillId: item.skillId, name: item.name },
+      },
+    });
+    setBusy(false);
+    setPreviewLoading(false);
+    if (result._tag === "Failure") {
+      setError("扫描技能失败");
+      return;
+    }
+    if (!result.value.ok || !result.value.preview) {
+      setError(result.value.error ?? "扫描技能失败");
+      return;
+    }
+    setPreview(result.value.preview);
+    setConflictPolicy(result.value.preview.nameConflictRecordId ? "keep" : "keep");
+    setRenameTo(
+      result.value.preview.nameConflictName ? `${result.value.preview.nameConflictName}-2` : "",
+    );
     setSelectedAgents(new Set());
   };
 
@@ -304,7 +338,7 @@ export function SkillsInstallPage({
             <p className="py-10 text-center text-sm text-muted-foreground">没有匹配的技能</p>
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {(market?.view?.items ?? []).map((item: SkillMarketItem) => (
+            {(market?.view?.items ?? []).slice(0, marketLimit).map((item: SkillMarketItem) => (
               <div
                 key={item.id}
                 className="flex min-h-36 flex-col rounded-lg border border-border bg-card p-3"
@@ -329,21 +363,26 @@ export function SkillsInstallPage({
                     type="button"
                     size="sm"
                     disabled={!item.installable || busy || marketInstalled(item)}
-                    onClick={() =>
-                      void scan({
-                        kind: "market",
-                        source: item.source,
-                        skillId: item.skillId,
-                        name: item.name,
-                      })
-                    }
+                    onClick={() => void beginMarketInstall(item)}
                   >
-                    安装
+                    {busy ? "准备中…" : "安装"}
                   </Button>
                 </div>
               </div>
             ))}
           </div>
+          {!marketLoading && (market?.view?.items.length ?? 0) > marketLimit ? (
+            <div className="flex justify-center pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setMarketLimit((current) => current + 24)}
+              >
+                显示更多技能
+              </Button>
+            </div>
+          ) : null}
           {market?.view?.limitations?.length ? (
             <p className="mt-3 text-2xs text-muted-foreground">
               {market.view.limitations.join("；")}
@@ -462,133 +501,171 @@ export function SkillsInstallPage({
         </div>
       ) : null}
 
-      {preview !== null ? (
+      {preview !== null || marketPending !== null ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
           role="dialog"
           aria-modal="true"
         >
           <div className="max-h-[85vh] w-[min(52rem,92vw)] overflow-y-auto rounded-xl border border-border bg-popover p-5 shadow-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-semibold">{preview.name}</h3>
-                <p className="mt-1 text-sm text-muted-foreground">{preview.description}</p>
+            {previewLoading ? (
+              <div className="flex min-h-44 flex-col items-center justify-center gap-3">
+                <span className="size-7 animate-spin rounded-full border-2 border-muted border-t-primary" />
+                <h3 className="text-lg font-semibold">正在准备安装</h3>
+                <p className="text-sm text-muted-foreground">
+                  正在获取「{marketPending?.name ?? "技能"}」的文件并校验内容，请稍候…
+                </p>
+                <p className="text-2xs text-muted-foreground/70">
+                  大型仓库可能需要几十秒，请勿关闭窗口
+                </p>
               </div>
-              <Badge variant={preview.duplicate ? "success" : "outline"}>
-                {preview.duplicate ? "已安装" : "待安装"}
-              </Badge>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-              <div className="rounded-md bg-muted/40 p-2">
-                文件 <strong>{preview.fileCount}</strong>
-              </div>
-              <div className="rounded-md bg-muted/40 p-2">
-                大小 <strong>{Math.ceil(preview.totalBytes / 1024)} KB</strong>
-              </div>
-              <div className="rounded-md bg-muted/40 p-2">
-                脚本 <strong>{preview.scriptCount}</strong>
-              </div>
-              <div className="rounded-md bg-muted/40 p-2">
-                二进制 <strong>{preview.binaryCount}</strong>
-              </div>
-            </div>
-            {preview.warnings.length > 0 ? (
-              <ul className="mt-3 space-y-1 rounded-md border border-warning/30 bg-warning/10 p-2 text-xs">
-                {preview.warnings.map((warning) => (
-                  <li key={warning}>⚠ {warning}</li>
-                ))}
-              </ul>
-            ) : null}
-            <details className="mt-3 text-xs">
-              <summary className="cursor-pointer text-muted-foreground">
-                文件清单（{preview.fileCount}）
-              </summary>
-              <ul className="mt-1 max-h-40 overflow-y-auto rounded bg-muted/30 p-2 font-mono">
-                {preview.files.slice(0, 200).map((file) => (
-                  <li key={file.relativePath}>
-                    {file.relativePath} · {file.size} B · {file.kind}
-                  </li>
-                ))}
-              </ul>
-            </details>
-            {preview.nameConflictRecordId ? (
-              <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-2 text-xs">
-                <p>已存在同名技能「{preview.nameConflictName}」，内容不同。请选择处理方式：</p>
-                <div className="mt-2 flex flex-wrap gap-3">
-                  {(["keep", "replace", "rename"] as const).map((policy) => (
-                    <label key={policy} className="flex items-center gap-1">
-                      <input
-                        type="radio"
-                        checked={conflictPolicy === policy}
-                        onChange={() => setConflictPolicy(policy)}
-                      />
-                      {policy === "keep"
-                        ? "保留现有（取消）"
-                        : policy === "replace"
-                          ? "替换现有"
-                          : "改名导入"}
-                    </label>
-                  ))}
+            ) : preview !== null ? (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">{preview.name}</h3>
+                    <p className="mt-1 text-sm text-muted-foreground">{preview.description}</p>
+                  </div>
+                  <Badge variant={preview.duplicate ? "success" : "outline"}>
+                    {preview.duplicate ? "已安装" : "待安装"}
+                  </Badge>
                 </div>
-                {conflictPolicy === "rename" ? (
-                  <input
-                    className="mt-2 h-8 w-full rounded border border-border bg-background px-2 text-sm"
-                    value={renameTo}
-                    onChange={(event) => setRenameTo(event.target.value)}
-                    placeholder="新名称"
-                  />
+                <div className="mt-4 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                  <div className="rounded-md bg-muted/40 p-2">
+                    文件 <strong>{preview.fileCount}</strong>
+                  </div>
+                  <div className="rounded-md bg-muted/40 p-2">
+                    大小 <strong>{Math.ceil(preview.totalBytes / 1024)} KB</strong>
+                  </div>
+                  <div className="rounded-md bg-muted/40 p-2">
+                    脚本 <strong>{preview.scriptCount}</strong>
+                  </div>
+                  <div className="rounded-md bg-muted/40 p-2">
+                    二进制 <strong>{preview.binaryCount}</strong>
+                  </div>
+                </div>
+                {preview.warnings.length > 0 ? (
+                  <ul className="mt-3 space-y-1 rounded-md border border-warning/30 bg-warning/10 p-2 text-xs">
+                    {preview.warnings.map((warning) => (
+                      <li key={warning}>⚠ {warning}</li>
+                    ))}
+                  </ul>
                 ) : null}
-              </div>
-            ) : null}
-            <div className="mt-3">
-              <p className="text-xs font-medium">分配给 Agent（默认不分配）</p>
-              <div className="mt-1 flex flex-wrap gap-3">
-                {agents.map((agent) => {
-                  const target = chooseAgentTarget(agent, projectId);
-                  return (
-                    <label
-                      key={agent.provider}
-                      className={`flex items-center gap-1 text-xs ${target ? "" : "text-muted-foreground"}`}
-                    >
+                <details className="mt-3 text-xs">
+                  <summary className="cursor-pointer text-muted-foreground">
+                    文件清单（{preview.fileCount}）
+                  </summary>
+                  <ul className="mt-1 max-h-40 overflow-y-auto rounded bg-muted/30 p-2 font-mono">
+                    {preview.files.slice(0, 200).map((file) => (
+                      <li key={file.relativePath}>
+                        {file.relativePath} · {file.size} B · {file.kind}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+                {preview.nameConflictRecordId ? (
+                  <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-2 text-xs">
+                    <p>已存在同名技能「{preview.nameConflictName}」，内容不同。请选择处理方式：</p>
+                    <div className="mt-2 flex flex-wrap gap-3">
+                      {(["keep", "replace", "rename"] as const).map((policy) => (
+                        <label key={policy} className="flex items-center gap-1">
+                          <input
+                            type="radio"
+                            checked={conflictPolicy === policy}
+                            onChange={() => setConflictPolicy(policy)}
+                          />
+                          {policy === "keep"
+                            ? "保留现有（取消）"
+                            : policy === "replace"
+                              ? "替换现有"
+                              : "改名导入"}
+                        </label>
+                      ))}
+                    </div>
+                    {conflictPolicy === "rename" ? (
                       <input
-                        type="checkbox"
-                        disabled={!target}
-                        checked={selectedAgents.has(agent.provider)}
-                        onChange={(event) => {
-                          const next = new Set(selectedAgents);
-                          if (event.target.checked) next.add(agent.provider);
-                          else next.delete(agent.provider);
-                          setSelectedAgents(next);
-                        }}
+                        className="mt-2 h-8 w-full rounded border border-border bg-background px-2 text-sm"
+                        value={renameTo}
+                        onChange={(event) => setRenameTo(event.target.value)}
+                        placeholder="新名称"
                       />
-                      {agent.name}
-                      {target ? "" : "（无可用目标）"}
+                    ) : null}
+                  </div>
+                ) : null}
+                <div className="mt-3">
+                  <p className="text-xs font-medium">分配给 Agent（默认安装到研伴）</p>
+                  <div className="mt-1 flex flex-wrap gap-3">
+                    <label className="flex items-center gap-1 text-xs">
+                      <input type="checkbox" checked disabled aria-label="研伴" />
+                      研伴
+                      <span className="text-muted-foreground">（技能库）</span>
                     </label>
-                  );
-                })}
+                    {agents.map((agent) => {
+                      const target = chooseAgentTarget(agent, projectId);
+                      return (
+                        <label
+                          key={agent.provider}
+                          className={`flex items-center gap-1 text-xs ${target ? "" : "text-muted-foreground"}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!target}
+                            checked={selectedAgents.has(agent.provider)}
+                            onChange={(event) => {
+                              const next = new Set(selectedAgents);
+                              if (event.target.checked) next.add(agent.provider);
+                              else next.delete(agent.provider);
+                              setSelectedAgents(next);
+                            }}
+                          />
+                          {agent.name}
+                          {target ? "" : "（无可用目标）"}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setPreview(null);
+                      setMarketPending(null);
+                      setPreviewLoading(false);
+                    }}
+                    disabled={busy}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => void install()}
+                    disabled={
+                      busy ||
+                      preview.duplicate ||
+                      (preview.nameConflictRecordId !== undefined && conflictPolicy === "keep")
+                    }
+                  >
+                    {busy ? "安装中…" : preview.duplicate ? "已安装" : "确认安装"}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <div className="flex min-h-44 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+                <p role="alert">{error ?? "无法准备安装，请重试。"}</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (marketPending !== null) void beginMarketInstall(marketPending);
+                  }}
+                >
+                  重试
+                </Button>
               </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setPreview(null)}
-                disabled={busy}
-              >
-                取消
-              </Button>
-              <Button
-                type="button"
-                onClick={() => void install()}
-                disabled={
-                  busy ||
-                  preview.duplicate ||
-                  (preview.nameConflictRecordId !== undefined && conflictPolicy === "keep")
-                }
-              >
-                {busy ? "安装中…" : preview.duplicate ? "已安装" : "确认安装"}
-              </Button>
-            </div>
+            )}
           </div>
         </div>
       ) : null}
