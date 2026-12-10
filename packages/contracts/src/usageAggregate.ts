@@ -34,6 +34,16 @@ export type UsageAggregateReason = typeof UsageAggregateReason.Type;
 export const UsageAggregateAccountSource = Schema.Literals(["native", "magpie"]);
 export type UsageAggregateAccountSource = typeof UsageAggregateAccountSource.Type;
 
+export const UsageAggregateWindowKind = Schema.Literals(["session", "weekly", "monthly", "other"]);
+export type UsageAggregateWindowKind = typeof UsageAggregateWindowKind.Type;
+
+/** Where a provider's own usage page lives when it exposes no queryable quota API. */
+export const UsageAggregateExternalUsage = Schema.Struct({
+  label: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+});
+export type UsageAggregateExternalUsage = typeof UsageAggregateExternalUsage.Type;
+
 /**
  * Used and remaining stay separate because providers meter them differently: some report a
  * percentage, some report credits, tokens, or requests. `display` preserves the provider's own
@@ -43,6 +53,7 @@ export const UsageAggregateWindow = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   source: UsageAggregateAccountSource,
+  kind: Schema.optional(UsageAggregateWindowKind),
   usedPercent: Schema.optional(Schema.Number),
   remainingPercent: Schema.optional(Schema.Number),
   usedAmount: Schema.optional(Schema.Number),
@@ -51,6 +62,15 @@ export const UsageAggregateWindow = Schema.Struct({
   unit: Schema.optional(TrimmedNonEmptyString),
   display: Schema.optional(TrimmedNonEmptyString),
   resetsAt: Schema.optional(Schema.String),
+  /** When this window is projected to run dry, from the gateway's own burn-rate estimate. */
+  runsOutAt: Schema.optional(Schema.String),
+  /** A named pool such as Gemini or Claude & GPT that meters this window separately. */
+  pool: Schema.optional(TrimmedNonEmptyString),
+  /** Tokens and cost held by this window, when the source reports them. */
+  periodTokens: Schema.optional(Schema.Number),
+  periodCostUsd: Schema.optional(Schema.Number),
+  periodCalls: Schema.optional(Schema.Number),
+  periodPriced: Schema.optional(Schema.Boolean),
   note: Schema.optional(UsageAggregateReason),
   /** A component pack or a child bucket that explains the main window. */
   secondary: Schema.optional(Schema.Boolean),
@@ -61,9 +81,17 @@ export const UsageAggregateAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   source: UsageAggregateAccountSource,
+  /** A source name when several interfaces report the same provider. */
+  sourceLabel: Schema.optional(TrimmedNonEmptyString),
+  /** The provider's own plan kind, such as subscription or API credits. */
+  kind: Schema.optional(TrimmedNonEmptyString),
   account: Schema.optional(TrimmedNonEmptyString),
   plan: Schema.optional(TrimmedNonEmptyString),
   checkedAt: Schema.optional(Schema.String),
+  lastServedAt: Schema.optional(Schema.String),
+  /** The subscription's paid-through date, when the gateway reports one. */
+  subscriptionUntil: Schema.optional(Schema.String),
+  externalUsage: Schema.optional(UsageAggregateExternalUsage),
   reason: Schema.optional(UsageAggregateReason),
   detail: Schema.optional(Schema.String),
   windows: Schema.Array(UsageAggregateWindow),

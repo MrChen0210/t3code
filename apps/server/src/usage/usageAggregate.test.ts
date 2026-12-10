@@ -160,12 +160,10 @@ it("folds Magpie supplier aliases into one provider group and reports gateway fa
   });
 
   expect(report.providers.map((provider) => provider.key)).toEqual(["antigravity", "doubao"]);
-  expect(report.providers.find((provider) => provider.key === "antigravity")?.quotaStatus).toBe(
-    "partial",
-  );
-  expect(report.providers.find((provider) => provider.key === "antigravity")?.quotaReason).toBe(
-    "readDeferred",
-  );
+  const antigravity = report.providers.find((provider) => provider.key === "antigravity");
+  expect(antigravity?.quotaStatus).toBe("ok");
+  expect(antigravity?.quotaReason).toBeUndefined();
+  expect(antigravity?.accounts[0]?.reason).toBe("readDeferred");
   expect(report.sources.find((source) => source.id === "magpie")).toMatchObject({
     status: "unavailable",
     reason: "gatewayUnreachable",
@@ -188,4 +186,77 @@ it("names a provider without any quota source instead of inventing numbers", () 
     status: "unavailable",
     reason: "noQuotaSource",
   });
+});
+
+it("groups Magpie imports by supplier and folds app usage sources into the same report", () => {
+  const report = buildUsageAggregateReport({
+    readAt: READ_AT,
+    providers: [
+      nativeProvider({
+        instanceId: "magpie-codearts",
+        displayName: "CodeArts (Magpie)",
+        driver: "codex",
+      }),
+      nativeProvider({
+        instanceId: "codex-managed",
+        displayName: "ChatGPT",
+        driver: "codex",
+        limits: {
+          checkedAt: READ_AT,
+          windows: [],
+          unavailable: { reason: "unsupported", message: "use the provider page" },
+          externalUsage: { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" },
+        },
+      }),
+    ],
+    magpie: magpie({
+      quotas: [
+        {
+          provider: "codearts",
+          name: "CodeArts",
+          deferred: false,
+          readFailed: false,
+          windows: [{ name: "Weekly", usedPercent: 20, remainingPercent: 80 }],
+        },
+      ],
+    }),
+    usageLimitSources: [
+      {
+        id: "hub" as never,
+        kind: "cliproxy",
+        label: "Local hub",
+        checkedAt: READ_AT,
+        accounts: [
+          {
+            id: "claude-account",
+            driver: "claudeAgent" as never,
+            email: "user@example.com",
+            plan: "Max",
+            usageLimits: {
+              checkedAt: READ_AT,
+              windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 25 }],
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  const codearts = report.providers.find((provider) => provider.key === "codearts");
+  expect(codearts?.accounts).toHaveLength(2);
+  expect(codearts?.accounts.some((account) => account.source === "magpie")).toBe(true);
+
+  const codex = report.providers.find((provider) => provider.key === "codex");
+  expect(codex?.accounts).toHaveLength(1);
+  expect(codex?.accounts[0]?.externalUsage?.url).toBe("https://chatgpt.com/#settings/Usage");
+
+  const claude = report.providers.find((provider) => provider.key === "claude");
+  expect(claude?.accounts[0]).toMatchObject({
+    label: "user@example.com",
+    source: "native",
+    sourceLabel: "Local hub",
+    plan: "Max",
+  });
+  expect(claude?.accounts[0]?.windows[0]?.remainingPercent).toBe(75);
+  expect(report.sources.find((source) => source.id === "native")?.status).toBe("partial");
 });
