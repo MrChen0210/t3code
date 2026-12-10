@@ -22,6 +22,7 @@ import {
   resolveExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "../../browser/browserTargetResolver";
+import { useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
@@ -70,6 +71,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const gt = useGT();
   const servers = useThreadDiscoveredPorts(props);
   const canOpen = useEnvironmentScope(props.environmentId, AuthPreviewOperateScope);
+  const browserLinkTarget = useClientSettings((settings) => settings.browserLinkTarget);
   const canStop = useAtomValue(
     previewEnvironment.stopLocalServer.permissionAtom(props.environmentId),
   );
@@ -105,42 +107,51 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     );
   };
 
+  const openInSystemBrowser = async (server: DiscoveredLocalServer) => {
+    // This machine's browser reaches another environment's loopback only through a forward.
+    // Starting a forward runs the probe; only a confirmed local environment opens directly.
+    const forwarding = forwardable && locality !== "local";
+    const url = forwarding
+      ? await forwardPort(props.environmentId, server.port).then(
+          (forward) => forwardedUrl(forward, server.url),
+          (error: unknown) => {
+            reportFailure(gt`Could not forward port ${{ port: server.port }}`, error);
+            return null;
+          },
+        )
+      : resolveExternalServerUrl(props.environmentId, server.url);
+    if (url === null) return;
+    // Without a forward, a remote environment's localhost would open this machine's instead.
+    if (
+      !forwarding &&
+      locality !== "local" &&
+      tunnelsEnvironmentLoopback(environment?.entry.target) &&
+      isLoopbackHost(new URL(url).hostname)
+    ) {
+      reportFailure(
+        gt`Unable to open in browser`,
+        new Error(
+          gt`localhost:${{ port: server.port }} runs on another machine, and port forwarding isn't available for it right now.`,
+        ),
+      );
+      return;
+    }
+    await readLocalApi()
+      ?.shell.openExternal(url)
+      .catch((error: unknown) => reportFailure(gt`Unable to open in browser`, error));
+  };
+
   const open = async (server: DiscoveredLocalServer, event: MouseEvent<HTMLElement>) => {
     if (event.button > 1) return;
-    // Like links: modified and middle clicks go to the system browser.
+    // Like links: modified and middle clicks always go to the system browser.
     if (event.metaKey || event.ctrlKey || event.button === 1) {
       event.preventDefault();
-      // This machine's browser reaches another environment's loopback only through a forward.
-      // Starting a forward runs the probe; only a confirmed local environment opens directly.
-      const forwarding = forwardable && locality !== "local";
-      const url = forwarding
-        ? await forwardPort(props.environmentId, server.port).then(
-            (forward) => forwardedUrl(forward, server.url),
-            (error: unknown) => {
-              reportFailure(gt`Could not forward port ${{ port: server.port }}`, error);
-              return null;
-            },
-          )
-        : resolveExternalServerUrl(props.environmentId, server.url);
-      if (url === null) return;
-      // Without a forward, a remote environment's localhost would open this machine's instead.
-      if (
-        !forwarding &&
-        locality !== "local" &&
-        tunnelsEnvironmentLoopback(environment?.entry.target) &&
-        isLoopbackHost(new URL(url).hostname)
-      ) {
-        reportFailure(
-          gt`Unable to open in browser`,
-          new Error(
-            gt`localhost:${{ port: server.port }} runs on another machine, and port forwarding isn't available for it right now.`,
-          ),
-        );
-        return;
-      }
-      await readLocalApi()
-        ?.shell.openExternal(url)
-        .catch((error: unknown) => reportFailure(gt`Unable to open in browser`, error));
+      await openInSystemBrowser(server);
+      return;
+    }
+    // The built-in browser is opt-in; the default target follows the saved preference.
+    if (browserLinkTarget !== "app" || !canOpen) {
+      await openInSystemBrowser(server);
       return;
     }
     const result = await openDiscoveredPort({ threadRef, port: server, openPreview });
@@ -201,7 +212,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                       variant="ghost"
                       part="row"
                       multiline
-                      disabled={!canOpen}
                       onClick={(event) => void open(server, event)}
                       onAuxClick={(event) => void open(server, event)}
                     />
@@ -238,9 +248,13 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                   </span>
                 </TooltipTrigger>
                 <TooltipPopup side="left">
-                  <T>
-                    Open in the browser panel. <Var>{externalClickLabel}</Var> for your browser.
-                  </T>
+                  {browserLinkTarget === "app" && canOpen ? (
+                    <T>
+                      Open in the browser panel. <Var>{externalClickLabel}</Var> for your browser.
+                    </T>
+                  ) : (
+                    <T>Open in browser</T>
+                  )}
                 </TooltipPopup>
               </Tooltip>
               {actionCount > 0 ? (

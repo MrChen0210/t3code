@@ -32,6 +32,7 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { openUrlInPreview } from "../../browser/openFileInPreview";
+import { useOpenInSystemBrowser } from "../../browser/useOpenInSystemBrowser";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -52,6 +53,7 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useClientSettings } from "~/hooks/useSettings";
 import { previewEnvironment } from "../../state/preview";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -108,6 +110,8 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     setThreadError,
   } = input;
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const browserLinkTarget = useClientSettings((settings) => settings.browserLinkTarget);
+  const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
 
   const hasTerminalWriteAccess = () =>
     readEnvironmentScope(environmentId, AuthTerminalOperateScope);
@@ -298,25 +302,37 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       }
       return;
     }
-    if (
-      script.autoOpenPreview &&
-      script.previewUrl &&
-      isPreviewAvailableFor(activeThreadRef.environmentId)
-    ) {
-      const previewResult = await openUrlInPreview({
-        threadRef: activeThreadRef,
-        url: resolveDiscoveredServerUrl(activeThreadRef.environmentId, script.previewUrl),
-        openPreview,
-      });
-      if (previewResult._tag === "Failure" && !isAtomCommandInterrupted(previewResult)) {
-        const error = squashAtomCommandFailure(previewResult);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("Could not open preview")),
-            description: thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
-          }),
-        );
+    if (script.autoOpenPreview && script.previewUrl) {
+      const previewUrl = resolveDiscoveredServerUrl(
+        activeThreadRef.environmentId,
+        script.previewUrl,
+      );
+      if (browserLinkTarget === "app" && isPreviewAvailableFor(activeThreadRef.environmentId)) {
+        const previewResult = await openUrlInPreview({
+          threadRef: activeThreadRef,
+          url: previewUrl,
+          openPreview,
+        });
+        if (previewResult._tag === "Failure" && !isAtomCommandInterrupted(previewResult)) {
+          const error = squashAtomCommandFailure(previewResult);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: m(msg("Could not open preview")),
+              description: thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
+            }),
+          );
+        }
+      } else {
+        void openInSystemBrowser(previewUrl).catch((error: unknown) => {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: m(msg("Unable to open browser")),
+              description: thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
+            }),
+          );
+        });
       }
     }
   };

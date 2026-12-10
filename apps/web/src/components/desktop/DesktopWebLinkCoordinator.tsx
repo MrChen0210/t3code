@@ -20,6 +20,7 @@ import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { connectPairing } from "../../connection/onboarding";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+import { ensureLocalApi } from "../../localApi";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useScratchProject } from "../../hooks/useScratchProject";
@@ -85,6 +86,7 @@ export function DesktopWebLinkCoordinator() {
   const gt = useGT();
   const primaryEnvironment = usePrimaryEnvironment();
   const openPullRequestsInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
+  const browserLinkTarget = useClientSettings((settings) => settings.browserLinkTarget);
   const openChangeRequest = useOpenChangeRequestLink();
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const openThread = useNewThreadHandler();
@@ -170,6 +172,15 @@ export function DesktopWebLinkCoordinator() {
   const openInBrowser = useEffectEvent(async (url: string) => {
     const routeParams = router.state.matches.at(-1)?.params ?? {};
     const isFile = url.startsWith("file:");
+    // Files stay in the built-in browser; web links follow the saved link target.
+    if (!isFile && browserLinkTarget !== "app") {
+      try {
+        await ensureLocalApi().shell.openExternal(url);
+      } catch (error) {
+        reportFailure(url, thrownErrorMessage(error, m) ?? url);
+      }
+      return;
+    }
     // Only this machine's environment serves files, so fail before starting a thread.
     if (isFile && httpBaseUrl === null) {
       reportFailure(url);

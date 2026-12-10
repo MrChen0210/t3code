@@ -12,6 +12,8 @@ import type {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
+import { openUrlInSystemBrowser } from "../../browser/useOpenInSystemBrowser";
+import { isWebUrl } from "../../browser/webUrl";
 import { getClientSettings } from "../../hooks/useSettings";
 import {
   browserMiniPlayerSource,
@@ -106,16 +108,68 @@ function freshlyRevealedServerTabs(
 
 function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void {
   const atom = previewStateAtom(threadKey);
+  // The built-in browser is opt-in: an agent reveal either floats its panel tab or
+  // opens the system browser, never both. A dev-server target arrives after the
+  // reveal, so its URL is opened when the navigation reports it.
+  const pendingSystemReveals = new Map<string, { tabId: string; revealId: string }>();
+  const openedSystemReveals = new Set<string>();
   let previous = appAtomRegistry.get(atom);
+  const revealId = (session: PreviewSessionSnapshot) => session.revealRequest?.id ?? "opened";
+  const sessionUrl = (session: PreviewSessionSnapshot) =>
+    session.navStatus._tag === "Idle" ? null : session.navStatus.url;
+  const openInSystem = (session: PreviewSessionSnapshot, key: string) => {
+    if (getClientSettings().browserLinkTarget === "app") return false;
+    if (session.automationOwner === undefined || session.reveal !== true) return false;
+    const url = sessionUrl(session);
+    if (url === null || !isWebUrl(url) || openedSystemReveals.has(key)) return false;
+    openedSystemReveals.add(key);
+    void openUrlInSystemBrowser(threadRef.environmentId, url).catch((cause: unknown) => {
+      console.error(cause);
+    });
+    return true;
+  };
   return appAtomRegistry.subscribe(atom, (next) => {
     const before = previous;
     previous = next;
+    const usesBuiltInBrowser = getClientSettings().browserLinkTarget === "app";
     // Reveals run first so a revealed tab floats before it gains a panel tab.
     const revealed = freshlyRevealedServerTabs(before, next);
     if (revealed.length > 0) {
-      revealServerTabs(threadRef, revealed, {
-        autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
-      });
+      if (usesBuiltInBrowser) {
+        revealServerTabs(threadRef, revealed, {
+          autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
+        });
+      } else {
+        for (const session of revealed) {
+          if (session.automationOwner === undefined || session.reveal !== true) continue;
+          const key = `${session.tabId}:${revealId(session)}`;
+          if (openInSystem(session, key)) continue;
+          if (sessionUrl(session) === null) {
+            pendingSystemReveals.set(key, {
+              tabId: session.tabId,
+              revealId: revealId(session),
+            });
+          }
+        }
+      }
+    }
+    if (usesBuiltInBrowser) {
+      pendingSystemReveals.clear();
+    } else if (pendingSystemReveals.size > 0) {
+      for (const [key, pending] of pendingSystemReveals) {
+        const session = next.sessions[pending.tabId];
+        if (
+          session === undefined ||
+          session.reveal !== true ||
+          revealId(session) !== pending.revealId
+        ) {
+          pendingSystemReveals.delete(key);
+          continue;
+        }
+        if (sessionUrl(session) === null) continue;
+        openInSystem(session, key);
+        pendingSystemReveals.delete(key);
+      }
     }
     if (before.sessions !== next.sessions || before.listLoaded !== next.listLoaded) {
       followPreviewSessions(threadRef, next);
