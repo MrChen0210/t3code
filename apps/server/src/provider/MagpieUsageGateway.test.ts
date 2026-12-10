@@ -158,4 +158,79 @@ it("rejects malformed quota and usage bodies as bad responses", () => {
     providers: [],
   });
   expect(decodeMagpieUsage({ providers: "not an array" })).toBeUndefined();
+
+  const tolerant = decodeMagpieQuotas({
+    data: [
+      {
+        provider: "tolerant",
+        windows: [{ name: 42 }, { name: "7 days", used: 5 }],
+      },
+    ],
+  });
+  expect(tolerant?.[0]?.windows).toHaveLength(1);
+  expect(tolerant?.[0]?.windows[0]?.remainingPercent).toBe(95);
+
+  const usage = decodeMagpieUsage({
+    models: [
+      { provider: "tolerant", model: 42 },
+      { provider: "tolerant", model: "ok", calls: 1 },
+    ],
+    providers: [
+      { provider: "tolerant", calls: "bad" },
+      { provider: "tolerant", calls: 1 },
+    ],
+  });
+  expect(usage?.models).toHaveLength(1);
+  expect(usage?.providers).toHaveLength(1);
+});
+
+it("derives the missing percentage side and keeps gateway burn-rate details", () => {
+  const accounts = decodeMagpieQuotas({
+    data: [
+      {
+        provider: "codearts",
+        name: "CodeArts",
+        kind: "subscription",
+        until: "2026-12-30T13:06:57Z",
+        lastServedAt: "2026-12-10T01:38:36.7099009Z",
+        windows: [
+          {
+            name: "5 hours",
+            used: 12,
+            limit: 1000,
+            unit: "credits",
+            pool: "Gemini",
+            runsOutAt: "2026-12-10T16:00:10.152Z",
+            holds: { tokens: 1234, cost: 0.5, calls: 4, priced: true },
+          },
+        ],
+      },
+      {
+        provider: "null-safe",
+        name: "Null safe",
+        windows: [{ name: "7 days", used: null, remaining: null, holds: null }],
+      },
+    ],
+  });
+
+  expect(accounts?.[0]?.kind).toBe("subscription");
+  expect(accounts?.[0]?.subscriptionUntil).toBe("2026-12-30T13:06:57.000Z");
+  expect(accounts?.[0]?.lastServedAt).toBe("2026-12-10T01:38:36.709Z");
+  expect(accounts?.[0]?.windows[0]).toMatchObject({
+    name: "5 hours",
+    usedPercent: 12,
+    remainingPercent: 88,
+    usedAmount: 120,
+    remainingAmount: 880,
+    limitAmount: 1000,
+    pool: "Gemini",
+    runsOutAt: "2026-12-10T16:00:10.152Z",
+    periodTokens: 1234,
+    periodCostUsd: 0.5,
+    periodCalls: 4,
+    periodPriced: true,
+  });
+  expect(accounts?.[1]?.windows[0]).toMatchObject({ name: "7 days" });
+  expect(accounts?.[1]?.windows[0]?.usedPercent).toBeUndefined();
+  expect(accounts?.[1]?.windows[0]?.remainingPercent).toBeUndefined();
 });

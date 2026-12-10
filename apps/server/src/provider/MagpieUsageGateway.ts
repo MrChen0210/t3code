@@ -28,16 +28,24 @@ export interface MagpieQuotaWindow {
   readonly resetsAt?: string;
   readonly notReadSince?: string;
   readonly runsOutAt?: string;
+  readonly pool?: string;
+  readonly periodTokens?: number;
+  readonly periodCostUsd?: number;
+  readonly periodCalls?: number;
+  readonly periodPriced?: boolean;
   readonly secondary?: boolean;
 }
 
 export interface MagpieQuotaAccount {
   readonly provider: string;
   readonly name: string;
+  readonly kind?: string;
   readonly plan?: string;
   readonly account?: string;
   readonly alias?: string;
   readonly checkedAt?: string;
+  readonly lastServedAt?: string;
+  readonly subscriptionUntil?: string;
   readonly deferred: boolean;
   readonly readFailed: boolean;
   readonly detail?: string;
@@ -81,10 +89,22 @@ export interface MagpieGatewaySnapshot {
   readonly usage: MagpieUsageSnapshot | null;
 }
 
-const optionalText = Schema.optional(Schema.String);
-const optionalNumber = Schema.optional(Schema.Number);
-const optionalBoolean = Schema.optional(Schema.Boolean);
+// Gateway fields are often absent and sometimes explicitly null. Treat both as missing so one
+// unreported field cannot hide every account's quota.
+const optionalText = Schema.optional(Schema.NullOr(Schema.String));
+const optionalNumber = Schema.optional(Schema.NullOr(Schema.Number));
+const optionalBoolean = Schema.optional(Schema.NullOr(Schema.Boolean));
 
+const QuotaHold = Schema.Struct({
+  tokens: optionalNumber,
+  cost: optionalNumber,
+  priced: optionalBoolean,
+  calls: optionalNumber,
+});
+const QuotaSpend = Schema.Struct({
+  cost: optionalNumber,
+  calls: optionalNumber,
+});
 const QuotaWindow = Schema.Struct({
   name: Schema.String,
   used: optionalNumber,
@@ -96,22 +116,29 @@ const QuotaWindow = Schema.Struct({
   resetsAt: optionalText,
   notReadSince: optionalText,
   runsOutAt: optionalText,
+  pool: optionalText,
+  holds: Schema.optional(Schema.NullOr(QuotaHold)),
+  spend: Schema.optional(Schema.NullOr(QuotaSpend)),
   aside: optionalBoolean,
 });
 const QuotaAccount = Schema.Struct({
   provider: optionalText,
   name: optionalText,
+  kind: optionalText,
   plan: optionalText,
   user: optionalText,
   alias: optionalText,
   readAt: optionalText,
   asOf: optionalText,
+  until: optionalText,
+  lastServedAt: optionalText,
   readError: optionalText,
   readDeferred: optionalBoolean,
-  windows: Schema.optional(Schema.Array(QuotaWindow)),
+  // Decode each window separately so one malformed bucket cannot hide its account.
+  windows: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
 });
 const QuotasResponse = Schema.Struct({
-  data: Schema.Array(QuotaAccount),
+  data: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
 });
 
 const UsageModel = Schema.Struct({
@@ -139,25 +166,30 @@ const UsageProvider = Schema.Struct({
 const UsageResponse = Schema.Struct({
   period: optionalText,
   since: optionalText,
-  models: Schema.optional(Schema.Array(UsageModel)),
-  providers: Schema.optional(Schema.Array(UsageProvider)),
+  // Decode each row separately so one malformed model cannot hide the whole usage report.
+  models: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
+  providers: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
 });
 
 const decodeQuotas = Schema.decodeUnknownOption(QuotasResponse);
+const decodeQuotaAccount = Schema.decodeUnknownOption(QuotaAccount);
+const decodeQuotaWindow = Schema.decodeUnknownOption(QuotaWindow);
 const decodeUsage = Schema.decodeUnknownOption(UsageResponse);
+const decodeUsageModel = Schema.decodeUnknownOption(UsageModel);
+const decodeUsageProvider = Schema.decodeUnknownOption(UsageProvider);
 
-function text(value: string | undefined, max = MAX_TEXT): string | undefined {
-  if (value === undefined) return undefined;
+function text(value: string | null | undefined, max = MAX_TEXT): string | undefined {
+  if (value === null || value === undefined) return undefined;
   const trimmed = value.trim();
   return trimmed.length === 0 ? undefined : trimmed.slice(0, max);
 }
 
-function finite(value: number | undefined): number | undefined {
-  return value !== undefined && Number.isFinite(value) ? value : undefined;
+function finite(value: number | null | undefined): number | undefined {
+  return value === null || value === undefined || !Number.isFinite(value) ? undefined : value;
 }
 
 /** Normalize ISO-ish provider timestamps, tolerating more fractional digits than Date parses. */
-function normalizeGatewayTimestamp(value: string | undefined): string | undefined {
+function normalizeGatewayTimestamp(value: string | null | undefined): string | undefined {
   const trimmed = text(value, 64);
   if (trimmed === undefined) return undefined;
   const truncated = trimmed.replace(/(\.\d{3})\d+/u, "$1");
@@ -165,7 +197,7 @@ function normalizeGatewayTimestamp(value: string | undefined): string | undefine
   return Number.isFinite(millis) ? new Date(millis).toISOString() : undefined;
 }
 
-function clampPercent(value: number | undefined): number | undefined {
+function clampPercent(value: number | null | undefined): number | undefined {
   const finiteValue = finite(value);
   if (finiteValue === undefined) return undefined;
   return Math.max(0, Math.min(100, finiteValue));
@@ -175,28 +207,49 @@ export function decodeMagpieQuotas(value: unknown): MagpieQuotaAccount[] | undef
   const decoded = decodeQuotas(value);
   if (decoded._tag === "None") return undefined;
   const accounts: MagpieQuotaAccount[] = [];
-  for (const entry of decoded.value.data) {
+  for (const rawEntry of decoded.value.data ?? []) {
+    const decodedAccount = decodeQuotaAccount(rawEntry);
+    if (decodedAccount._tag === "None") continue;
+    const entry = decodedAccount.value;
     const provider = text(entry.provider, 128);
     if (provider === undefined) continue;
     const name = text(entry.name, 200) ?? provider;
     const windows: MagpieQuotaWindow[] = [];
-    for (const window of (entry.windows ?? []).slice(0, MAX_ACCOUNT_WINDOWS)) {
+    for (const rawWindow of (entry.windows ?? []).slice(0, MAX_ACCOUNT_WINDOWS)) {
+      const decodedWindow = decodeQuotaWindow(rawWindow);
+      if (decodedWindow._tag === "None") continue;
+      const window = decodedWindow.value;
       const label = text(window.name, 200);
       if (label === undefined) continue;
       const used = clampPercent(window.used);
-      const remaining = clampPercent(window.remaining);
+      const givenRemaining = clampPercent(window.remaining);
+      // A percentage window is complementary: some providers send only one side, and the other
+      // is still exact rather than invented.
+      const remaining = givenRemaining ?? (used !== undefined ? 100 - used : undefined);
+      const usedPercent = used ?? (remaining !== undefined ? 100 - remaining : undefined);
       const limit = finite(window.limit);
       const amount = finite(window.amount);
       const usedAmount =
-        amount ?? (limit !== undefined && used !== undefined ? (limit * used) / 100 : undefined);
+        amount ??
+        (limit !== undefined && usedPercent !== undefined
+          ? (limit * usedPercent) / 100
+          : undefined);
+      const remainingAmount =
+        limit !== undefined && remaining !== undefined
+          ? (limit * remaining) / 100
+          : limit !== undefined && usedAmount !== undefined
+            ? Math.max(0, limit - usedAmount)
+            : undefined;
+      const periodTokens = finite(window.holds?.tokens);
+      const periodCostUsd = finite(window.holds?.cost) ?? finite(window.spend?.cost);
+      const periodCalls = finite(window.holds?.calls) ?? finite(window.spend?.calls);
+      const periodPriced = window.holds?.priced ?? (periodCostUsd !== undefined ? true : undefined);
       windows.push({
         name: label,
-        ...(used !== undefined ? { usedPercent: used } : {}),
+        ...(usedPercent !== undefined ? { usedPercent } : {}),
         ...(remaining !== undefined ? { remainingPercent: remaining } : {}),
         ...(usedAmount !== undefined ? { usedAmount } : {}),
-        ...(limit !== undefined && usedAmount !== undefined
-          ? { remainingAmount: Math.max(0, limit - usedAmount) }
-          : {}),
+        ...(remainingAmount !== undefined ? { remainingAmount } : {}),
         ...(limit !== undefined ? { limitAmount: limit } : {}),
         ...(text(window.unit, 32) !== undefined ? { unit: text(window.unit, 32)! } : {}),
         ...(text(window.display, 300) !== undefined ? { display: text(window.display, 300)! } : {}),
@@ -209,12 +262,18 @@ export function decodeMagpieQuotas(value: unknown): MagpieQuotaAccount[] | undef
         ...(normalizeGatewayTimestamp(window.runsOutAt) !== undefined
           ? { runsOutAt: normalizeGatewayTimestamp(window.runsOutAt)! }
           : {}),
+        ...(text(window.pool, 64) !== undefined ? { pool: text(window.pool, 64)! } : {}),
+        ...(periodTokens !== undefined ? { periodTokens } : {}),
+        ...(periodCostUsd !== undefined ? { periodCostUsd } : {}),
+        ...(periodCalls !== undefined ? { periodCalls } : {}),
+        ...(periodPriced !== undefined ? { periodPriced } : {}),
         ...(window.aside === true ? { secondary: true } : {}),
       });
     }
     accounts.push({
       provider,
       name,
+      ...(text(entry.kind, 64) !== undefined ? { kind: text(entry.kind, 64)! } : {}),
       ...(text(entry.plan, 200) !== undefined ? { plan: text(entry.plan, 200)! } : {}),
       ...(text(entry.user, 512) !== undefined ? { account: text(entry.user, 512)! } : {}),
       ...(text(entry.alias, 128) !== undefined ? { alias: text(entry.alias, 128)! } : {}),
@@ -224,6 +283,12 @@ export function decodeMagpieQuotas(value: unknown): MagpieQuotaAccount[] | undef
             checkedAt: (normalizeGatewayTimestamp(entry.readAt) ??
               normalizeGatewayTimestamp(entry.asOf))!,
           }
+        : {}),
+      ...(normalizeGatewayTimestamp(entry.lastServedAt) !== undefined
+        ? { lastServedAt: normalizeGatewayTimestamp(entry.lastServedAt)! }
+        : {}),
+      ...(normalizeGatewayTimestamp(entry.until) !== undefined
+        ? { subscriptionUntil: normalizeGatewayTimestamp(entry.until)! }
         : {}),
       deferred: entry.readDeferred === true,
       readFailed: text(entry.readError, 512) !== undefined,
@@ -238,7 +303,10 @@ export function decodeMagpieUsage(value: unknown): MagpieUsageSnapshot | undefin
   const decoded = decodeUsage(value);
   if (decoded._tag === "None") return undefined;
   const models: MagpieUsageModel[] = [];
-  for (const entry of (decoded.value.models ?? []).slice(0, MAX_USAGE_MODELS)) {
+  for (const rawEntry of (decoded.value.models ?? []).slice(0, MAX_USAGE_MODELS)) {
+    const decodedModel = decodeUsageModel(rawEntry);
+    if (decodedModel._tag === "None") continue;
+    const entry = decodedModel.value;
     const provider = text(entry.provider, 128);
     const model = text(entry.model, 512) ?? text(entry.id, 512);
     if (provider === undefined || model === undefined) continue;
@@ -263,7 +331,10 @@ export function decodeMagpieUsage(value: unknown): MagpieUsageSnapshot | undefin
     });
   }
   const providers: MagpieUsageProvider[] = [];
-  for (const entry of (decoded.value.providers ?? []).slice(0, MAX_USAGE_PROVIDERS)) {
+  for (const rawEntry of (decoded.value.providers ?? []).slice(0, MAX_USAGE_PROVIDERS)) {
+    const decodedProvider = decodeUsageProvider(rawEntry);
+    if (decodedProvider._tag === "None") continue;
+    const entry = decodedProvider.value;
     const provider = text(entry.provider, 128);
     if (provider === undefined) continue;
     const totalTokens =

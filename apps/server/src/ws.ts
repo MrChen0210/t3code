@@ -1589,9 +1589,11 @@ export const layerWsRpc = (
       const readUsageAggregate = Effect.fn("UsageAggregate.read")(function* () {
         const providers = yield* providerRegistry.getProviders;
         const magpie = yield* Effect.promise(() => readMagpieUsageSnapshot());
+        const limitSources = yield* usageLimitSources.current;
         return buildUsageAggregateReport({
           providers,
           magpie,
+          usageLimitSources: limitSources,
           readAt: DateTime.formatIso(yield* DateTime.now),
         });
       });
@@ -3242,7 +3244,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
-        [WS_METHODS.serverGetUsageAggregate]: (_input) => readUsageAggregate(),
+        [WS_METHODS.serverGetUsageAggregate]: () => readUsageAggregate(),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
