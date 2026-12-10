@@ -139,3 +139,45 @@ it("shows a conflict warning with the required Chinese message", async () => {
   await userEvent.click(page.getByRole("menuitem", { name: "Experts" }));
   await expect.element(page.getByText("所选专家存在冲突，请调整专家选择后再发送。")).toBeVisible();
 });
+
+it("routes the more-experts action to the expert page", async () => {
+  const onOpenPage = vi.fn();
+  await using _screen = await render(
+    <ComposerAttachButton
+      onOpenPicker={vi.fn()}
+      skills={[]}
+      expertPanel={
+        <ComposerExpertsPanel
+          environmentId="env"
+          taskId="task"
+          expertState={fakeExpertState()}
+          unsupportedProvider={null}
+          conflictMessage={null}
+          onClose={vi.fn()}
+          onOpenPage={onOpenPage}
+        />
+      }
+    />,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Add" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Experts" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "召唤更多专家" }));
+  expect(onOpenPage).toHaveBeenCalledOnce();
+});
+
+it("routes connector management to the connector page", async () => {
+  const onManageConnectors = vi.fn();
+  await using _screen = await render(
+    <ComposerAttachButton
+      onOpenPicker={vi.fn()}
+      skills={[]}
+      onManageConnectors={onManageConnectors}
+    />,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Add" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Connectors" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "管理连接器" }));
+  expect(onManageConnectors).toHaveBeenCalledOnce();
+});

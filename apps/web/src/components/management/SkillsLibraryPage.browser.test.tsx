@@ -141,7 +141,7 @@ vi.mock("../../state/use-atom-command", async () => {
   };
 });
 
-async function openPage() {
+async function openPage(options?: { onManageAgentSkills?: () => void }) {
   await page.viewport(1440, 1000);
   const screen = await render(
     <SkillsLibraryPage
@@ -151,11 +151,19 @@ async function openPage() {
       pickFolder={undefined}
       pickSkillArchive={undefined}
       onSkillsChanged={undefined}
+      onManageAgentSkills={options?.onManageAgentSkills}
     />,
   );
   await expect.element(page.getByText("技能市场")).toBeVisible();
   return screen;
 }
+
+it("opens the other Agent skills manager from the market header", async () => {
+  const onManageAgentSkills = vi.fn();
+  await using _screen = await openPage({ onManageAgentSkills });
+  await userEvent.click(page.getByRole("button", { name: "管理其他 Agent 技能" }));
+  expect(onManageAgentSkills).toHaveBeenCalledOnce();
+});
 
 it("shows market sections and the installed skill view", async () => {
   await using _screen = await openPage();

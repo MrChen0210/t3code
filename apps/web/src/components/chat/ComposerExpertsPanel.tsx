@@ -193,7 +193,7 @@ export function ComposerExpertsPanel({
         <div className="px-2 pb-1 text-xs text-destructive-foreground">{actionError}</div>
       ) : null}
       <MenuSeparator />
-      <MenuItem onSelect={() => onOpenPage()}>
+      <MenuItem onClick={() => onOpenPage()}>
         <PlusIcon />
         <T>召唤更多专家</T>
       </MenuItem>

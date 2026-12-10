@@ -6,21 +6,23 @@ import type {
   ThreadId,
   ThreadToolOverrides,
 } from "@t3tools/contracts";
-import { BlocksIcon, BotIcon, Link2Icon, Wand2Icon, XIcon } from "lucide-react";
+import { BlocksIcon, BotIcon, Link2Icon, UsersIcon, Wand2Icon, XIcon } from "lucide-react";
 import { memo, useState, type ReactNode } from "react";
 
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
 import type { useExpertSelection } from "../chat/useExpertSelection";
+import { ComposerSkillsPage } from "../chat/ComposerSkillsPage";
 import { ConnectorsLibraryPage } from "./ConnectorsLibraryPage";
 import { ExpertsLibraryPage } from "./ExpertsLibraryPage";
 import { SkillsLibraryPage } from "./SkillsLibraryPage";
 
-export type ManagementTab = "experts" | "skills" | "connectors";
+export type ManagementTab = "experts" | "skills" | "connectors" | "agentSkills";
 
 const MemoExpertsLibraryPage = memo(ExpertsLibraryPage);
 const MemoSkillsLibraryPage = memo(SkillsLibraryPage);
 const MemoConnectorsLibraryPage = memo(ConnectorsLibraryPage);
+const MemoComposerSkillsPage = memo(ComposerSkillsPage);
 
 interface ManagementTabOption {
   readonly id: ManagementTab;
@@ -32,6 +34,7 @@ const TABS: ReadonlyArray<ManagementTabOption> = [
   { id: "experts", label: "专家", icon: BotIcon },
   { id: "skills", label: "技能", icon: Wand2Icon },
   { id: "connectors", label: "连接器", icon: Link2Icon },
+  { id: "agentSkills", label: "管理技能", icon: UsersIcon },
 ];
 
 export interface ManagementPageProps {
@@ -45,6 +48,12 @@ export interface ManagementPageProps {
   readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
   readonly draftMode?: boolean | undefined;
   readonly expertState: ReturnType<typeof useExpertSelection>;
+  readonly onApplyRecommendations?:
+    | ((selection: import("@t3tools/contracts").ExpertSelection) => Promise<string | null>)
+    | undefined;
+  readonly availableSkillNames?: ReadonlyArray<string> | undefined;
+  readonly disabledSkillNames?: ReadonlyArray<string> | undefined;
+  readonly availableConnectorNames?: ReadonlyArray<string> | undefined;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly pickFolder?: (() => Promise<string | null>) | undefined;
   readonly pickSkillArchive?: (() => Promise<string | null>) | undefined;
@@ -63,6 +72,10 @@ export function ManagementPage({
   onSetThreadToolOverrides,
   draftMode = false,
   expertState,
+  onApplyRecommendations,
+  availableSkillNames,
+  disabledSkillNames,
+  availableConnectorNames,
   skills,
   pickFolder,
   pickSkillArchive,
@@ -154,7 +167,14 @@ export function ManagementPage({
           <div className="min-h-0 flex-1 overflow-hidden">
             {visitedTabs.has("experts") ? (
               <div className="h-full min-h-0" hidden={tab !== "experts"}>
-                <MemoExpertsLibraryPage environmentId={environmentId} expertState={expertState} />
+                <MemoExpertsLibraryPage
+                  environmentId={environmentId}
+                  expertState={expertState}
+                  onApplyRecommendations={onApplyRecommendations}
+                  availableSkillNames={availableSkillNames}
+                  disabledSkillNames={disabledSkillNames}
+                  availableConnectorNames={availableConnectorNames}
+                />
               </div>
             ) : null}
             {visitedTabs.has("skills") ? (
@@ -170,6 +190,7 @@ export function ManagementPage({
                   pickFolder={pickFolder}
                   pickSkillArchive={pickSkillArchive}
                   onSkillsChanged={onSkillsChanged}
+                  onManageAgentSkills={() => activateTab("agentSkills")}
                 />
               </div>
             ) : null}
@@ -182,6 +203,25 @@ export function ManagementPage({
                   onSetThreadToolOverrides={onSetThreadToolOverrides}
                   draftMode={draftMode}
                   recommendedConnectorIds={recommendedConnectorIds}
+                />
+              </div>
+            ) : null}
+            {visitedTabs.has("agentSkills") ? (
+              <div className="h-full min-h-0" hidden={tab !== "agentSkills"}>
+                <MemoComposerSkillsPage
+                  open
+                  onOpenChange={() => undefined}
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  threadId={threadId}
+                  threadOverrides={threadOverrides}
+                  onSetThreadToolOverrides={onSetThreadToolOverrides}
+                  draftMode={draftMode}
+                  skills={skills}
+                  pickFolder={pickFolder}
+                  pickSkillArchive={pickSkillArchive}
+                  onSkillsChanged={onSkillsChanged}
+                  embedded
                 />
               </div>
             ) : null}

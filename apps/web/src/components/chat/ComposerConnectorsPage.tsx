@@ -1,18 +1,9 @@
 /* oxlint-disable t3code/no-untranslated-copy -- local Chinese connector manager copy */
-import type {
-  AgentToolsList,
-  ConnectorView,
-  EnvironmentId,
-  ThreadId,
-  ThreadToolOverrides,
-} from "@t3tools/contracts";
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import type { ConnectorView, ThreadId, ThreadToolOverrides } from "@t3tools/contracts";
 import { Link2Icon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 import { Switch } from "../ui/switch";
 import { useThreadToolOverrides } from "./useThreadToolOverrides";
-import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 
@@ -345,138 +336,5 @@ export function ComposerConnectorsPage({
         </div>
       </DialogPopup>
     </Dialog>
-  );
-}
-
-export function ComposerConnectorsManager({
-  open,
-  onOpenChange,
-  environmentId,
-  threadId,
-  threadOverrides,
-  onSetThreadToolOverrides,
-  recommendedConnectorIds,
-  draftMode = false,
-}: {
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId | null;
-  readonly threadOverrides: ThreadToolOverrides | undefined;
-  readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
-  readonly recommendedConnectorIds: ReadonlyArray<string>;
-  readonly draftMode?: boolean | undefined;
-}) {
-  if (!open) {
-    return <ComposerConnectorsPage open={false} onOpenChange={onOpenChange} />;
-  }
-  return (
-    <ComposerConnectorsRegistry
-      onOpenChange={onOpenChange}
-      environmentId={environmentId}
-      threadId={threadId}
-      threadOverrides={threadOverrides}
-      onSetThreadToolOverrides={onSetThreadToolOverrides}
-      recommendedConnectorIds={recommendedConnectorIds}
-      draftMode={draftMode}
-    />
-  );
-}
-
-function ComposerConnectorsRegistry({
-  onOpenChange,
-  environmentId,
-  threadId,
-  threadOverrides,
-  onSetThreadToolOverrides,
-  recommendedConnectorIds,
-  draftMode = false,
-}: {
-  readonly onOpenChange: (open: boolean) => void;
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId | null;
-  readonly threadOverrides: ThreadToolOverrides | undefined;
-  readonly onSetThreadToolOverrides: ((next: ThreadToolOverrides) => Promise<boolean>) | undefined;
-  readonly recommendedConnectorIds: ReadonlyArray<string>;
-  readonly draftMode?: boolean | undefined;
-}) {
-  const listAtom = serverEnvironment.toolsList({
-    environmentId,
-    input: threadId === null || draftMode ? {} : { threadId },
-  });
-  const listResult = useAtomValue(listAtom);
-  const refresh = useAtomRefresh(listAtom);
-  const list = AsyncResult.getOrElse(listResult, () => null) as AgentToolsList | null;
-  const views: ConnectorView[] = (list?.mcpServers ?? []).map((server) => {
-    const taskEnabled = threadOverrides?.mcpServers?.[server.name] ?? server.taskEnabled ?? null;
-    const enabled = taskEnabled ?? server.enabled;
-    return {
-      id: server.name,
-      name: server.name,
-      summary: server.summary,
-      category: server.configScope === "project" ? "项目连接器" : "环境连接器",
-      source: server.definedBy === "project" ? "项目配置" : "全局配置",
-      transportType: server.transportType ?? null,
-      configScope: server.configScope ?? "global",
-      connectionStatus: !server.settingsEnabled
-        ? "disabled"
-        : enabled
-          ? "disconnected"
-          : "disabled",
-      enabled,
-      settingsEnabled: server.settingsEnabled,
-      effectiveSource:
-        taskEnabled !== null
-          ? "task"
-          : server.projectEnabled !== null && server.projectEnabled !== undefined
-            ? "project"
-            : server.globalEnabled !== null && server.globalEnabled !== undefined
-              ? "global"
-              : "default",
-      globalEnabled: server.globalEnabled ?? null,
-      projectEnabled: server.projectEnabled ?? null,
-      taskEnabled,
-      tools: [],
-      toolsDiscovery: "not-checked",
-      recentUsedAt: null,
-    };
-  });
-  const known = new Set(views.map((view) => view.id));
-  for (const id of recommendedConnectorIds) {
-    if (known.has(id)) continue;
-    views.push({
-      id,
-      name: id,
-      summary: "专家推荐，但当前环境尚未配置同名连接器",
-      category: "专家推荐",
-      source: "专家推荐",
-      transportType: null,
-      configScope: "global",
-      connectionStatus: "unconfigured",
-      enabled: false,
-      settingsEnabled: false,
-      effectiveSource: "default",
-      globalEnabled: null,
-      projectEnabled: null,
-      taskEnabled: null,
-      tools: [],
-      toolsDiscovery: "not-checked",
-      recentUsedAt: null,
-    });
-  }
-  return (
-    <ComposerConnectorsPage
-      open
-      onOpenChange={onOpenChange}
-      connectors={views}
-      recommendedConnectorIds={recommendedConnectorIds}
-      threadId={threadId}
-      threadOverrides={threadOverrides}
-      onSetThreadToolOverrides={onSetThreadToolOverrides}
-      draftMode={draftMode}
-      onRefresh={refresh}
-      loading={listResult.waiting && list === null}
-      loadError={listResult._tag === "Failure" ? "连接器加载失败，请重试。" : null}
-    />
   );
 }

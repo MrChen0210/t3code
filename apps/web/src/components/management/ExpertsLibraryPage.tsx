@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- local Chinese expert library copy */
-import type { EnvironmentId, Expert, ExpertTeam } from "@t3tools/contracts";
+import { expertRecommendationsFor } from "@t3tools/contracts";
+import type { EnvironmentId, Expert, ExpertSelection, ExpertTeam } from "@t3tools/contracts";
 import {
   ArrowDownUpIcon,
   BotIcon,
@@ -156,9 +157,19 @@ type DeleteTarget = {
 export function ExpertsLibraryPage({
   environmentId,
   expertState,
+  onApplyRecommendations,
+  availableSkillNames = [],
+  disabledSkillNames = [],
+  availableConnectorNames = [],
 }: {
   readonly environmentId: EnvironmentId;
   readonly expertState: ReturnType<typeof useExpertSelection>;
+  readonly onApplyRecommendations?:
+    | ((selection: ExpertSelection) => Promise<string | null>)
+    | undefined;
+  readonly availableSkillNames?: ReadonlyArray<string> | undefined;
+  readonly disabledSkillNames?: ReadonlyArray<string> | undefined;
+  readonly availableConnectorNames?: ReadonlyArray<string> | undefined;
 }) {
   const [scope, setScope] = useState<ExpertScope>("all");
   const [kind, setKind] = useState<ExpertKind>("experts");
@@ -173,6 +184,8 @@ export function ExpertsLibraryPage({
     | null
   >(null);
   const [error, setError] = useState<string | null>(null);
+  const [applyNotice, setApplyNotice] = useState<string | null>(null);
+  const [applyBusy, setApplyBusy] = useState(false);
 
   const createExpert = useAtomCommand(expertCreateExpert, { reportFailure: false });
   const updateExpert = useAtomCommand(expertUpdateExpert, { reportFailure: false });
@@ -185,6 +198,24 @@ export function ExpertsLibraryPage({
   const allExperts = catalog?.experts ?? [];
   const allTeams = catalog?.teams ?? [];
   const recentEntries = catalog?.recent ?? [];
+
+  const selectionRecommendations =
+    expertState.selection === null
+      ? null
+      : expertRecommendationsFor({
+          selection: expertState.selection,
+          experts: allExperts,
+          teams: allTeams,
+        });
+  const availableSkillsLower = new Set(availableSkillNames.map((name) => name.toLowerCase()));
+  const disabledSkillsLower = new Set(disabledSkillNames.map((name) => name.toLowerCase()));
+  const availableConnectors = new Set(availableConnectorNames);
+  const skillAvailabilityLabel = (name: string) =>
+    disabledSkillsLower.has(name.toLowerCase())
+      ? "（已停用）"
+      : availableSkillsLower.has(name.toLowerCase())
+        ? ""
+        : "（未导入）";
 
   const usageById = (() => {
     const usage = new Map<string, { readonly count: number; readonly lastUsedAt: string }>();
@@ -268,6 +299,22 @@ export function ExpertsLibraryPage({
         ? { kind: "expert", mode: "create", draft: emptyExpert() }
         : { kind: "team", mode: "create", draft: emptyTeam() },
     );
+  };
+
+  const selectEntity = async (kind: "expert" | "team", id: string) => {
+    setError(null);
+    setApplyNotice(null);
+    const ok = await expertState.select(kind === "expert" ? { expertId: id } : { teamId: id });
+    if (!ok) setError("保存专家选择失败，请重试。");
+  };
+
+  const applyRecommendations = async () => {
+    if (expertState.selection === null || onApplyRecommendations === undefined) return;
+    setApplyBusy(true);
+    setApplyNotice(null);
+    const notice = await onApplyRecommendations(expertState.selection);
+    setApplyNotice(notice);
+    setApplyBusy(false);
   };
 
   const saveExpert = async (draft: Expert, mode: "create" | "edit") => {
@@ -427,7 +474,20 @@ export function ExpertsLibraryPage({
         </div>
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-3 text-2xs text-muted-foreground">
           <span>{renderUsage(expert.id)}</span>
-          <span>{formatLastUsed(usageById.get(expert.id)?.lastUsedAt) ?? "尚未使用"}</span>
+          <div className="flex items-center gap-1">
+            <span>{formatLastUsed(usageById.get(expert.id)?.lastUsedAt) ?? "尚未使用"}</span>
+            <Button
+              type="button"
+              size="xs"
+              variant={expertState.selection?.expertId === expert.id ? "secondary" : "outline"}
+              onClick={(event) => {
+                event.stopPropagation();
+                void selectEntity("expert", expert.id);
+              }}
+            >
+              {expertState.selection?.expertId === expert.id ? "当前" : "使用"}
+            </Button>
+          </div>
         </div>
       </article>
     );
@@ -498,7 +558,20 @@ export function ExpertsLibraryPage({
       </div>
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-3 text-2xs text-muted-foreground">
         <span>{renderUsage(team.id)}</span>
-        <span>{formatLastUsed(usageById.get(team.id)?.lastUsedAt) ?? "尚未使用"}</span>
+        <div className="flex items-center gap-1">
+          <span>{formatLastUsed(usageById.get(team.id)?.lastUsedAt) ?? "尚未使用"}</span>
+          <Button
+            type="button"
+            size="xs"
+            variant={expertState.selection?.teamId === team.id ? "secondary" : "outline"}
+            onClick={(event) => {
+              event.stopPropagation();
+              void selectEntity("team", team.id);
+            }}
+          >
+            {expertState.selection?.teamId === team.id ? "当前" : "使用"}
+          </Button>
+        </div>
       </div>
     </article>
   );
@@ -548,6 +621,49 @@ export function ExpertsLibraryPage({
           }
         />
 
+        {selectionRecommendations !== null &&
+        (selectionRecommendations.skillRefs.length > 0 ||
+          selectionRecommendations.connectorRefs.length > 0) ? (
+          <div className="rounded-md border border-border/70 bg-muted/30 px-2.5 py-2 text-xs text-muted-foreground">
+            {selectionRecommendations.skillRefs.length > 0 ? (
+              <div>
+                <span className="font-medium text-foreground">推荐技能：</span>
+                {selectionRecommendations.skillRefs.map((name) => (
+                  <span key={name} className="mr-2 inline-block">
+                    {name}
+                    {skillAvailabilityLabel(name)}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {selectionRecommendations.connectorRefs.length > 0 ? (
+              <div className="mt-1">
+                <span className="font-medium text-foreground">推荐连接器：</span>
+                {selectionRecommendations.connectorRefs.map((name) => (
+                  <span key={name} className="mr-2 inline-block">
+                    {name}
+                    {availableConnectors.has(name) ? "" : "（未配置）"}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <div className="mt-2 flex items-center gap-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={onApplyRecommendations === undefined || applyBusy}
+                onClick={() => void applyRecommendations()}
+              >
+                应用推荐
+              </Button>
+              <span>只启用可用的推荐项，推荐不会自动授权</span>
+            </div>
+            {applyNotice !== null ? (
+              <div className="mt-1 text-2xs text-muted-foreground">{applyNotice}</div>
+            ) : null}
+          </div>
+        ) : null}
         {categories.length > 0 && kind === "experts" ? (
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
             {categories.slice(0, 4).map(([name, count]) => {

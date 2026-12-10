@@ -27,6 +27,7 @@ import {
   StarIcon,
   SquarePenIcon,
   UploadIcon,
+  UsersIcon,
   Wand2Icon,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
@@ -127,6 +128,7 @@ export function SkillsLibraryPage({
   pickFolder,
   pickSkillArchive,
   onSkillsChanged,
+  onManageAgentSkills,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
@@ -138,6 +140,7 @@ export function SkillsLibraryPage({
   readonly pickFolder?: (() => Promise<string | null>) | undefined;
   readonly pickSkillArchive?: (() => Promise<string | null>) | undefined;
   readonly onSkillsChanged?: (() => void) | undefined;
+  readonly onManageAgentSkills?: (() => void) | undefined;
 }) {
   const [view, setView] = useState<"market" | "installed">("market");
   const [marketTab, setMarketTab] = useState<SkillMarketTab>("recommended");
@@ -334,6 +337,16 @@ export function SkillsLibraryPage({
   };
   const marketHeaderActions = (
     <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={() => onManageAgentSkills?.()}
+        disabled={onManageAgentSkills === undefined}
+      >
+        <UsersIcon />
+        管理其他 Agent 技能
+      </Button>
       <Button type="button" variant="outline" size="sm" onClick={() => switchView("installed")}>
         <PackageIcon />
         已安装 {records.length}

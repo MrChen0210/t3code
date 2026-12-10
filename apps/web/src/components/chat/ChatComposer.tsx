@@ -349,13 +349,14 @@ import {
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { ComposerExpertChip } from "./ComposerExpertChip";
-import { ComposerConnectorsManager } from "./ComposerConnectorsPage";
-import { ComposerExpertsPage } from "./ComposerExpertsPage";
 import { ManagementPage } from "../management/ManagementPage";
 import { ComposerExpertsPanel } from "./ComposerExpertsPanel";
 import { ComposerSkillsPanel } from "./ComposerSkillsPanel";
-import { ComposerSkillsPage } from "./ComposerSkillsPage";
-import { subscribeManagementPage, type ManagementPageKind } from "../../managementPageBus";
+import {
+  openManagementPage,
+  subscribeManagementPage,
+  type ManagementPageKind,
+} from "../../managementPageBus";
 import { skillLibraryImport, skillLibraryQuery } from "../../state/skillLibrary";
 import { skillDeploymentRecordsQuery } from "../../state/skillDeployment";
 import { serverEnvironment } from "../../state/server";
@@ -605,9 +606,6 @@ const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
   const m = useMessages();
-  const [expertPageOpen, setExpertPageOpen] = useState(false);
-  const [skillManagerOpen, setSkillManagerOpen] = useState(false);
-  const [connectorPageOpen, setConnectorPageOpen] = useState(false);
   const [managementPage, setManagementPage] = useState<ManagementPageKind | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the sidebar management menu bus.
@@ -4163,7 +4161,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <ComposerAttachButton
       onOpenPicker={() => composerAttachInputRef.current?.click()}
       onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-      onManageConnectors={() => setConnectorPageOpen(true)}
+      onManageConnectors={() => openManagementPage("connectors")}
       skills={selectedProviderSkills.map((skill) => ({
         name: skill.displayName ?? skill.name,
         description: skill.description ?? null,
@@ -4183,7 +4181,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               selectedProviderStatus.driver === "antigravity")
           }
           onAddSkillFolder={canPickLocalFolder ? addSkillFolderStable : undefined}
-          onManageSkills={() => setSkillManagerOpen(true)}
+          onManageSkills={() => openManagementPage("skills")}
           threadId={activeThreadId}
           threadOverrides={composerToolOverrides}
           onSetThreadToolOverrides={setSkillTaskOverridesStable}
@@ -4198,7 +4196,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           unsupportedProvider={expertUnsupportedProvider}
           conflictMessage={expertConflictMessage}
           onClose={() => undefined}
-          onOpenPage={() => setExpertPageOpen(true)}
+          onOpenPage={() => openManagementPage("experts")}
         />
       }
     />
@@ -4805,47 +4803,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onSetThreadToolOverrides={setSkillTaskOverridesStable}
         draftMode={routeKind === "draft"}
         expertState={expertState}
-        skills={selectedProviderSkills}
-        pickFolder={pickFolder}
-        pickSkillArchive={pickSkillArchive}
-        onSkillsChanged={refreshProviderSkillsStable}
-        recommendedConnectorIds={recommendedConnectorIds}
-      />
-      <ComposerExpertsPage
-        key={expertPageOpen ? "expert-page-open" : "expert-page-closed"}
-        open={expertPageOpen}
-        onOpenChange={setExpertPageOpen}
-        environmentId={environmentId}
-        taskId={activeThreadId}
-        expertState={expertState}
         onApplyRecommendations={applyExpertRecommendationsStable}
         availableSkillNames={installedSkillNames}
         disabledSkillNames={disabledSkillNames}
         availableConnectorNames={availableConnectorNames}
-      />
-      <ComposerConnectorsManager
-        open={connectorPageOpen}
-        onOpenChange={setConnectorPageOpen}
-        environmentId={environmentId}
-        threadId={activeThreadId}
-        threadOverrides={composerToolOverrides}
-        onSetThreadToolOverrides={setSkillTaskOverridesStable}
-        recommendedConnectorIds={recommendedConnectorIds}
-        draftMode={routeKind === "draft"}
-      />
-      <ComposerSkillsPage
-        open={skillManagerOpen}
-        onOpenChange={setSkillManagerOpen}
-        environmentId={environmentId}
-        projectId={activeProjectId}
-        threadId={activeThreadId}
-        threadOverrides={composerToolOverrides}
-        onSetThreadToolOverrides={setSkillTaskOverridesStable}
-        draftMode={routeKind === "draft"}
         skills={selectedProviderSkills}
         pickFolder={pickFolder}
         pickSkillArchive={pickSkillArchive}
         onSkillsChanged={refreshProviderSkillsStable}
+        recommendedConnectorIds={recommendedConnectorIds}
       />
     </form>
   );

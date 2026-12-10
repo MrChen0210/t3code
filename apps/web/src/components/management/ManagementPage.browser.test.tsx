@@ -15,7 +15,7 @@ const expertState = {
   clear: vi.fn(async () => true),
 };
 
-it("shows the three management tabs and the honest empty expert state", async () => {
+it("shows the four management tabs and the honest empty expert state", async () => {
   await using _screen = await render(
     <ManagementPage
       open
@@ -31,7 +31,7 @@ it("shows the three management tabs and the honest empty expert state", async ()
       recommendedConnectorIds={[]}
     />,
   );
-  for (const label of ["专家", "技能", "连接器"]) {
+  for (const label of ["专家", "技能", "连接器", "管理技能"]) {
     await expect.element(page.getByRole("tab", { name: label })).toBeVisible();
   }
   await expect.element(page.getByPlaceholder("搜索专家")).toBeVisible();
