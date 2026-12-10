@@ -9,6 +9,7 @@ import { DateTime } from "effect";
 import {
   type DesktopUpdateState,
   type OrchestrationProjectShell,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
@@ -803,6 +804,119 @@ describe("MuseGateway against fake services", () => {
     expect(result.threads[0]?.archivedAt).not.toBeNull();
   });
 
+  it("lists windows with title, status, visibility and the current window", async () => {
+    const thread = (input: {
+      readonly id: string;
+      readonly title: string;
+      readonly openedAt?: number;
+      readonly lastVisitedAt?: DateTime.Utc | null;
+      readonly archivedAt?: DateTime.Utc | null;
+    }) =>
+      ({
+        id: input.id,
+        projectId: "project-1",
+        title: input.title,
+        modelSelection: null,
+        archivedAt: input.archivedAt ?? null,
+        deletedAt: null,
+        updatedAt: DateTime.makeUnsafe(10_000),
+        lastVisitedAt: input.lastVisitedAt ?? null,
+        ...(input.openedAt === undefined
+          ? {}
+          : { opens: { openedAt: input.openedAt, score: 1, picks: [] } }),
+      }) as unknown as OrchestrationV2AppThread;
+
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () =>
+        Effect.succeed([{ id: "project-1", title: "Project", workspaceRoot: "C:/p" } as never]),
+      listProviders: Effect.succeed([]),
+      listAllThreads: () =>
+        Effect.succeed([
+          {
+            thread: thread({
+              id: "thread-1",
+              title: "First window",
+              openedAt: 1_000,
+              lastVisitedAt: DateTime.makeUnsafe(500_000),
+            }),
+            latestRun: { status: "completed", ordinal: 1 },
+          },
+          {
+            thread: thread({
+              id: "thread-2",
+              title: "Second window",
+              openedAt: 3_000,
+              lastVisitedAt: DateTime.makeUnsafe(2_000),
+            }),
+            latestRun: { status: "running", ordinal: 2 },
+          },
+          {
+            thread: thread({
+              id: "thread-3",
+              title: "Archived window",
+              archivedAt: DateTime.nowUnsafe(),
+            }),
+            latestRun: null,
+          },
+        ]),
+      launch: () => Effect.die("window list test never launches"),
+      getThreadProjection: () => Effect.die("window list test never reads a projection"),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+
+    const result = await gateway.listWindows();
+    expect(result.projects).toEqual([
+      { projectId: "project-1", title: "Project", workspaceRoot: "C:/p" },
+    ]);
+    expect(result.currentWindowId).toBe("thread-2");
+    expect(result.windows.find((window) => window.threadId === "thread-2")).toMatchObject({
+      projectTitle: "Project",
+      title: "Second window",
+      runStatus: "running",
+      visible: true,
+      current: true,
+      lastOpenedAt: DateTime.formatIso(DateTime.makeUnsafe(3_000)),
+    });
+    expect(result.windows.find((window) => window.threadId === "thread-1")?.current).toBe(false);
+    expect(result.windows.find((window) => window.threadId === "thread-3")).toMatchObject({
+      visible: false,
+      current: false,
+    });
+    expect((await gateway.currentWindow())?.threadId).toBe("thread-2");
+  });
+
+  it("falls back to the latest visit when no window reports an open time", async () => {
+    const gateway = makeMuseGateway({
+      runEffect,
+      listProjects: () => Effect.succeed([]),
+      listProviders: Effect.succeed([]),
+      listAllThreads: () =>
+        Effect.succeed([
+          {
+            thread: {
+              id: "thread-1",
+              projectId: "project-1",
+              title: "Visited window",
+              modelSelection: null,
+              archivedAt: null,
+              deletedAt: null,
+              updatedAt: DateTime.makeUnsafe(10_000),
+              lastVisitedAt: DateTime.makeUnsafe(4_000),
+            } as unknown as OrchestrationV2AppThread,
+            latestRun: null,
+          },
+        ]),
+      launch: () => Effect.die("window list test never launches"),
+      getThreadProjection: () => Effect.die("window list test never reads a projection"),
+      dispatch: () => Effect.void,
+      interrupt: () => Effect.void,
+    });
+
+    expect((await gateway.currentWindow())?.threadId).toBe("thread-1");
+  });
+
   it("saves requested model options and passes them to launch", async () => {
     const launched: Array<unknown> = [];
     const gatewayWithOptions = makeMuseGateway({
@@ -1588,6 +1702,8 @@ function unusedGateway(): MuseGateway {
   return {
     capabilities: async () => ({ projects: [], providers: [], commands: [] }),
     listThreads: async () => ({ projects: [], threads: [] }),
+    listWindows: async () => ({ projects: [], windows: [], currentWindowId: null }),
+    currentWindow: async () => null,
     listActivity: async () => ({ entries: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => ({

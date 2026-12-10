@@ -16,6 +16,9 @@ import {
   type MuseActivityEntry,
   type MuseActivityResult,
   type MuseThreadListResult,
+  type MuseThreadSummary,
+  type MuseWindowListResult,
+  type MuseWindowSummary,
   type OrchestrationV2AppThread,
   type OrchestrationV2StoredEvent,
   type ProviderOptionDescriptor,
@@ -686,6 +689,57 @@ async function ensureMuseThreadVisible(
   return { ...projection, thread: { ...projection.thread, deletedAt: null } };
 }
 
+type MuseThreadEntry = {
+  readonly thread: OrchestrationV2AppThread;
+  readonly latestRun: { readonly status: string; readonly ordinal: number } | null;
+};
+
+/** When the user last had this window in front of them, server clock. */
+function museThreadPresenceMs(thread: OrchestrationV2AppThread): number | null {
+  const openedAt = thread.opens?.openedAt;
+  if (typeof openedAt === "number" && Number.isFinite(openedAt)) return openedAt;
+  return thread.lastVisitedAt === null ? null : DateTime.toEpochMillis(thread.lastVisitedAt);
+}
+
+function museThreadOpenedAt(thread: OrchestrationV2AppThread): string | null {
+  const openedAt = thread.opens?.openedAt;
+  return typeof openedAt === "number" && Number.isFinite(openedAt)
+    ? DateTime.formatIso(DateTime.makeUnsafe(openedAt))
+    : null;
+}
+
+/** The non-deleted window whose open/visit is newest. */
+function selectCurrentMuseThreadId(entries: ReadonlyArray<MuseThreadEntry>): string | null {
+  let currentId: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+  for (const { thread } of entries) {
+    if (thread.deletedAt !== null) continue;
+    const presenceMs = museThreadPresenceMs(thread);
+    if (presenceMs === null || presenceMs <= latestMs) continue;
+    latestMs = presenceMs;
+    currentId = String(thread.id);
+  }
+  return currentId;
+}
+
+function museThreadSummary(
+  { thread, latestRun }: MuseThreadEntry,
+  projectTitle: ReadonlyMap<string, string>,
+): MuseThreadSummary {
+  return {
+    threadId: String(thread.id),
+    projectId: String(thread.projectId),
+    projectTitle: projectTitle.get(String(thread.projectId)) ?? "",
+    title: thread.title,
+    modelSelection: thread.modelSelection ?? null,
+    runStatus: latestRun?.status ?? "idle",
+    visible: thread.deletedAt === null && thread.archivedAt === null,
+    archivedAt: thread.archivedAt === null ? null : DateTime.formatIso(thread.archivedAt),
+    deletedAt: thread.deletedAt === null ? null : DateTime.formatIso(thread.deletedAt),
+    lastActivityAt: DateTime.formatIso(thread.updatedAt),
+  };
+}
+
 export interface MuseGatewayServices {
   readonly runEffect: <A, E>(effect: Effect.Effect<A, E, never>) => Promise<A>;
   readonly listProjects: () => Effect.Effect<
@@ -725,6 +779,22 @@ export interface MuseGatewayServices {
 
 /** Wraps the real orchestration services in the plain-Promise gateway the HTTP layer consumes. */
 export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
+  const readThreadList = async () => {
+    const [shells, entries] = await Promise.all([
+      deps.runEffect(deps.listProjects()),
+      deps.listAllThreads === undefined
+        ? Promise.resolve([])
+        : deps.runEffect(deps.listAllThreads()),
+    ]);
+    const projects: MuseThreadListResult["projects"] = shells.map((shell) => ({
+      projectId: String(shell.id),
+      title: shell.title,
+      workspaceRoot: shell.workspaceRoot,
+    }));
+    const projectTitle = new Map(projects.map((project) => [project.projectId, project.title]));
+    return { projects, entries, projectTitle };
+  };
+
   return {
     capabilities: async () => {
       const [shells, providers] = await Promise.all([
@@ -734,33 +804,33 @@ export function makeMuseGateway(deps: MuseGatewayServices): MuseGateway {
       return mapCapabilities({ shells, providers });
     },
     listThreads: async () => {
-      const [shells, entries] = await Promise.all([
-        deps.runEffect(deps.listProjects()),
-        deps.listAllThreads === undefined
-          ? Promise.resolve([])
-          : deps.runEffect(deps.listAllThreads()),
-      ]);
-      const projects: MuseThreadListResult["projects"] = shells.map((shell) => ({
-        projectId: String(shell.id),
-        title: shell.title,
-        workspaceRoot: shell.workspaceRoot,
-      }));
-      const projectTitle = new Map(projects.map((project) => [project.projectId, project.title]));
+      const { projects, entries, projectTitle } = await readThreadList();
       return {
         projects,
-        threads: entries.map(({ thread, latestRun }) => ({
-          threadId: String(thread.id),
-          projectId: String(thread.projectId),
-          projectTitle: projectTitle.get(String(thread.projectId)) ?? "",
-          title: thread.title,
-          modelSelection: thread.modelSelection ?? null,
-          runStatus: latestRun?.status ?? "idle",
-          visible: thread.deletedAt === null && thread.archivedAt === null,
-          archivedAt: thread.archivedAt === null ? null : DateTime.formatIso(thread.archivedAt),
-          deletedAt: thread.deletedAt === null ? null : DateTime.formatIso(thread.deletedAt),
-          lastActivityAt: DateTime.formatIso(thread.updatedAt),
-        })),
+        threads: entries.map((entry) => museThreadSummary(entry, projectTitle)),
       } satisfies MuseThreadListResult;
+    },
+    listWindows: async () => {
+      const { projects, entries, projectTitle } = await readThreadList();
+      const currentWindowId = selectCurrentMuseThreadId(entries);
+      const windows: ReadonlyArray<MuseWindowSummary> = entries.map((entry) => ({
+        ...museThreadSummary(entry, projectTitle),
+        current: String(entry.thread.id) === currentWindowId,
+        lastOpenedAt: museThreadOpenedAt(entry.thread),
+      }));
+      return { projects, windows, currentWindowId } satisfies MuseWindowListResult;
+    },
+    currentWindow: async () => {
+      const { entries, projectTitle } = await readThreadList();
+      const currentWindowId = selectCurrentMuseThreadId(entries);
+      if (currentWindowId === null) return null;
+      const entry = entries.find(({ thread }) => String(thread.id) === currentWindowId);
+      if (entry === undefined) return null;
+      return {
+        ...museThreadSummary(entry, projectTitle),
+        current: true,
+        lastOpenedAt: museThreadOpenedAt(entry.thread),
+      } satisfies MuseWindowSummary;
     },
     listActivity: async (input) => {
       const [entries, events] = await Promise.all([

@@ -32,6 +32,8 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
   return {
     capabilities: async () => ({ projects: [], providers: [], commands: [] }),
     listThreads: async () => ({ projects: [], threads: [] }),
+    listWindows: async () => ({ projects: [], windows: [], currentWindowId: null }),
+    currentWindow: async () => null,
     listActivity: async () => ({ entries: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => progress,
@@ -282,6 +284,50 @@ describe("Muse raw HTTP transport", () => {
     expect(
       audits.some((line) => line.action === "update.restart" && line.result === "accepted"),
     ).toBe(true);
+  });
+
+  it("lists windows and reads the current window through the private routes", async () => {
+    const window = {
+      threadId: "thread-1",
+      projectId: "project-1",
+      projectTitle: "Project",
+      title: "Window 1",
+      modelSelection: null,
+      runStatus: "running",
+      visible: true,
+      archivedAt: null,
+      deletedAt: null,
+      lastActivityAt: "2026-12-08T00:00:00.000Z",
+      current: true,
+      lastOpenedAt: "2026-12-08T00:00:01.000Z",
+    };
+    const { origin } = await startServer({
+      gateway: gateway({
+        listWindows: async () => ({
+          projects: [{ projectId: "project-1", title: "Project", workspaceRoot: "C:/p" }],
+          windows: [window],
+          currentWindowId: "thread-1",
+        }),
+        currentWindow: async () => window,
+      }),
+    });
+
+    const windows = await fetch(`${origin}/muse/v1/windows`, {
+      headers: sign({ method: "GET", path: "/muse/v1/windows" }),
+    });
+    expect(windows.status).toBe(200);
+    expect(await windows.json()).toMatchObject({
+      currentWindowId: "thread-1",
+      windows: [{ threadId: "thread-1", current: true }],
+    });
+
+    const current = await fetch(`${origin}/muse/v1/windows/current`, {
+      headers: sign({ method: "GET", path: "/muse/v1/windows/current" }),
+    });
+    expect(current.status).toBe(200);
+    expect(await current.json()).toMatchObject({
+      window: { threadId: "thread-1", current: true },
+    });
   });
 
   it("reports successful and failed call outcomes without request bodies", async () => {

@@ -7,7 +7,10 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatAttachment,
   type MuseActivityResult,
+  type MuseCurrentWindowResult,
   type MuseThreadListResult,
+  type MuseWindowListResult,
+  type MuseWindowSummary,
   type ModelSelection,
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
@@ -68,6 +71,22 @@ export const MUSE_COMMANDS: ReadonlyArray<MuseControllerCommand> = [
     usage: "threads",
     description:
       "List every project and thread with title, project, model, run status, visibility, archive/deletion state and last activity.",
+  },
+  {
+    name: "windows",
+    method: "GET",
+    path: "/muse/v1/windows",
+    usage: "windows",
+    description:
+      "List every project and window with title, project, model, run status, visibility, archive/deletion state, last activity and which window the user is currently in.",
+  },
+  {
+    name: "current-window",
+    method: "GET",
+    path: "/muse/v1/windows/current",
+    usage: "current-window",
+    description:
+      "Read the window the user is currently in (the most recently opened window), or null when no window is known.",
   },
   {
     name: "activity",
@@ -251,6 +270,8 @@ export interface MuseAttachmentUploadFile {
 export interface MuseGateway {
   readonly capabilities: () => Promise<MuseCapabilities>;
   readonly listThreads: () => Promise<MuseThreadListResult>;
+  readonly listWindows: () => Promise<MuseWindowListResult>;
+  readonly currentWindow: () => Promise<MuseWindowSummary | null>;
   readonly listActivity: (input?: {
     readonly limit?: number | undefined;
     readonly since?: string | undefined;
@@ -833,6 +854,16 @@ export async function handleMuseRequest(input: {
     }
     if (input.request.method === "GET" && route === "/threads") {
       return { status: 200, body: await input.gateway.listThreads() };
+    }
+    if (input.request.method === "GET" && route === "/windows") {
+      return { status: 200, body: await input.gateway.listWindows() };
+    }
+    if (
+      input.request.method === "GET" &&
+      (route === "/windows/current" || route === "/current-window")
+    ) {
+      const body: MuseCurrentWindowResult = { window: await input.gateway.currentWindow() };
+      return { status: 200, body };
     }
     if (input.request.method === "GET" && route === "/activity") {
       const rawLimit = Number(input.request.query.get("limit") ?? "200");

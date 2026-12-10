@@ -73,6 +73,8 @@ function gateway(overrides: Partial<MuseGateway> = {}): MuseGateway {
       commands: [],
     }),
     listThreads: async () => ({ projects: [], threads: [] }),
+    listWindows: async () => ({ projects: [], windows: [], currentWindowId: null }),
+    currentWindow: async () => null,
     listActivity: async () => ({ entries: [] }),
     createThread: async () => ({ threadId: "thread-1" }),
     readThread: async () => progress,
