@@ -7,6 +7,31 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+const state = vi.hoisted(() => ({
+  browserLinkTarget: "app" as "app" | "system",
+  openSystemBrowser: vi.fn(async (_environmentId: string, _url: string) => undefined),
+}));
+
+vi.mock(import("../../hooks/useSettings"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    getClientSettings: () => ({
+      ...actual.getClientSettings(),
+      browserLinkTarget: state.browserLinkTarget,
+      browserAutoShowFloatingPreview: true,
+    }),
+  };
+});
+vi.mock(import("../../browser/useOpenInSystemBrowser"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    openUrlInSystemBrowser:
+      state.openSystemBrowser as unknown as typeof actual.openUrlInSystemBrowser,
+  };
+});
+
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
 import {
   __testing as previewStateTesting,
@@ -75,6 +100,8 @@ const deviceState = (input: {
 const floating = { sheetLayout: false, autoShowFloatingPreview: true };
 
 function setup() {
+  state.browserLinkTarget = "app";
+  state.openSystemBrowser.mockClear();
   resetPreviewStateForTests();
   resetDeviceSessionBaselinesForTests();
   usePreviewMiniPlayerStore.setState({ byThreadKey: {} });
@@ -287,6 +314,70 @@ describe("startAgentOpenedPreviews", () => {
       .getState()
       .byThreadKey[threadKeyToRead]?.surfaces.filter((surface) => surface.kind === "preview")
       .map((surface) => surface.id);
+
+  it("opens an agent-revealed tab in the system browser when the link target is system", () => {
+    using _following = following();
+    state.browserLinkTarget = "system";
+    reconcilePreviewServerSessions(ref, {
+      sessions: [serverTab({ tabId: "tab_restored" })],
+      serverEpoch,
+      revision: 1,
+    });
+
+    const opened = serverTab({ tabId: "tab_agent", automationOwner: "agent-1" });
+    applyPreviewServerEvent(ref, {
+      type: "opened",
+      threadId: "thread-1",
+      tabId: opened.tabId,
+      createdAt: opened.updatedAt,
+      snapshot: opened,
+      serverEpoch,
+      revision: 2,
+    });
+
+    expect(state.openSystemBrowser).toHaveBeenCalledExactlyOnceWith(
+      ref.environmentId,
+      "http://localhost:5173/",
+    );
+    expect(floatingTabId()).toBeNull();
+  });
+
+  it("opens a dev-server target when its navigation reports the URL", () => {
+    using _following = following();
+    state.browserLinkTarget = "system";
+    reconcilePreviewServerSessions(ref, {
+      sessions: [serverTab({ tabId: "tab_restored" })],
+      serverEpoch,
+      revision: 1,
+    });
+
+    const opened = serverTab({
+      tabId: "tab_target",
+      automationOwner: "agent-1",
+      navStatus: { _tag: "Idle" },
+    });
+    applyPreviewServerEvent(ref, {
+      type: "opened",
+      threadId: "thread-1",
+      tabId: opened.tabId,
+      createdAt: opened.updatedAt,
+      snapshot: opened,
+      serverEpoch,
+      revision: 2,
+    });
+    expect(state.openSystemBrowser).not.toHaveBeenCalled();
+
+    navigated(3, {
+      ...opened,
+      navStatus: { _tag: "Loading", url: "http://localhost:5173/", title: "" },
+      updatedAt: "2026-01-01T00:00:01.000Z",
+    });
+    expect(state.openSystemBrowser).toHaveBeenCalledExactlyOnceWith(
+      ref.environmentId,
+      "http://localhost:5173/",
+    );
+    expect(floatingTabId()).toBeNull();
+  });
 
   it("treats the first list as a baseline and floats tabs opened later", () => {
     using _following = following();

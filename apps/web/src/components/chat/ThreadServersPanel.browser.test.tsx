@@ -59,6 +59,15 @@ const panel = (threadId: string) => (
   />
 );
 
+it("opens a remote server in the system browser on a plain click by default", async () => {
+  shell.openExternal.mockClear();
+  await using _screen = await render(panel("default"));
+  await page.getByText("localhost:3000", { exact: true }).click();
+  await vi.waitFor(() =>
+    expect(shell.openExternal).toHaveBeenCalledWith("http://localhost:45000/"),
+  );
+});
+
 it("opens a remote server in the system browser through the forward a modified click starts", async () => {
   shell.openExternal.mockClear();
   await using _screen = await render(panel("a"));

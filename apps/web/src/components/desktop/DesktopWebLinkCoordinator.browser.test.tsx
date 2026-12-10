@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   routeParams: {} as Record<string, string>,
   preview: vi.fn(),
   openLink: vi.fn(async () => undefined),
+  openExternal: vi.fn(async (_url: string) => true),
   navigate: vi.fn(async (): Promise<void> => undefined),
   openScratchProject: vi.fn(async () => null),
   confirm: vi.fn(async (_message: string) => true),
@@ -161,6 +162,7 @@ async function mount(...urls: string[]) {
   stack.use(
     stubGlobal("desktopBridge", {
       getClientSettings: async () => null,
+      openExternal: state.openExternal,
       webLinks: {
         onOpen: (listener: (url: string) => void) => {
           deliver = listener;
@@ -241,6 +243,15 @@ it.each([["github.com", "pull/9339/commits"]])(
     expect(state.openLink).not.toHaveBeenCalled();
   },
 );
+
+it("opens an ordinary web link in the system browser by default", async () => {
+  setup();
+  await using _coordinator = await mount("https://example.com/docs");
+  await vi.waitFor(() =>
+    expect(state.openExternal).toHaveBeenCalledWith("https://example.com/docs"),
+  );
+  expect(state.openScratchProject).not.toHaveBeenCalled();
+});
 
 it("adds the backend from a pairing link after the user confirms its host", async () => {
   setup();
